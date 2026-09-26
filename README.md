@@ -1,0 +1,88 @@
+# Crew Innovations — HR, Attendance & Payroll
+
+A production-ready HR, attendance, leave and payroll system for **CREW INNOVATIONS**,
+built as a standalone **PHP + MySQL** application for ordinary shared hosting
+(Hostinger). It uses no WordPress, Node.js or Docker. The target URL is **https://hr.crewinnovations.tech**.
+
+## Features
+
+* **Employees**: personal, employment, salary (with full history), bank and biometric mapping,
+  photo, status (active / inactive / resigned / terminated), plus search, filters and export.
+* **Departments**, **public holidays**, configurable **leave types**.
+* **Attendance**: monthly sheet with click-to-mark, daily sheet, bulk update, and CSV/Excel import.
+  Statuses are P, A, L, UL, **HDA (half day absent)**, **HDL (half day leave)**, H and WO.
+* **Paid leave**: 2 days/month by default (a setting), 0.5-day steps, automatic
+  paid/unpaid split when the balance runs out, and optional carry forward.
+* **Payroll engine**: exact integer arithmetic, 26 working days by default (a setting),
+  earnings, tax and other deductions, advances with installments, proration for mid-month
+  joiners and leavers, and optional late-arrival rules.
+* **Workflow**: calculate → review → approve → **finalize (locked)** → payslips → email → paid,
+  with an authorised, audited reopen.
+* **Historical snapshots**: old payslips never change when salaries change.
+* **Payslip PDFs** (Dompdf) that follow the company reference design, without a signature
+  block. They are stored privately and downloaded only through authenticated endpoints.
+* **Email**: SMTP via PHPMailer, a composer with variables, sending to one employee,
+  selected employees, a department or everyone, a batched queue with a live progress bar,
+  logs and retry.
+* **Reports**: attendance, payroll, leave and advances, exported as PDF, Excel or CSV.
+* **Audit log** for every sensitive action, with before/after values.
+* **Security**: CSRF, prepared statements, password hashing, session hardening,
+  brute-force lockout, rate limiting, CSP and security headers, encrypted secrets,
+  and private storage.
+* **Biometric-ready**: a provider interface plus a push/pull API with API keys that
+  converts raw punches into attendance, without tying you to a manufacturer.
+* **Employee portal** (optional): employees see only their own attendance, leave,
+  payslips, advances and profile.
+* **Installer**, **cron scheduler** (with a no-cron fallback), and **daily database backups**.
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [docs/DEPLOYMENT_HOSTINGER.md](docs/DEPLOYMENT_HOSTINGER.md) | Step-by-step go-live on Hostinger (subdomain, DB, SSL, SMTP, cron, checks) |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture, folder structure, ERD, auth, PDF, email, biometric and security design |
+| [docs/BUSINESS_RULES.md](docs/BUSINESS_RULES.md) | Exact payroll, leave, half-day and advance rules with worked examples |
+| [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Monthly workflow for the HR team |
+| [docs/API.md](docs/API.md) | Attendance / biometric API |
+| [docs/BACKUP.md](docs/BACKUP.md) | Backup and restore |
+
+## Quick start (local development)
+
+Requirements: PHP 8.1+ (pdo_mysql, mbstring, openssl, fileinfo; gd and zip recommended),
+MySQL 8 or MariaDB 10.4+, and Composer.
+
+```bash
+composer install
+cp .env.example .env              # set DB_*; set APP_ENV=local, APP_DEBUG=true
+php bin/console key:generate      # paste the value into APP_KEY in .env
+php bin/console migrate           # schema and default data
+php bin/console user:create       # first Super Admin
+php bin/console install:lock
+php bin/console seed:demo         # optional demo data (Usama Asghar reference case, …)
+php -S 127.0.0.1:8080 -t public bin/dev-router.php
+```
+
+Or skip the console steps and open `/install` in the browser.
+
+## Tests
+
+```bash
+vendor/bin/phpunit --testsuite Unit          # pure payroll/leave engines, no database
+TEST_DB_DATABASE=crew_hr_test TEST_DB_USERNAME=... TEST_DB_PASSWORD=... vendor/bin/phpunit
+```
+
+The suite covers all ten specification tests plus workflow, locking, rollback,
+salary history, proration, payslip and email-queue cases. Integration tests
+**drop all tables** in the test database, so never point them at real data.
+
+## Production build
+
+```bash
+bash bin/build-release.sh         # build/crew-hr-<version>.zip, including vendor/ (~4.5 MB)
+bash bin/deploy-hostinger.sh      # optional SSH deploy; see the script header for variables
+```
+
+## Defaults (all editable in Settings)
+
+Company **CREW INNOVATIONS** · Currency **PKR (Rs.)** · Timezone **Asia/Karachi** ·
+Monthly paid leave **2** · Working days **26** · Weekly off **Sunday**.

@@ -1,0 +1,107 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\App;
+use App\Core\Env;
+use App\Core\Logger;
+use App\Support\Period;
+
+/**
+ * Scheduled tasks. Run by cron (php bin/cron.php, every 5 minutes is enough),
+ * by the /cron/run?token=... URL, or opportunistically after web requests on
+ * hosts without cron. Each task has an interval and a DB lock so it never runs
+ * twice concurrently.
+ */
+class Scheduler
+{
+    /** @return array<string,array{interval:int,web:bool,run:callable():string}> */
+    private function tasks(): array
+    {
+        return [
+            'email_queue' => ['interval' => 60, 'web' => true, 'run' => function (): string {
+                $r = App::get(EmailQueueService::class)->process();
+                return "sent {$r['sent']}, failed {$r['failed']}";
+            }],
+            'leave_allocation' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
+                $n = App::get(LeaveService::class)->allocateMonth(Period::current());
+                return "$n allocation(s) checked";
+            }],
+            'biometric_sync' => ['interval' => 300, 'web' => false, 'run' => function (): string {
+                $service = App::get(BiometricService::class);
+                $pulled = $service->syncDueDevices();
+                $processed = $service->process();
+                return count($pulled) . " device(s) pulled, {$processed['imported']} day(s) processed";
+            }],
+            'backup' => ['interval' => 86400, 'web' => false, 'run' => function (): string {
+                if (!Env::get('BACKUP_ENABLED', true)) {
+                    return 'disabled';
+                }
+                return basename(App::get(BackupService::class)->run());
+            }],
+            'cleanup' => ['interval' => 86400, 'web' => true, 'run' => function (): string {
+                $db = App::db();
+                $db->query('DELETE FROM login_attempts WHERE attempted_at < :d', ['d' => date('Y-m-d H:i:s', strtotime('-90 days'))]);
+                $db->query('DELETE FROM remember_tokens WHERE expires_at < NOW()');
+                $db->query('DELETE FROM password_resets WHERE expires_at < :d', ['d' => date('Y-m-d H:i:s', strtotime('-7 days'))]);
+                $db->query('DELETE FROM rate_limits WHERE window_start < :d', ['d' => date('Y-m-d H:i:s', strtotime('-1 day'))]);
+                foreach (glob(storage_path('uploads/imports/*')) ?: [] as $f) {
+                    if (filemtime($f) < strtotime('-30 days')) {
+                        @unlink($f);
+                    }
+                }
+                return 'ok';
+            }],
+        ];
+    }
+
+    /** @return array<string,string> task => result */
+    public function runDue(bool $webOnly = false, bool $force = false): array
+    {
+        $results = [];
+        foreach ($this->tasks() as $name => $task) {
+            if ($webOnly && !$task['web']) {
+                continue;
+            }
+            if (!$this->acquire($name, $task['interval'], $force)) {
+                continue;
+            }
+            try {
+                $status = ($task['run'])();
+            } catch (\Throwable $e) {
+                Logger::exception($e, ['task' => $name]);
+                $status = 'error: ' . mb_substr($e->getMessage(), 0, 200);
+            }
+            App::db()->query(
+                'UPDATE scheduled_tasks SET last_status = :s, locked_until = NULL WHERE task_name = :n',
+                ['s' => mb_substr($status, 0, 255), 'n' => $name]
+            );
+            $results[$name] = $status;
+        }
+        return $results;
+    }
+
+    private function acquire(string $name, int $interval, bool $force): bool
+    {
+        $db = App::db();
+        $db->query('INSERT IGNORE INTO scheduled_tasks (task_name) VALUES (:n)', ['n' => $name]);
+        $now = date('Y-m-d H:i:s');
+        $due = date('Y-m-d H:i:s', time() - $interval + 5);
+        $sql = 'UPDATE scheduled_tasks SET last_run_at = :now, locked_until = :lock
+                WHERE task_name = :n AND (locked_until IS NULL OR locked_until < :now2)';
+        $params = ['now' => $now, 'lock' => date('Y-m-d H:i:s', time() + 600), 'n' => $name, 'now2' => $now];
+        if (!$force) {
+            $sql .= ' AND (last_run_at IS NULL OR last_run_at <= :due)';
+            $params['due'] = $due;
+        }
+        return $db->query($sql, $params)->rowCount() === 1;
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function status(): array
+    {
+        return App::db()->fetchAll('SELECT * FROM scheduled_tasks ORDER BY task_name');
+    }
+}

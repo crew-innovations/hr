@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
+         bootstrap="tests/bootstrap.php"
+         colors="true"
+         cacheDirectory="storage/cache/phpunit">
+    <testsuites>
+        <testsuite name="Unit">
+            <directory>tests/Unit</directory>
+        </testsuite>
+        <testsuite name="Integration">
+            <directory>tests/Integration</directory>
+        </testsuite>
+    </testsuites>
+    <php>
+        <!-- Integration tests run against a dedicated, disposable database.
+             Override with real environment variables; they are skipped when
+             TEST_DB_DATABASE is empty. -->
+        <env name="TEST_DB_HOST" value="127.0.0.1" force="false"/>
+        <env name="TEST_DB_PORT" value="3306" force="false"/>
+        <env name="TEST_DB_DATABASE" value="" force="false"/>
+        <env name="TEST_DB_USERNAME" value="root" force="false"/>
+        <env name="TEST_DB_PASSWORD" value="" force="false"/>
+    </php>
+</phpunit>

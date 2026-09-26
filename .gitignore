@@ -1,0 +1,10 @@
+/vendor/
+/.env
+/storage/*
+!/storage/.htaccess
+!/storage/README.md
+/build/
+/.phpunit.result.cache
+.DS_Store
+Thumbs.db
+/node_modules/

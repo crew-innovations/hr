@@ -1,0 +1,112 @@
+# Business rules — payroll, leave and advances
+
+All defaults below are **settings** (Settings → Payroll / Leave / Attendance),
+not constants in code.
+
+## Units and precision
+
+* Money is stored as `DECIMAL(12,2)`. In PHP it is handled as **integer paisa**
+  (`App\Support\Money`). Floats are never used.
+* Day quantities are `DECIMAL(5,1)` in 0.5 steps. In PHP they are handled as **integer
+  half-days** (`App\Support\Days`, where 1.5 days = 3).
+* Deductions are computed as **one exact fraction** and rounded **once**, half
+  away from zero, to the paisa. They are then split across categories with the
+  largest-remainder method, so the parts always add up to the total.
+
+## Attendance statuses
+
+| Code | Status | Salary effect | Leave balance |
+|------|--------|---------------|---------------|
+| P | Present | none | — |
+| A | Absent | 1 day deducted | not used |
+| L | Leave (full day) | none while balance lasts | uses 1.0 |
+| UL | Unpaid Leave | 1 day deducted | not used |
+| **HDA** | **Half Day Absent** | **0.5 day deducted, always** | **not used** |
+| **HDL** | **Half Day Leave** | none while balance lasts | **uses 0.5** |
+| H | Public Holiday | none (paid) | — |
+| WO | Weekly Off | none (paid) | — |
+
+Half Day Absent and Half Day Leave are separate statuses with separate columns
+on the payslip and in reports, and separate tests.
+
+## Paid leave
+
+* Monthly allocation: **Default Monthly Paid Leave = 2** (setting).
+* Leave in a month is consumed in **date order**. Each leave request takes what
+  it can from the remaining balance, and any shortfall becomes unpaid.
+  * Balance 2.0 and a half-day leave → 1.5 left.
+  * Balance 0.5 and a full-day leave → **0.5 paid + 0.5 unpaid**.
+  * Balance 0 and a full-day leave → 1 unpaid day.
+* The paid/unpaid split of every record in the month is **recomputed** whenever
+  attendance in that month changes (`LeaveService::rebalanceMonth`). Deleting an
+  earlier leave therefore frees balance for later ones.
+* Leave types have a *uses balance* flag. "Unpaid Leave" never uses the balance.
+* **Carry forward** (setting, default off): unused balance is added to next month,
+  optionally capped. When it is disabled, each month gets exactly the allocation.
+* HR can make a ±0.5-step **adjustment** for a month, with a reason. It is audited.
+* History is never deleted. The used balance is always derived from attendance records.
+
+## Salary calculation
+
+```
+Deduction base   = Basic salary            (setting: or Basic + Allowances)
+Working days     = 26                      (setting; or actual working days; or calendar days)
+Daily salary     = Deduction base / Working days
+Unpaid days      = unpaid leave + absences + half-day absences
+                   + late-arrival half days (if enabled)
+                   + working days before joining / after exit (if enabled)
+Attendance deduction = Deduction base × Unpaid days / Working days   (rounded once)
+Gross earnings   = Basic + Allowances + Bonus + Commission + Other + one-off earnings (overtime, …)
+Total deductions = Attendance deduction + Income tax + Other deductions + Advance settlement
+Net salary       = Gross earnings − Total deductions      (optional rounding setting)
+Days paid        = Working days − Unpaid days
+```
+
+* Unpaid days are capped at the working days, so the attendance deduction never exceeds the base.
+* **Unmarked working days** are treated as present by default and flagged as a
+  warning in review. The setting can deduct them as absent instead.
+* **Reference case** (the provided payslip): Rs. 40,000, 26 days, 2 paid + 2
+  unpaid leave → daily Rs. 1,538.4615, deduction **Rs. 3,076.92**, net **Rs. 36,923.08**, days paid 24.
+
+## Salary advances
+
+* An advance has an amount, a **first settlement month**, and either *full*
+  settlement or a **monthly installment**.
+* During calculation, advances due that month are deducted after all other
+  deductions, oldest first. The deduction is limited by the installment, the
+  remaining balance **and the net pay left**, so net pay never goes negative.
+  Anything not deducted stays outstanding.
+* A calculation only *plans* the settlement. The settlement is **recorded when the
+  payroll is finalized**. Reopening a payroll reverses its settlements.
+* Remaining = amount − sum of settlements. Manual cash repayments can also be recorded.
+
+## Payroll workflow and locking
+
+```
+Calculate → Review → Approve → Finalize → (Generate payslips) → Email → Paid
+```
+
+* Calculation runs inside **one database transaction**. Either the whole month
+  is written, or nothing is.
+* If inputs change after calculation (attendance, leave, salary, advances,
+  adjustments, holidays or payroll settings), the run is flagged
+  **needs recalculation**. Review, approval and finalization are blocked until
+  it is recalculated.
+* **Finalized, Paid and Emailed** months are **locked**. Attendance, leave
+  adjustments, earnings/deductions, advances starting in that month and holidays
+  are refused with *"This payroll has already been finalized. Changing
+  attendance may affect the finalized payroll."*
+* Only users with **payroll.reopen** (Super Admin by default) can reopen a locked
+  month. A reason is required and the action is audited.
+
+## Historical snapshots
+
+Each `payroll_items` row stores everything the payslip needs:
+
+* name, code, department, designation and bank details **as they were**,
+* salary components, working days, leave, unpaid days, the daily rate and every deduction,
+* a JSON `calculation_snapshot` with the settings, attendance counts and salary structure that were used.
+
+Payslips are rendered **only** from this snapshot. Salary changes create new
+`salary_structures` rows with an effective date, so a raise from Rs. 40,000 to
+Rs. 50,000 never changes an earlier payslip.

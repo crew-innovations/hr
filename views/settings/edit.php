@@ -1,0 +1,63 @@
+<?php
+$days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat', 7 => 'Sun'];
+?>
+<div class="page-head"><div><div class="breadcrumb"><a href="<?= e(url('/settings')) ?>">Settings</a> / <?= e($groups[$group][0]) ?></div><h1><?= e($groups[$group][0]) ?> settings</h1><p><?= e($groups[$group][1]) ?></p></div></div>
+<div class="card">
+    <nav class="tabs"><?php foreach ($groups as $k => [$l]): ?><a href="<?= e(url('/settings/' . $k)) ?>" class="<?= $k === $group ? 'active' : '' ?>"><?= e($l) ?></a><?php endforeach; ?></nav>
+    <form method="post" action="<?= e(url('/settings/' . $group)) ?>" enctype="multipart/form-data">
+        <?= csrf_field() ?>
+        <div class="card-body">
+            <?php if (in_array($group, ['payroll', 'attendance', 'leave'], true)): ?>
+                <div class="alert alert-info"><?= icon('info') ?><div>Changes apply to payrolls calculated from now on. Finalized payrolls keep the settings they were calculated with; open payrolls are flagged for recalculation.</div></div>
+            <?php endif; ?>
+            <?php if ($group === 'email'): ?>
+                <div class="alert alert-info"><?= icon('info') ?><div><b>Hostinger Email:</b> host <code>smtp.hostinger.com</code>, port <code>465</code>, encryption <code>SSL/TLS</code>, username = the full mailbox address (e.g. hr@crewinnovations.tech) and its password.</div></div>
+            <?php endif; ?>
+            <div class="form-grid">
+            <?php foreach ($definitions as $key => $def):
+                $value = old($key, $values[$key]);
+                $wide = in_array($def['type'], ['text'], true) || $key === 'weekend_days';
+                ?>
+                <div class="field<?= $wide ? ' span-2' : '' ?>">
+                    <?php if ($def['type'] === 'bool'): ?>
+                        <label class="check" style="margin-top:26px"><input type="checkbox" name="<?= e($key) ?>" value="1"<?= checked((string) $value === '1') ?>> <?= e($def['label']) ?></label>
+                    <?php else: ?>
+                        <label for="<?= e($key) ?>"><?= e($def['label']) ?></label>
+                        <?php if ($def['type'] === 'select'): ?>
+                            <select id="<?= e($key) ?>" name="<?= e($key) ?>"><?php foreach ($def['options'] as $ov => $ol): ?><option value="<?= e($ov) ?>"<?= selected($ov, $value) ?>><?= e($ol) ?></option><?php endforeach; ?></select>
+                        <?php elseif ($def['type'] === 'text'): ?>
+                            <textarea id="<?= e($key) ?>" name="<?= e($key) ?>" rows="<?= $key === 'payslip_email_body' ? 11 : 3 ?>"><?= e($value) ?></textarea>
+                        <?php elseif ($def['type'] === 'weekdays'):
+                            $selectedDays = array_map('intval', explode(',', (string) $value)); ?>
+                            <div style="display:flex;gap:14px;flex-wrap:wrap"><?php foreach ($days as $n => $l): ?><label class="check"><input type="checkbox" name="weekend_days[]" value="<?= $n ?>"<?= checked(in_array($n, $selectedDays, true)) ?>> <?= $l ?></label><?php endforeach; ?></div>
+                        <?php elseif ($def['type'] === 'file'): ?>
+                            <div style="display:flex;gap:14px;align-items:center"><img src="<?= e(url('/branding/logo')) ?>?v=<?= e(substr(md5((string) $values[$key]), 0, 6)) ?>" alt="Current logo" style="height:48px;border:1px solid var(--border);border-radius:8px;padding:4px;background:#fff">
+                                <input type="file" id="<?= e($key) ?>" name="<?= e($key) ?>" accept="image/png,image/jpeg,image/webp"></div>
+                            <?php if ($values[$key]): ?><label class="check mt-1"><input type="checkbox" name="remove_<?= e($key) ?>" value="1"> Use the default logo</label><?php endif; ?>
+                        <?php elseif ($def['type'] === 'password'): ?>
+                            <input type="password" id="<?= e($key) ?>" name="<?= e($key) ?>" autocomplete="new-password" placeholder="<?= $passwordSet ? '•••••••• (unchanged — type to replace)' : 'Not set' ?>">
+                        <?php else: ?>
+                            <input type="<?= $def['type'] === 'int' || $def['type'] === 'days' ? 'number' : ($def['type'] === 'time' ? 'time' : ($def['type'] === 'email' ? 'email' : 'text')) ?>"
+                                <?= $def['type'] === 'days' ? 'step="0.5" min="0" max="31"' : '' ?> <?= $def['type'] === 'int' ? 'step="1" min="0"' : '' ?>
+                                id="<?= e($key) ?>" name="<?= e($key) ?>" value="<?= e($value) ?>" class="<?= has_error($key) ?>">
+                        <?php endif; ?>
+                    <?php endif; ?>
+                    <?= error_for($key) ?>
+                    <?php if (!empty($def['help'])): ?><div class="help"><?= e($def['help']) ?></div><?php endif; ?>
+                </div>
+            <?php endforeach; ?>
+            </div>
+        </div>
+        <div class="form-actions"><button class="btn btn-primary" type="submit">Save settings</button></div>
+    </form>
+</div>
+<?php if ($group === 'email'): ?>
+<form class="card mt-3" method="post" action="<?= e(url('/settings/test-email')) ?>">
+    <?= csrf_field() ?>
+    <div class="card-head"><div><h2>Send a test email</h2><p>Save the settings first, then send a test.</p></div></div>
+    <div class="card-body" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap">
+        <div style="flex:1;min-width:240px"><label for="to">Recipient</label><input type="email" id="to" name="to" required value="<?= e(auth_user()['email'] ?? '') ?>"></div>
+        <button class="btn" type="submit"><?= icon('send', 'icon icon-sm') ?> Send test</button>
+    </div>
+</form>
+<?php endif; ?>

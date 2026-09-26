@@ -1,0 +1,27 @@
+# ---------------------------------------------------------------------------
+# Fallback for hosts where the document root cannot point at /public
+# (e.g. the whole project uploaded into public_html). Everything is routed to
+# /public and every other directory (app, config, storage, vendor, .env ...)
+# is blocked. Preferred setup: point the (sub)domain document root to /public.
+# ---------------------------------------------------------------------------
+Options -Indexes -MultiViews
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteCond %{HTTPS} !=on
+    RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+    RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+    RewriteRule ^(app|bin|config|database|docs|routes|storage|tests|vendor|views|build)(/|$) - [F,L]
+    RewriteRule ^(composer\.(json|lock)|phpunit\.xml|README\.md|\.env.*|\.git.*)$ - [F,L]
+
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ public/$1 [L]
+</IfModule>
+
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>

@@ -1,0 +1,149 @@
+<?php
+/** Main authenticated layout. @var string $content @var string|null $title */
+$user = auth_user();
+$path = App\Core\App::request()?->path() ?? '/';
+$isActive = static function (string $prefix) use ($path): string {
+    if ($prefix === '/') {
+        return $path === '/' ? ' active' : '';
+    }
+    return ($path === $prefix || str_starts_with($path, $prefix . '/')) ? ' active' : '';
+};
+$portal = App\Core\App::settings()->bool('employee_portal_enabled') && can('portal.access') && !empty($user['employee_id']);
+$staff = can('dashboard.view');
+$notifications = $staff ? App\Core\App::get(App\Services\NotificationService::class)->forCurrentUser() : [];
+$flash = App\Core\Session::pullFlash();
+$nav = [
+    ['section' => null],
+    ['url' => '/', 'icon' => 'dashboard', 'label' => 'Dashboard', 'can' => 'dashboard.view'],
+    ['section' => 'People'],
+    ['url' => '/employees', 'icon' => 'users', 'label' => 'Employees', 'can' => 'employees.view'],
+    ['url' => '/departments', 'icon' => 'building', 'label' => 'Departments', 'can' => 'departments.view'],
+    ['section' => 'Time'],
+    ['url' => '/attendance', 'icon' => 'calendar-check', 'label' => 'Attendance', 'can' => 'attendance.view'],
+    ['url' => '/leaves', 'icon' => 'leave', 'label' => 'Leaves', 'can' => 'leaves.view'],
+    ['section' => 'Payroll'],
+    ['url' => '/payroll', 'icon' => 'wallet', 'label' => 'Payroll', 'can' => 'payroll.view'],
+    ['url' => '/advances', 'icon' => 'coins', 'label' => 'Salary Advances', 'can' => 'advances.view'],
+    ['url' => '/payslips', 'icon' => 'file', 'label' => 'Payslips', 'can' => 'payslips.view'],
+    ['section' => 'Insights'],
+    ['url' => '/reports', 'icon' => 'chart', 'label' => 'Reports', 'can' => 'reports.view'],
+    ['url' => '/email-logs', 'icon' => 'mail', 'label' => 'Email Logs', 'can' => 'email_logs.view'],
+    ['url' => '/audit-logs', 'icon' => 'shield', 'label' => 'Audit Logs', 'can' => 'audit_logs.view'],
+    ['section' => 'System'],
+    ['url' => '/settings', 'icon' => 'settings', 'label' => 'Settings', 'can' => 'settings.manage'],
+    ['url' => '/users', 'icon' => 'key', 'label' => 'Users & Roles', 'can' => 'users.manage'],
+    ['url' => '/biometric', 'icon' => 'fingerprint', 'label' => 'Biometric', 'can' => 'biometric.manage'],
+];
+if ($portal) {
+    $nav = array_merge($staff ? [['section' => 'My Space']] : [['section' => null]], [
+        ['url' => '/portal', 'icon' => 'home', 'label' => 'My Dashboard', 'can' => 'portal.access', 'exact' => true],
+        ['url' => '/portal/attendance', 'icon' => 'calendar-check', 'label' => 'My Attendance', 'can' => 'portal.access'],
+        ['url' => '/portal/leave', 'icon' => 'leave', 'label' => 'My Leave', 'can' => 'portal.access'],
+        ['url' => '/portal/payslips', 'icon' => 'file', 'label' => 'My Payslips', 'can' => 'portal.access'],
+        ['url' => '/portal/advances', 'icon' => 'coins', 'label' => 'My Advances', 'can' => 'portal.access'],
+        ['url' => '/portal/profile', 'icon' => 'user', 'label' => 'My Profile', 'can' => 'portal.access'],
+    ], $staff ? $nav : []);
+}
+// drop empty sections
+$visible = [];
+$pendingSection = null;
+foreach ($nav as $item) {
+    if (array_key_exists('section', $item)) {
+        $pendingSection = $item;
+        continue;
+    }
+    if (!can($item['can'])) {
+        continue;
+    }
+    if ($pendingSection !== null) {
+        $visible[] = $pendingSection;
+        $pendingSection = null;
+    }
+    $visible[] = $item;
+}
+?><!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="robots" content="noindex, nofollow">
+    <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
+    <title><?= e(($title ?? 'Dashboard') . ' · ' . setting('company_name', 'Crew Innovations') . ' HR') ?></title>
+    <link rel="icon" href="<?= e(asset('img/logo-mark.svg')) ?>" type="image/svg+xml">
+    <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
+</head>
+<body>
+<?= \App\Core\View::partial('partials/icons') ?>
+<div class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Main navigation">
+        <div class="sidebar-brand">
+            <img src="<?= e(asset('img/logo-mark.svg')) ?>" alt="">
+            <div class="brand-text"><strong><?= e(setting('company_name', 'CREW INNOVATIONS')) ?></strong><span>HR &amp; Payroll</span></div>
+        </div>
+        <nav class="nav">
+            <?php foreach ($visible as $item): ?>
+                <?php if (array_key_exists('section', $item)): ?>
+                    <?php if ($item['section']): ?><div class="nav-section"><?= e($item['section']) ?></div><?php endif; ?>
+                <?php else: ?>
+                    <?php $active = !empty($item['exact']) ? ($path === $item['url'] ? ' active' : '') : $isActive($item['url']); ?>
+                    <a href="<?= e(url($item['url'])) ?>" class="<?= $active ?>" title="<?= e($item['label']) ?>"><?= icon($item['icon']) ?><span><?= e($item['label']) ?></span></a>
+                <?php endif; ?>
+            <?php endforeach; ?>
+        </nav>
+    </aside>
+    <div class="backdrop" data-action="close-sidebar"></div>
+
+    <div class="main">
+        <header class="topbar">
+            <button class="icon-btn" type="button" data-action="toggle-sidebar" aria-label="Toggle navigation"><?= icon('menu') ?></button>
+            <?php if (can('employees.view')): ?>
+                <form class="search" action="<?= e(url('/search')) ?>" method="get" role="search">
+                    <?= icon('search', 'icon icon-sm') ?>
+                    <input type="search" name="q" placeholder="Search employees by name, ID, email, phone…" value="<?= e($_GET['q'] ?? '') ?>" aria-label="Search employees">
+                </form>
+            <?php endif; ?>
+            <div class="topbar-actions">
+                <?php if ($staff): ?>
+                <div class="dropdown" data-dropdown>
+                    <button class="icon-btn" type="button" data-dropdown-toggle aria-label="Notifications"><?= icon('bell') ?><?php if ($notifications): ?><span class="dot"><?= count($notifications) ?></span><?php endif; ?></button>
+                    <div class="dropdown-menu" style="width:320px">
+                        <div class="dropdown-head">Notifications</div>
+                        <?php foreach ($notifications as $n): ?>
+                            <a class="notif-item" href="<?= e(url($n['url'])) ?>"><strong><?= e($n['title']) ?></strong><small><?= e($n['detail']) ?></small></a>
+                        <?php endforeach; ?>
+                        <?php if (!$notifications): ?><div class="notif-item muted">You're all caught up.</div><?php endif; ?>
+                    </div>
+                </div>
+                <?php endif; ?>
+                <div class="dropdown" data-dropdown>
+                    <button class="user-btn" type="button" data-dropdown-toggle>
+                        <span class="avatar"><?= e(initials($user['name'] ?? '')) ?></span>
+                        <span class="user-meta"><strong><?= e($user['name'] ?? '') ?></strong><span><?= e($user['role_name'] ?? '') ?></span></span>
+                        <?= icon('chevron-down', 'icon icon-sm') ?>
+                    </button>
+                    <div class="dropdown-menu">
+                        <div class="dropdown-head"><?= e($user['email'] ?? '') ?></div>
+                        <a href="<?= e(url('/profile')) ?>"><?= icon('user', 'icon icon-sm') ?> My account</a>
+                        <?php if (can('settings.manage')): ?><a href="<?= e(url('/settings')) ?>"><?= icon('settings', 'icon icon-sm') ?> Settings</a><?php endif; ?>
+                        <div class="divider"></div>
+                        <form method="post" action="<?= e(url('/logout')) ?>"><?= csrf_field() ?><button type="submit"><?= icon('logout', 'icon icon-sm') ?> Sign out</button></form>
+                    </div>
+                </div>
+            </div>
+        </header>
+
+        <main class="content">
+            <?php foreach ($flash as $type => $message): ?>
+                <div class="alert alert-<?= e($type === 'success' ? 'success' : ($type === 'warning' ? 'warning' : ($type === 'info' ? 'info' : 'error'))) ?>" role="status">
+                    <?= icon($type === 'success' ? 'check-circle' : ($type === 'info' ? 'info' : 'alert')) ?>
+                    <div><?= e($message) ?></div>
+                    <button class="close" type="button" data-action="dismiss" aria-label="Dismiss">&times;</button>
+                </div>
+            <?php endforeach; ?>
+            <?= $content ?>
+        </main>
+    </div>
+</div>
+<script src="<?= e(asset('js/app.js')) ?>"></script>
+</body>
+</html>

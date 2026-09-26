@@ -1,0 +1,324 @@
+/* Crew HR — progressive enhancement. No dependencies, no inline scripts (CSP). */
+(function () {
+    'use strict';
+
+    const $ = (sel, root = document) => root.querySelector(sel);
+    const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+    const csrf = () => ($('meta[name="csrf-token"]') || {}).content || '';
+    const store = {
+        get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+        set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* ignore */ } },
+    };
+
+    async function post(url, data) {
+        const body = new FormData();
+        Object.entries(data || {}).forEach(([k, v]) => {
+            if (Array.isArray(v)) v.forEach((x) => body.append(k + '[]', x));
+            else if (v !== undefined && v !== null) body.append(k, v);
+        });
+        body.append('_token', csrf());
+        const res = await fetch(url, {
+            method: 'POST', body, credentials: 'same-origin',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' },
+        });
+        let json = {};
+        try { json = await res.json(); } catch (e) { /* non-json */ }
+        if (!res.ok) {
+            const err = new Error(json.message || 'Request failed (' + res.status + ')');
+            err.status = res.status;
+            throw err;
+        }
+        return json;
+    }
+
+    function toast(message, type) {
+        const el = document.createElement('div');
+        el.className = 'alert alert-' + (type || 'success');
+        el.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:100;max-width:420px;box-shadow:var(--shadow-lg)';
+        el.textContent = message;
+        document.body.appendChild(el);
+        setTimeout(() => el.remove(), type === 'error' ? 7000 : 3500);
+    }
+
+    // ---- Sidebar -------------------------------------------------------
+    if (store.get('sidebar') === 'collapsed' && window.innerWidth > 960) document.body.classList.add('sidebar-collapsed');
+    document.addEventListener('click', (e) => {
+        const t = e.target.closest('[data-action]');
+        if (!t) return;
+        const action = t.dataset.action;
+        if (action === 'toggle-sidebar') {
+            if (window.innerWidth <= 960) {
+                document.body.classList.toggle('sidebar-open');
+            } else {
+                document.body.classList.toggle('sidebar-collapsed');
+                store.set('sidebar', document.body.classList.contains('sidebar-collapsed') ? 'collapsed' : 'open');
+            }
+        } else if (action === 'close-sidebar') {
+            document.body.classList.remove('sidebar-open');
+        } else if (action === 'dismiss') {
+            t.closest('.alert')?.remove();
+        }
+    });
+
+    // ---- Dropdowns -------------------------------------------------------
+    document.addEventListener('click', (e) => {
+        const toggle = e.target.closest('[data-dropdown-toggle]');
+        const open = $$('[data-dropdown].open');
+        if (toggle) {
+            const dd = toggle.closest('[data-dropdown]');
+            open.forEach((d) => d !== dd && d.classList.remove('open'));
+            dd.classList.toggle('open');
+            e.stopPropagation();
+            return;
+        }
+        if (!e.target.closest('.dropdown-menu')) open.forEach((d) => d.classList.remove('open'));
+    });
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+            $$('[data-dropdown].open').forEach((d) => d.classList.remove('open'));
+            closePopover();
+        }
+    });
+
+    // ---- Confirmations ---------------------------------------------------
+    document.addEventListener('submit', (e) => {
+        const form = e.target;
+        const msg = form.dataset.confirm || (e.submitter && e.submitter.dataset.confirm);
+        if (msg && !window.confirm(msg)) {
+            e.preventDefault();
+            return;
+        }
+        const btn = e.submitter;
+        if (btn && !btn.dataset.noDisable && !form.dataset.noDisable) {
+            setTimeout(() => { btn.disabled = true; }, 0);
+            setTimeout(() => { btn.disabled = false; }, 8000);
+        }
+    });
+
+    // ---- Dialogs ---------------------------------------------------------
+    document.addEventListener('click', (e) => {
+        const opener = e.target.closest('[data-open-dialog]');
+        if (opener) {
+            const dlg = document.getElementById(opener.dataset.openDialog);
+            if (dlg) {
+                // pre-fill fields from data-fill-* attributes
+                Object.entries(opener.dataset).forEach(([k, v]) => {
+                    if (!k.startsWith('fill')) return;
+                    const name = k.slice(4).replace(/^[A-Z]/, (c) => c.toLowerCase()).replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
+                    const field = dlg.querySelector('[name="' + name + '"]');
+                    if (field) field.value = v;
+                    const text = dlg.querySelector('[data-text="' + name + '"]');
+                    if (text) text.textContent = v;
+                });
+                if (opener.dataset.formAction && dlg.querySelector('form')) dlg.querySelector('form').action = opener.dataset.formAction;
+                dlg.showModal();
+                const first = dlg.querySelector('input:not([type=hidden]),select,textarea');
+                if (first) first.focus();
+            }
+        }
+        if (e.target.closest('[data-close-dialog]')) e.target.closest('dialog')?.close();
+    });
+
+    // ---- Check all -------------------------------------------------------
+    document.addEventListener('change', (e) => {
+        const all = e.target.closest('[data-check-all]');
+        if (all) {
+            $$('input[type=checkbox][name="' + all.dataset.checkAll + '"]').forEach((c) => { if (!c.disabled) c.checked = all.checked; });
+            updateSelectedCount(all.dataset.checkAll);
+        } else if (e.target.matches('input[type=checkbox]')) {
+            updateSelectedCount(e.target.name);
+        }
+        if (e.target.matches('[data-autosubmit]')) e.target.form.submit();
+    });
+    function updateSelectedCount(name) {
+        const n = $$('input[type=checkbox][name="' + name + '"]:checked').length;
+        $$('[data-selected-count="' + name + '"]').forEach((el) => { el.textContent = n; });
+        $$('[data-requires-selection="' + name + '"]').forEach((el) => { el.disabled = n === 0; });
+    }
+
+    // ---- Show/hide dependent fields ----------------------------------------
+    function syncDependents() {
+        $$('[data-show-when]').forEach((el) => {
+            const [field, values] = el.dataset.showWhen.split('=');
+            const input = document.querySelector('[name="' + field + '"]:checked') || document.querySelector('[name="' + field + '"]');
+            if (!input) return;
+            const val = input.type === 'checkbox' ? (input.checked ? '1' : '0') : input.value;
+            el.classList.toggle('hidden', !values.split(',').includes(val));
+        });
+    }
+    document.addEventListener('change', syncDependents);
+    syncDependents();
+
+    // ---- Password visibility ---------------------------------------------
+    document.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-toggle-password]');
+        if (!btn) return;
+        const input = document.getElementById(btn.dataset.togglePassword);
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+        const use = btn.querySelector('use');
+        if (use) use.setAttribute('href', show ? '#i-eye-off' : '#i-eye');
+    });
+
+    // ---- Chart tooltips -----------------------------------------------------
+    let tip;
+    document.addEventListener('mousemove', (e) => {
+        const mark = e.target.closest && e.target.closest('[data-tip]');
+        if (!mark || !mark.closest('.svg-chart')) { if (tip) tip.hidden = true; return; }
+        if (!tip) { tip = document.createElement('div'); tip.className = 'chart-tip'; document.body.appendChild(tip); }
+        tip.textContent = mark.dataset.tip;
+        tip.hidden = false;
+        const x = Math.min(e.clientX + 14, window.innerWidth - tip.offsetWidth - 10);
+        tip.style.left = x + 'px';
+        tip.style.top = (e.clientY + 14) + 'px';
+    });
+
+    // ---- Attendance grid popover -------------------------------------------
+    let pop = null;
+    function closePopover() { if (pop) { pop.remove(); pop = null; } }
+    const grid = $('[data-attendance-grid]');
+    if (grid) {
+        const cfg = JSON.parse($('#attendance-config').textContent);
+        grid.addEventListener('click', (e) => {
+            const cell = e.target.closest('button.cell');
+            if (!cell || cell.disabled) return;
+            e.stopPropagation();
+            openPopover(cell, cfg);
+        });
+        document.addEventListener('click', (e) => { if (pop && !pop.contains(e.target)) closePopover(); });
+    }
+
+    function openPopover(cell, cfg) {
+        closePopover();
+        const current = cell.dataset.status || '';
+        pop = document.createElement('div');
+        pop.className = 'att-pop';
+        pop.innerHTML = '<h4></h4><div class="muted"></div><div class="opts"></div>' +
+            '<div class="lt hidden"><label>Leave type</label><select></select></div>' +
+            '<div class="row"><input type="text" placeholder="Remarks (optional)" maxlength="255"></div>' +
+            '<div class="row" style="justify-content:space-between"><button type="button" class="btn btn-sm btn-ghost clear">Clear</button><button type="button" class="btn btn-sm btn-primary save">Save</button></div>' +
+            '<div class="help hint"></div>';
+        pop.querySelector('h4').textContent = cell.dataset.name;
+        pop.querySelector('.muted').textContent = cell.dataset.dateLabel;
+        const opts = pop.querySelector('.opts');
+        let selected = current;
+        Object.entries(cfg.statuses).forEach(([status, meta]) => {
+            const b = document.createElement('button');
+            b.type = 'button';
+            b.dataset.status = status;
+            b.title = meta.hint;
+            b.innerHTML = '<span class="code code-' + meta.tone + '"></span><span></span>';
+            b.firstChild.textContent = meta.code;
+            b.lastChild.textContent = meta.short;
+            if (status === current) b.classList.add('sel');
+            b.addEventListener('click', () => {
+                selected = status;
+                $$('.opts button', pop).forEach((x) => x.classList.toggle('sel', x === b));
+                pop.querySelector('.lt').classList.toggle('hidden', !meta.leave);
+                pop.querySelector('.hint').textContent = meta.hint;
+            });
+            opts.appendChild(b);
+        });
+        const sel = pop.querySelector('select');
+        cfg.leaveTypes.forEach((lt) => {
+            const o = document.createElement('option');
+            o.value = lt.id; o.textContent = lt.name + (lt.uses_balance ? '' : ' (unpaid)');
+            if (String(lt.id) === cell.dataset.leaveType) o.selected = true;
+            sel.appendChild(o);
+        });
+        if (current && cfg.statuses[current] && cfg.statuses[current].leave) pop.querySelector('.lt').classList.remove('hidden');
+        if (current) pop.querySelector('.hint').textContent = cfg.statuses[current].hint;
+        pop.querySelector('input').value = cell.dataset.remarks || '';
+
+        const save = async (status) => {
+            try {
+                const res = await post(cfg.markUrl, {
+                    employee_id: cell.dataset.employee, date: cell.dataset.date, status: status || '',
+                    leave_type_id: status && cfg.statuses[status].leave ? sel.value : '',
+                    remarks: pop.querySelector('input').value,
+                });
+                applyCell(cell, res.record, cfg);
+                if (res.balance) updateBalance(cell.dataset.employee, res.balance);
+                closePopover();
+            } catch (err) {
+                toast(err.message, 'error');
+            }
+        };
+        pop.querySelector('.save').addEventListener('click', () => { if (selected) save(selected); });
+        pop.querySelector('.clear').addEventListener('click', () => save(''));
+        document.body.appendChild(pop);
+        const r = cell.getBoundingClientRect();
+        const left = Math.min(window.scrollX + r.left, window.scrollX + window.innerWidth - pop.offsetWidth - 12);
+        let top = window.scrollY + r.bottom + 6;
+        if (r.bottom + pop.offsetHeight + 12 > window.innerHeight) top = window.scrollY + r.top - pop.offsetHeight - 6;
+        pop.style.left = Math.max(8, left) + 'px';
+        pop.style.top = top + 'px';
+    }
+
+    function applyCell(cell, record, cfg) {
+        cell.innerHTML = '';
+        cell.dataset.status = record ? record.status : '';
+        cell.dataset.leaveType = record && record.leave_type_id ? record.leave_type_id : '';
+        cell.dataset.remarks = record && record.remarks ? record.remarks : '';
+        if (!record) return;
+        const meta = cfg.statuses[record.status];
+        const span = document.createElement('span');
+        span.className = 'code code-' + meta.tone;
+        span.textContent = meta.code;
+        if (record.split_note) { span.title = record.split_note; span.textContent += '*'; }
+        cell.appendChild(span);
+        cell.title = meta.label + (record.split_note ? ' — ' + record.split_note : '');
+    }
+    function updateBalance(employeeId, balance) {
+        $$('[data-balance="' + employeeId + '"]').forEach((el) => { el.textContent = balance; });
+    }
+
+    // ---- Email batch progress ----------------------------------------------
+    const batch = $('[data-email-batch]');
+    if (batch) {
+        const url = batch.dataset.processUrl;
+        const bar = $('.progress > div', batch);
+        const label = $('[data-progress-label]', batch);
+        const summary = $('[data-progress-summary]', batch);
+        let running = batch.dataset.autostart === '1';
+        let failures = 0;
+        const render = (p) => {
+            const done = p.sent + p.failed;
+            bar.style.width = (p.total ? Math.round(done / p.total * 100) : 100) + '%';
+            label.textContent = p.pending + p.sending > 0 ? 'Sending ' + done + ' / ' + p.total : 'Finished';
+            summary.textContent = 'Sent: ' + p.sent + '  ·  Failed: ' + p.failed + '  ·  Pending: ' + (p.pending + p.sending);
+        };
+        const tick = async () => {
+            if (!running) return;
+            try {
+                const res = await post(url, {});
+                render(res.progress);
+                failures = 0;
+                if (res.progress.pending > 0) setTimeout(tick, 600);
+                else { running = false; if (res.progress.failed > 0) $('[data-retry]', batch)?.classList.remove('hidden'); $('[data-done]', batch)?.classList.remove('hidden'); }
+            } catch (err) {
+                failures++;
+                if (failures < 4) setTimeout(tick, 2500);
+                else { label.textContent = 'Paused: ' + err.message + ' (the cron job will continue in the background)'; }
+            }
+        };
+        tick();
+    }
+
+    // ---- Copy to clipboard ----------------------------------------------------
+    document.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-copy]');
+        if (!b) return;
+        navigator.clipboard?.writeText(document.getElementById(b.dataset.copy).value).then(() => toast('Copied to clipboard'));
+    });
+})();
+
+/* Daily sheet: set every unmarked row to a status */
+document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-fill-all]');
+    if (!b) return;
+    document.querySelectorAll('select[data-day-status]').forEach(function (s) {
+        if (!s.value && !s.disabled) s.value = b.dataset.fillAll;
+    });
+});

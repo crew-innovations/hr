@@ -1,0 +1,99 @@
+<?php
+$earnings = array_filter($lines, fn ($l) => $l['kind'] === 'earning');
+$deductions = array_filter($lines, fn ($l) => $l['kind'] === 'deduction');
+$att = $snapshot['attendance'] ?? [];
+$settings = $snapshot['settings'] ?? [];
+$h = fn ($v) => days(App\Support\Days::fromHalves((int) $v));
+?>
+<div class="page-head">
+    <div><div class="breadcrumb"><a href="<?= e(url('/payroll', ['period' => $item['period']])) ?>">Payroll <?= e(period_label($item['period'])) ?></a> / <?= e($item['employee_code']) ?></div>
+        <h1><?= e($item['employee_name']) ?> <?= status_badge($item['run_status']) ?></h1>
+        <p><?= e($item['designation'] ?? '') ?> · <?= e($item['department_name'] ?? '') ?> · <?= e(period_label($item['period'])) ?></p></div>
+    <div class="page-actions">
+        <?php if (!$locked && can('payroll.calculate')): ?>
+            <a class="btn" href="<?= e(url('/payroll/adjustments', ['period' => $item['period'], 'employee_id' => $item['employee_id']])) ?>"><?= icon('sliders', 'icon icon-sm') ?> Earnings &amp; deductions</a>
+            <form class="inline-form" method="post" action="<?= e(url('/payroll/items/' . $item['id'] . '/recalculate')) ?>"><?= csrf_field() ?><button class="btn" type="submit"><?= icon('refresh', 'icon icon-sm') ?> Recalculate</button></form>
+        <?php endif; ?>
+        <?php if (can('payslips.view')): ?>
+            <a class="btn btn-primary" href="<?= e(url($locked ? '/payslips/' . $item['id'] . '/download' : '/payslips/' . $item['id'] . '/preview')) ?>" <?= $locked ? '' : 'target="_blank" rel="noopener"' ?>><?= icon('file', 'icon icon-sm') ?> <?= $locked ? 'Download payslip' : 'Preview payslip' ?></a>
+        <?php endif; ?>
+    </div>
+</div>
+
+<?php foreach ($warnings as $w): ?><div class="alert alert-warning"><?= icon('alert') ?><div><?= e($w) ?></div></div><?php endforeach; ?>
+
+<div class="grid grid-4 mb-3">
+    <div class="card stat"><div class="stat-label">Gross earnings</div><div class="stat-value"><?= e(money($item['gross_earnings'])) ?></div></div>
+    <div class="card stat"><div class="stat-label">Total deductions</div><div class="stat-value"><?= e(money($item['total_deductions'])) ?></div></div>
+    <div class="card stat"><div class="stat-label">Net pay</div><div class="stat-value" style="color:var(--primary)"><?= e(money($item['net_salary'])) ?></div></div>
+    <div class="card stat"><div class="stat-label">Days paid</div><div class="stat-value"><?= e(days($item['days_paid'])) ?> <span class="small muted">/ <?= e(days($item['working_days'])) ?></span></div></div>
+</div>
+
+<div class="grid grid-2">
+    <div class="card">
+        <div class="card-head"><h2>Earnings</h2></div>
+        <table class="table"><tbody>
+            <?php foreach ($earnings as $l): ?><tr><td><?= e($l['label']) ?></td><td class="num"><?= e(money($l['amount'])) ?></td></tr><?php endforeach; ?>
+        </tbody><tfoot><tr><td>Gross earnings</td><td class="num"><?= e(money($item['gross_earnings'])) ?></td></tr></tfoot></table>
+    </div>
+    <div class="card">
+        <div class="card-head"><h2>Deductions</h2></div>
+        <table class="table"><tbody>
+            <?php foreach ($deductions as $l): ?><tr><td><?= e($l['label']) ?></td><td class="num"><?= e(money($l['amount'])) ?></td></tr><?php endforeach; ?>
+            <?php if ((float) $item['rounding_adjustment'] != 0): ?><tr><td>Rounding adjustment</td><td class="num"><?= e(money(App\Support\Money::fromMinor(-App\Support\Money::toMinor($item['rounding_adjustment'])))) ?></td></tr><?php endif; ?>
+            <?php if (!$deductions): ?><tr><td class="muted" colspan="2">No deductions</td></tr><?php endif; ?>
+        </tbody><tfoot><tr><td>Total deductions</td><td class="num"><?= e(money($item['total_deductions'])) ?></td></tr></tfoot></table>
+    </div>
+</div>
+
+<div class="grid grid-2 mt-3">
+    <div class="card">
+        <div class="card-head"><div><h2>Attendance &amp; leave used</h2><p>Snapshot taken at calculation</p></div></div>
+        <div class="card-body">
+            <dl class="dl" style="grid-template-columns:1fr auto">
+                <dt>Working days (divisor)</dt><dd class="num"><?= e(days($item['working_days'])) ?></dd>
+                <dt>Present days</dt><dd class="num"><?= e(days($item['present_days'])) ?></dd>
+                <dt>Paid leave used</dt><dd class="num"><?= e(days($item['paid_leave_days'])) ?></dd>
+                <dt>Unpaid leave</dt><dd class="num"><?= e(days($item['unpaid_leave_days'])) ?></dd>
+                <dt>Absent days</dt><dd class="num"><?= e(days($item['absent_days'])) ?></dd>
+                <dt>Half day absent (deducted)</dt><dd class="num"><?= e(days($item['half_day_absent_days'])) ?></dd>
+                <dt>Late arrivals charged</dt><dd class="num"><?= e(days($item['late_days'])) ?></dd>
+                <dt>Not employed (before joining / after exit)</dt><dd class="num"><?= e(days($item['not_employed_days'])) ?></dd>
+                <dt>Unmarked working days</dt><dd class="num"><?= e(days($item['unmarked_days'])) ?> <span class="muted small">(<?= e(($settings['unmarked_attendance'] ?? 'present') === 'absent' ? 'deducted' : 'treated as present') ?>)</span></dd>
+                <dt class="strong" style="color:var(--text)">Total unpaid days</dt><dd class="num strong"><?= e(days($item['total_unpaid_days'])) ?></dd>
+                <dt>Leave balance (available → remaining)</dt><dd class="num"><?= e(days($item['leave_balance_opening'])) ?> → <?= e(days($item['leave_balance_closing'])) ?></dd>
+            </dl>
+        </div>
+    </div>
+    <div class="card">
+        <div class="card-head"><div><h2>How it was calculated</h2><p>Values frozen for this payslip</p></div></div>
+        <div class="card-body">
+            <dl class="dl" style="grid-template-columns:1fr auto">
+                <dt>Salary structure effective from</dt><dd class="num"><?= format_date($snapshot['salary_structure']['effective_from'] ?? null) ?></dd>
+                <dt>Deduction base (<?= e(($settings['deduction_base'] ?? 'basic') === 'basic' ? 'basic salary' : 'basic + allowances') ?>)</dt><dd class="num"><?= e(money($snapshot['deduction_base_amount'] ?? $item['basic_salary'])) ?></dd>
+                <dt>Daily salary = base ÷ <?= e(days($item['working_days'])) ?></dt><dd class="num"><?= e(currency_symbol() . ' ' . number_format((float) $item['daily_rate'], 4)) ?></dd>
+                <dt>Attendance deduction = daily × <?= e(days($item['total_unpaid_days'])) ?></dt><dd class="num"><?= e(money($item['attendance_deduction'])) ?></dd>
+                <dt>Calculation method</dt><dd class="num"><?= e(human_label((string) ($settings['salary_calculation_method'] ?? 'fixed_days'))) ?></dd>
+                <dt>Net rounding</dt><dd class="num"><?= e(human_label((string) ($settings['net_rounding'] ?? 'none'))) ?></dd>
+                <dt>Payment</dt><dd class="num"><?= e(human_label((string) $item['payment_method'])) ?><?= $item['bank_name'] ? ' · ' . e($item['bank_name']) : '' ?></dd>
+            </dl>
+            <p class="help mt-2">The deduction is computed as one exact fraction and rounded once to the paisa.</p>
+        </div>
+    </div>
+</div>
+
+<?php if ($adjustments): ?>
+<div class="card mt-3">
+    <div class="card-head"><h2>Earnings &amp; deductions entered for this month</h2></div>
+    <table class="table"><thead><tr><th>Type</th><th>Reason</th><th class="num">Amount</th><th>Notes</th><th>By</th></tr></thead><tbody>
+        <?php foreach ($adjustments as $a): ?><tr><td><?= e(human_label($a['type'])) ?></td><td><?= e($a['reason']) ?></td><td class="num"><?= e(money($a['amount'])) ?></td><td class="muted"><?= e($a['notes'] ?? '') ?></td><td class="muted"><?= e($a['created_by_name'] ?? '') ?></td></tr><?php endforeach; ?>
+    </tbody></table>
+</div>
+<?php endif; ?>
+
+<form class="card mt-3" method="post" action="<?= e(url('/payroll/items/' . $item['id'] . '/remarks')) ?>">
+    <?= csrf_field() ?>
+    <div class="card-head"><h2>Internal remarks</h2></div>
+    <div class="card-body"><textarea name="remarks" maxlength="500" <?= $locked || !can('payroll.calculate') ? 'disabled' : '' ?> placeholder="Notes for reviewers (not shown on the payslip)"><?= e($item['remarks'] ?? '') ?></textarea></div>
+    <?php if (!$locked && can('payroll.calculate')): ?><div class="form-actions"><button class="btn" type="submit">Save remarks</button></div><?php endif; ?>
+</form>

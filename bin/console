@@ -1,0 +1,128 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Crew HR command line tool.
+ *
+ *   php bin/console migrate               Apply database migrations + default data
+ *   php bin/console seed:demo             Load demo employees & attendance (development only)
+ *   php bin/console permissions:sync      Sync permissions/roles from config
+ *   php bin/console key:generate          Print a new APP_KEY value
+ *   php bin/console user:create           Create a user interactively (or with --email= --name= --role=)
+ *   php bin/console schedule:run [--force] Run due scheduled tasks (same as bin/cron.php)
+ *   php bin/console email:process         Send pending emails now
+ *   php bin/console backup                Create a database backup in storage/backups
+ *   php bin/console install:lock          Mark the application as installed (disables web installer)
+ */
+
+if (PHP_SAPI !== 'cli') {
+    http_response_code(403);
+    exit;
+}
+
+require dirname(__DIR__) . '/app/bootstrap.php';
+
+use App\Core\App;
+use App\Services\BackupService;
+use App\Services\EmailQueueService;
+use App\Services\Migrator;
+use App\Services\PermissionService;
+use App\Services\Scheduler;
+use App\Support\Crypto;
+
+$command = $argv[1] ?? 'help';
+$options = [];
+foreach (array_slice($argv, 2) as $arg) {
+    if (preg_match('/^--([a-z_-]+)(?:=(.*))?$/', $arg, $m)) {
+        $options[$m[1]] = $m[2] ?? true;
+    }
+}
+
+$ask = static function (string $question, bool $hidden = false): string {
+    echo $question . ': ';
+    if ($hidden && DIRECTORY_SEPARATOR === '/') {
+        system('stty -echo');
+        $value = trim((string) fgets(STDIN));
+        system('stty echo');
+        echo "\n";
+        return $value;
+    }
+    return trim((string) fgets(STDIN));
+};
+
+try {
+    switch ($command) {
+        case 'migrate':
+            $applied = (new Migrator(App::db(), BASE_PATH . '/database/migrations'))->migrate();
+            (require BASE_PATH . '/database/seeds/DefaultSeeder.php')();
+            echo $applied ? 'Applied: ' . implode(', ', $applied) . "\n" : "Nothing to migrate.\n";
+            echo "Default data synced.\n";
+            break;
+
+        case 'seed:demo':
+            if (\App\Core\Config::get('app.env') === 'production' && empty($options['force'])) {
+                throw new RuntimeException('Refusing to load demo data in production (use --force if you really mean it).');
+            }
+            (require BASE_PATH . '/database/seeds/DemoSeeder.php')();
+            break;
+
+        case 'permissions:sync':
+            (new PermissionService())->sync();
+            echo "Permissions synced.\n";
+            break;
+
+        case 'key:generate':
+            echo 'APP_KEY=' . Crypto::generateKey() . "\n";
+            break;
+
+        case 'user:create':
+            $email = (string) ($options['email'] ?? $ask('Email'));
+            $name = (string) ($options['name'] ?? $ask('Full name'));
+            $role = (string) ($options['role'] ?? 'super_admin');
+            $password = (string) ($options['password'] ?? $ask('Password (min 10 chars, letters + numbers)', true));
+            \App\Core\Validator::validate(compact('email', 'name', 'password'), ['email' => 'required|email', 'name' => 'required|max:150', 'password' => 'required|password']);
+            $roleId = App::db()->fetchValue('SELECT id FROM roles WHERE slug = :s', ['s' => $role]);
+            if (!$roleId) {
+                throw new RuntimeException("Unknown role [$role]. Run 'migrate' first.");
+            }
+            App::db()->insert('users', [
+                'role_id' => $roleId, 'name' => $name, 'email' => strtolower($email),
+                'password_hash' => password_hash($password, PASSWORD_DEFAULT), 'password_changed_at' => date('Y-m-d H:i:s'),
+            ]);
+            echo "User $email created with role $role.\n";
+            break;
+
+        case 'schedule:run':
+            foreach ((new Scheduler())->runDue(false, !empty($options['force'])) as $task => $result) {
+                echo str_pad($task, 18) . $result . "\n";
+            }
+            break;
+
+        case 'email:process':
+            $r = App::get(EmailQueueService::class)->process(null, (int) ($options['limit'] ?? 50));
+            echo "Sent: {$r['sent']}, failed: {$r['failed']}\n";
+            break;
+
+        case 'backup':
+            echo 'Backup written to ' . App::get(BackupService::class)->run() . "\n";
+            break;
+
+        case 'install:lock':
+            file_put_contents(storage_path('installed.lock'), date('c'));
+            echo "Installer locked.\n";
+            break;
+
+        default:
+            $doc = file_get_contents(__FILE__);
+            preg_match('#/\*(.*?)\*/#s', (string) $doc, $m);
+            echo trim(str_replace(' * ', '', $m[1] ?? '')) . "\n";
+    }
+} catch (\App\Core\ValidationException $e) {
+    fwrite(STDERR, 'Error: ' . implode(' ', $e->errors) . "\n");
+    exit(1);
+} catch (Throwable $e) {
+    fwrite(STDERR, 'Error: ' . $e->getMessage() . "\n");
+    exit(1);
+}

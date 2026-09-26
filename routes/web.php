@@ -1,0 +1,149 @@
+<?php
+
+/** @var App\Core\Router $router */
+
+use App\Controllers as C;
+
+// ---- Public -----------------------------------------------------------
+$router->get('/install', [C\InstallController::class, 'show']);
+$router->post('/install', [C\InstallController::class, 'store']);
+$router->get('/branding/logo', [C\FileController::class, 'logo']);
+$router->get('/cron/run', [C\CronController::class, 'run'], ['throttle:30,1']);
+
+$router->group('', ['csrf'], function ($r): void {
+    $r->group('', ['guest'], function ($r): void {
+        $r->get('/login', [C\AuthController::class, 'showLogin']);
+        $r->post('/login', [C\AuthController::class, 'login'], ['throttle:20,1']);
+        $r->get('/forgot-password', [C\AuthController::class, 'showForgot']);
+        $r->post('/forgot-password', [C\AuthController::class, 'sendReset'], ['throttle:5,10']);
+        $r->get('/reset-password/{token}', [C\AuthController::class, 'showReset']);
+        $r->post('/reset-password/{token}', [C\AuthController::class, 'reset'], ['throttle:10,10']);
+    });
+
+    // ---- Authenticated ------------------------------------------------------
+    $r->group('', ['auth'], function ($r): void {
+        $r->post('/logout', [C\AuthController::class, 'logout']);
+        $r->get('/profile', [C\ProfileController::class, 'show']);
+        $r->post('/profile/password', [C\ProfileController::class, 'password'], ['throttle:10,10']);
+
+        $r->get('/', [C\DashboardController::class, 'index']);
+        $r->get('/search', [C\SearchController::class, 'index'], ['can:employees.view']);
+
+        // Employees
+        $r->get('/employees', [C\EmployeeController::class, 'index'], ['can:employees.view']);
+        $r->get('/employees/export', [C\EmployeeController::class, 'export'], ['can:employees.view']);
+        $r->get('/employees/create', [C\EmployeeController::class, 'create'], ['can:employees.create']);
+        $r->post('/employees', [C\EmployeeController::class, 'store'], ['can:employees.create']);
+        $r->get('/employees/{id}', [C\EmployeeController::class, 'show'], ['can:employees.view']);
+        $r->get('/employees/{id}/edit', [C\EmployeeController::class, 'edit'], ['can:employees.edit']);
+        $r->post('/employees/{id}', [C\EmployeeController::class, 'update'], ['can:employees.edit']);
+        $r->post('/employees/{id}/status', [C\EmployeeController::class, 'status'], ['can:employees.deactivate']);
+        $r->post('/employees/{id}/salary', [C\EmployeeController::class, 'salary'], ['can:employees.salary']);
+        $r->get('/employees/{id}/photo', [C\FileController::class, 'photo'], ['can:employees.view']);
+
+        // Departments
+        $r->get('/departments', [C\DepartmentController::class, 'index'], ['can:departments.view']);
+        $r->post('/departments', [C\DepartmentController::class, 'store'], ['can:departments.manage']);
+        $r->get('/departments/{id}', [C\DepartmentController::class, 'show'], ['can:departments.view']);
+        $r->post('/departments/{id}', [C\DepartmentController::class, 'update'], ['can:departments.manage']);
+        $r->post('/departments/{id}/toggle', [C\DepartmentController::class, 'toggle'], ['can:departments.manage']);
+
+        // Attendance
+        $r->get('/attendance', [C\AttendanceController::class, 'index'], ['can:attendance.view']);
+        $r->get('/attendance/day', [C\AttendanceController::class, 'day'], ['can:attendance.view']);
+        $r->post('/attendance/day', [C\AttendanceController::class, 'saveDay'], ['can:attendance.edit']);
+        $r->post('/attendance/mark', [C\AttendanceController::class, 'mark'], ['can:attendance.edit']);
+        $r->post('/attendance/bulk', [C\AttendanceController::class, 'bulk'], ['can:attendance.edit']);
+        $r->get('/attendance/import', [C\AttendanceController::class, 'importForm'], ['can:attendance.import']);
+        $r->post('/attendance/import', [C\AttendanceController::class, 'import'], ['can:attendance.import']);
+        $r->get('/attendance/import/template', [C\AttendanceController::class, 'template'], ['can:attendance.import']);
+        $r->get('/holidays', [C\HolidayController::class, 'index'], ['can:attendance.view']);
+        $r->post('/holidays', [C\HolidayController::class, 'store'], ['can:holidays.manage']);
+        $r->post('/holidays/{id}/delete', [C\HolidayController::class, 'destroy'], ['can:holidays.manage']);
+
+        // Leaves
+        $r->get('/leaves', [C\LeaveController::class, 'index'], ['can:leaves.view']);
+        $r->get('/leaves/employee/{id}', [C\LeaveController::class, 'employee'], ['can:leaves.view']);
+        $r->post('/leaves/adjust', [C\LeaveController::class, 'adjust'], ['can:leaves.manage']);
+        $r->get('/leaves/types', [C\LeaveController::class, 'types'], ['can:leaves.view']);
+        $r->post('/leaves/types', [C\LeaveController::class, 'storeType'], ['can:leaves.manage']);
+        $r->post('/leaves/types/{id}', [C\LeaveController::class, 'updateType'], ['can:leaves.manage']);
+
+        // Payroll
+        $r->get('/payroll', [C\PayrollController::class, 'index'], ['can:payroll.view']);
+        $r->get('/payroll/history', [C\PayrollController::class, 'history'], ['can:payroll.view']);
+        $r->post('/payroll/calculate', [C\PayrollController::class, 'calculate'], ['can:payroll.calculate']);
+        $r->post('/payroll/{id}/transition', [C\PayrollController::class, 'transition'], ['can:payroll.review|payroll.approve|payroll.finalize|payroll.mark_paid']);
+        $r->post('/payroll/{id}/reopen', [C\PayrollController::class, 'reopen'], ['can:payroll.reopen']);
+        $r->get('/payroll/items/{id}', [C\PayrollController::class, 'item'], ['can:payroll.view']);
+        $r->post('/payroll/items/{id}/recalculate', [C\PayrollController::class, 'recalculateItem'], ['can:payroll.calculate']);
+        $r->post('/payroll/items/{id}/remarks', [C\PayrollController::class, 'remarks'], ['can:payroll.calculate']);
+        $r->get('/payroll/adjustments', [C\PayrollController::class, 'adjustments'], ['can:payroll.view']);
+        $r->post('/payroll/adjustments', [C\PayrollController::class, 'storeAdjustment'], ['can:payroll.calculate']);
+        $r->post('/payroll/adjustments/{id}/delete', [C\PayrollController::class, 'deleteAdjustment'], ['can:payroll.calculate']);
+
+        // Advances
+        $r->get('/advances', [C\AdvanceController::class, 'index'], ['can:advances.view']);
+        $r->get('/advances/create', [C\AdvanceController::class, 'create'], ['can:advances.manage']);
+        $r->post('/advances', [C\AdvanceController::class, 'store'], ['can:advances.manage']);
+        $r->get('/advances/{id}', [C\AdvanceController::class, 'show'], ['can:advances.view']);
+        $r->post('/advances/{id}/cancel', [C\AdvanceController::class, 'cancel'], ['can:advances.manage']);
+        $r->post('/advances/{id}/settle', [C\AdvanceController::class, 'settle'], ['can:advances.manage']);
+
+        // Payslips & email
+        $r->get('/payslips', [C\PayslipController::class, 'index'], ['can:payslips.view']);
+        $r->post('/payslips/generate', [C\PayslipController::class, 'generate'], ['can:payslips.generate']);
+        $r->get('/payslips/{id}/download', [C\PayslipController::class, 'download'], ['can:payslips.view']);
+        $r->get('/payslips/{id}/preview', [C\PayslipController::class, 'preview'], ['can:payslips.view|payroll.view']);
+        $r->get('/payslips/send', [C\EmailController::class, 'compose'], ['can:payslips.email']);
+        $r->post('/payslips/send', [C\EmailController::class, 'queue'], ['can:payslips.email']);
+        $r->get('/email/batches/{id}', [C\EmailController::class, 'batch'], ['can:payslips.email|email_logs.view']);
+        $r->post('/email/batches/{id}/process', [C\EmailController::class, 'process'], ['can:payslips.email']);
+        $r->post('/email/batches/{id}/retry', [C\EmailController::class, 'retryBatch'], ['can:payslips.email']);
+        $r->post('/email/logs/{id}/retry', [C\EmailController::class, 'retry'], ['can:payslips.email']);
+        $r->get('/email-logs', [C\EmailController::class, 'logs'], ['can:email_logs.view']);
+
+        // Reports & logs
+        $r->get('/reports', [C\ReportController::class, 'index'], ['can:reports.view']);
+        $r->get('/reports/{type}', [C\ReportController::class, 'show'], ['can:reports.view']);
+        $r->get('/audit-logs', [C\AuditController::class, 'index'], ['can:audit_logs.view']);
+        $r->get('/audit-logs/{id}', [C\AuditController::class, 'show'], ['can:audit_logs.view']);
+
+        // Administration
+        $r->get('/settings', [C\SettingsController::class, 'index'], ['can:settings.manage']);
+        $r->post('/settings/test-email', [C\SettingsController::class, 'testEmail'], ['can:settings.manage', 'throttle:5,1']);
+        $r->get('/settings/backups', [C\SettingsController::class, 'backups'], ['can:settings.manage']);
+        $r->post('/settings/backups', [C\SettingsController::class, 'createBackup'], ['can:settings.manage']);
+        $r->get('/settings/backups/{name}', [C\SettingsController::class, 'downloadBackup'], ['can:settings.manage']);
+        $r->get('/settings/{group}', [C\SettingsController::class, 'edit'], ['can:settings.manage']);
+        $r->post('/settings/{group}', [C\SettingsController::class, 'update'], ['can:settings.manage']);
+        $r->get('/users', [C\UserController::class, 'index'], ['can:users.manage']);
+        $r->get('/users/create', [C\UserController::class, 'create'], ['can:users.manage']);
+        $r->post('/users', [C\UserController::class, 'store'], ['can:users.manage']);
+        $r->get('/users/{id}/edit', [C\UserController::class, 'edit'], ['can:users.manage']);
+        $r->post('/users/{id}', [C\UserController::class, 'update'], ['can:users.manage']);
+        $r->get('/roles', [C\RoleController::class, 'index'], ['can:users.manage']);
+        $r->get('/roles/create', [C\RoleController::class, 'create'], ['can:users.manage']);
+        $r->post('/roles', [C\RoleController::class, 'store'], ['can:users.manage']);
+        $r->get('/roles/{id}/edit', [C\RoleController::class, 'edit'], ['can:users.manage']);
+        $r->post('/roles/{id}', [C\RoleController::class, 'update'], ['can:users.manage']);
+        $r->get('/biometric', [C\BiometricController::class, 'index'], ['can:biometric.manage']);
+        $r->post('/biometric/devices', [C\BiometricController::class, 'storeDevice'], ['can:biometric.manage']);
+        $r->post('/biometric/devices/{id}', [C\BiometricController::class, 'updateDevice'], ['can:biometric.manage']);
+        $r->post('/biometric/devices/{id}/sync', [C\BiometricController::class, 'sync'], ['can:biometric.manage']);
+        $r->post('/biometric/process', [C\BiometricController::class, 'process'], ['can:biometric.manage']);
+        $r->post('/biometric/keys', [C\BiometricController::class, 'storeKey'], ['can:biometric.manage']);
+        $r->post('/biometric/keys/{id}/revoke', [C\BiometricController::class, 'revokeKey'], ['can:biometric.manage']);
+
+        // Employee self-service portal
+        $r->group('/portal', ['portal'], function ($r): void {
+            $r->get('', [C\PortalController::class, 'dashboard']);
+            $r->get('/attendance', [C\PortalController::class, 'attendance']);
+            $r->get('/leave', [C\PortalController::class, 'leave']);
+            $r->get('/payslips', [C\PortalController::class, 'payslips']);
+            $r->get('/payslips/{id}/download', [C\PortalController::class, 'download']);
+            $r->get('/advances', [C\PortalController::class, 'advances']);
+            $r->get('/profile', [C\PortalController::class, 'profile']);
+        });
+    });
+});

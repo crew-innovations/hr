@@ -1,0 +1,1 @@
+<?= \App\Core\View::partial('partials/empty', ['icon' => 'lock', 'title' => 'No modules assigned', 'text' => 'Your account does not have access to any module yet. Please contact the administrator.']) ?>
