@@ -1,0 +1,41 @@
+<div class="page-head"><div><h1>Leave requests</h1><p>Requests and late-arrival notices sent from the employee portal.</p></div></div>
+<div class="card">
+    <nav class="tabs">
+        <?php foreach (['pending' => 'Pending', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled', 'all' => 'All'] as $k => $l): ?>
+            <a href="<?= e(url('/leave-requests', ['status' => $k])) ?>" class="<?= $status === $k ? 'active' : '' ?>"><?= e($l) ?><?= $k !== 'all' && !empty($counts[$k]) ? ' (' . (int) $counts[$k] . ')' : '' ?></a>
+        <?php endforeach; ?>
+    </nav>
+    <?php if (!$rows): ?>
+        <?= \App\Core\View::partial('partials/empty', ['icon' => 'leave', 'title' => $status === 'pending' ? 'No pending requests' : 'Nothing here', 'text' => 'Employees send leave requests and late notices from their portal.']) ?>
+    <?php else: ?>
+    <div class="table-wrap"><table class="table">
+        <thead><tr><th>Employee</th><th>Request</th><th>Dates</th><th>Reason</th><th>Balance</th><th>Status</th><th></th></tr></thead>
+        <tbody><?php foreach ($rows as $r): $b = $balances[$r['employee_id']] ?? null; ?>
+            <tr>
+                <td><a class="strong" href="<?= e(url('/employees/' . $r['employee_id'])) ?>"><?= e($r['full_name']) ?></a><div class="small muted"><?= e($r['employee_code']) ?> · <?= e($r['department'] ?? '') ?></div></td>
+                <td><?php if ($r['kind'] === 'late_arrival'): ?><span class="badge badge-amber">Late arrival</span><div class="small muted">Expected ~<?= e(substr((string) $r['expected_arrival'], 0, 5)) ?></div>
+                    <?php else: ?><span class="badge badge-blue"><?= e($r['leave_type_name'] ?? 'Leave') ?></span><div class="small muted"><?= $r['day_part'] === 'half' ? 'Half day' : e(days($r['working_days'])) . ' working day(s)' ?><?= $r['uses_balance'] ? '' : ' · unpaid' ?></div><?php endif; ?></td>
+                <td class="nowrap"><?= e(format_date($r['start_date'], 'D, d M')) ?><?= $r['end_date'] !== $r['start_date'] ? '<br>→ ' . e(format_date($r['end_date'], 'D, d M')) : '' ?><div class="small muted">sent <?= e(format_datetime($r['created_at'])) ?></div></td>
+                <td class="small" style="max-width:280px"><?= e($r['reason']) ?><?php if ($r['review_note']): ?><div class="muted">HR: <?= e($r['review_note']) ?></div><?php endif; ?></td>
+                <td class="small"><?= $b ? e(days($b['remaining'])) . ' left of ' . e(days($b['available'])) : '—' ?></td>
+                <td><?= status_badge($r['status'] === 'approved' ? 'completed' : ($r['status'] === 'rejected' ? 'failed' : ($r['status'] === 'cancelled' ? 'cancelled' : 'pending')), ucfirst($r['status'])) ?><?php if ($r['reviewer']): ?><div class="small muted"><?= e($r['reviewer']) ?></div><?php endif; ?></td>
+                <td class="actions">
+                    <?php if ($r['status'] === 'pending' && can('leave_requests.manage')): ?>
+                        <form class="inline-form" method="post" action="<?= e(url('/leave-requests/' . $r['id'] . '/approve')) ?>"><?= csrf_field() ?><button class="btn btn-xs btn-success" type="submit"><?= icon('check', 'icon icon-sm') ?> Approve</button></form>
+                        <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>">Reject</button>
+                    <?php endif; ?>
+                </td>
+            </tr>
+        <?php endforeach; ?></tbody>
+    </table></div>
+    <?php endif; ?>
+</div>
+<div class="alert alert-info mt-3"><?= icon('info') ?><div><b>Approve</b> writes Leave / Half Day Leave into attendance (paid from the balance, remainder unpaid). <b>Reject</b> marks past days without a sign-in as Absent; future days become Absent automatically if the employee doesn't sign in. A rejected late notice turns that day's late sign-in into Half Day Absent.</div></div>
+<dialog class="modal" id="reject-dialog">
+    <form method="post" action="">
+        <?= csrf_field() ?>
+        <div class="modal-head"><h2>Reject request — <span data-text="employee_name"></span></h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
+        <div class="modal-body"><div class="field"><label for="note">Reason (shown to the employee)</label><textarea id="note" name="note" maxlength="500" rows="3"></textarea></div></div>
+        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-danger" type="submit">Reject</button></div>
+    </form>
+</dialog>

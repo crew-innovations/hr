@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use App\Core\App;
+use App\Core\Request;
+use App\Core\Response;
+use App\Services\LeaveRequestService;
+use App\Services\LeaveService;
+use App\Support\Period;
+
+final class LeaveRequestController extends Controller
+{
+    public function index(Request $request): Response
+    {
+        $status = in_array($request->query('status'), ['pending', 'approved', 'rejected', 'cancelled', 'all'], true) ? $request->query('status') : 'pending';
+        $params = [];
+        $where = '1=1';
+        if ($status !== 'all') {
+            $where = 'r.status = :s';
+            $params['s'] = $status;
+        }
+        $rows = $this->db()->fetchAll(
+            "SELECT r.*, e.full_name, e.employee_code, d.name AS department, lt.name AS leave_type_name, lt.uses_balance, u.name AS reviewer
+             FROM leave_requests r JOIN employees e ON e.id = r.employee_id LEFT JOIN departments d ON d.id = e.department_id
+             LEFT JOIN leave_types lt ON lt.id = r.leave_type_id LEFT JOIN users u ON u.id = r.reviewed_by
+             WHERE $where ORDER BY " . ($status === 'pending' ? 'r.start_date ASC, r.id ASC' : 'r.id DESC') . ' LIMIT 200',
+            $params
+        );
+        $balances = [];
+        foreach ($rows as $r) {
+            if ($r['status'] === 'pending' && $r['kind'] === 'leave' && !isset($balances[$r['employee_id']])) {
+                $balances[$r['employee_id']] = App::get(LeaveService::class)->summary((int) $r['employee_id'], Period::fromDate($r['start_date']));
+            }
+        }
+        $counts = array_column($this->db()->fetchAll('SELECT status, COUNT(*) c FROM leave_requests GROUP BY status'), 'c', 'status');
+        return $this->view('leave_requests/index', ['title' => 'Leave requests', 'rows' => $rows, 'status' => $status, 'counts' => $counts, 'balances' => $balances]);
+    }
+
+    public function approve(Request $request, string $id): Response
+    {
+        $data = $this->validate($request, ['note' => 'nullable|max:500']);
+        App::get(LeaveRequestService::class)->approve($this->intParam($id), $this->userId(), $data['note']);
+        return $this->back($request, 'Request approved. Attendance has been updated.', '/leave-requests');
+    }
+
+    public function reject(Request $request, string $id): Response
+    {
+        $data = $this->validate($request, ['note' => 'nullable|max:500']);
+        App::get(LeaveRequestService::class)->reject($this->intParam($id), $this->userId(), $data['note']);
+        return $this->back($request, 'Request rejected. The employee has been notified.', '/leave-requests');
+    }
+}

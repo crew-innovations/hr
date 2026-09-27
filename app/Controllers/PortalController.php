@@ -8,19 +8,26 @@ use App\Core\App;
 use App\Core\HttpException;
 use App\Core\Request;
 use App\Core\Response;
+use App\Core\Session;
 use App\Services\AdvanceService;
 use App\Services\AttendanceService;
+use App\Services\LeaveRequestService;
 use App\Services\LeaveService;
+use App\Services\OnboardingService;
 use App\Services\PayrollLockService;
 use App\Services\PayslipService;
+use App\Services\WebAttendanceService;
 use App\Support\Period;
 
 /**
- * Employee self-service. Every query is scoped to the signed-in user's own
- * employee_id — IDs from the URL are always checked against it.
+ * Employee self-service (mobile app layout). Every query is scoped to the
+ * signed-in user's own employee_id — IDs from the URL are always checked
+ * against it.
  */
 final class PortalController extends Controller
 {
+    private const LAYOUT = 'layouts/portal';
+
     private function employeeId(): int
     {
         $id = App::auth()->employeeId();
@@ -38,6 +45,11 @@ final class PortalController extends Controller
         );
     }
 
+    private function page(string $template, array $data): Response
+    {
+        return $this->view($template, $data, self::LAYOUT);
+    }
+
     private function finalizedItems(int $employeeId): array
     {
         [$in, $params] = \App\Core\Database::in(PayrollLockService::LOCKED_STATUSES, 's');
@@ -52,44 +64,97 @@ final class PortalController extends Controller
     public function dashboard(Request $request): Response
     {
         $employee = $this->employee();
-        $period = Period::current();
-        return $this->view('portal/dashboard', [
-            'title' => 'My dashboard',
+        return $this->page('portal/dashboard', [
+            'title' => 'Home',
             'employee' => $employee,
-            'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], $period),
-            'payslips' => array_slice($this->finalizedItems((int) $employee['id']), 0, 3),
+            'ctx' => App::get(WebAttendanceService::class)->context($employee, $request->ip()),
+            'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], Period::current()),
+            'payslips' => array_slice($this->finalizedItems((int) $employee['id']), 0, 2),
             'advances' => array_filter(App::get(AdvanceService::class)->list(['employee_id' => $employee['id']]), fn ($a) => $a['status'] === 'active'),
-            'today' => $this->db()->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = CURDATE()', ['e' => $employee['id']]),
+            'requests' => array_slice(App::get(LeaveRequestService::class)->forEmployee((int) $employee['id'], 3), 0, 3),
         ]);
     }
 
+    // ------------------------------------------------------------------ attendance
     public function attendance(Request $request): Response
     {
         $employee = $this->employee();
         $period = Period::isValid($request->query('period')) ? Period::fromString($request->query('period')) : Period::current();
         $grid = App::get(AttendanceService::class)->grid($period, ['employee_id' => $employee['id']]);
-        return $this->view('portal/attendance', [
-            'title' => 'My attendance',
+        return $this->page('portal/attendance', [
+            'title' => 'Attendance',
             'employee' => $employee,
             'period' => $period,
+            'ctx' => App::get(WebAttendanceService::class)->context($employee, $request->ip()),
             'records' => $grid['records'][(int) $employee['id']] ?? [],
             'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], $period),
+            'punches' => App::get(WebAttendanceService::class)->log(['employee_id' => $employee['id']], 6),
         ]);
     }
 
+    public function punch(Request $request): Response
+    {
+        $result = App::get(WebAttendanceService::class)->punch(
+            $this->employeeId(),
+            (string) $request->input('type'),
+            $request->ip(),
+            $request->userAgent(),
+            is_string($request->input('selfie')) ? $request->input('selfie') : null,
+            $request->input('face_descriptor')
+        );
+        return $this->json(['ok' => true, 'status' => $result['status'], 'label' => $result['label'], 'message' => $result['message']]);
+    }
+
+    // ------------------------------------------------------------------ leave
     public function leave(Request $request): Response
     {
         $employee = $this->employee();
-        return $this->view('portal/leave', [
-            'title' => 'My leave',
+        $service = App::get(LeaveRequestService::class);
+        return $this->page('portal/leave', [
+            'title' => 'Leave',
+            'employee' => $employee,
             'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], Period::current()),
             'history' => App::get(LeaveService::class)->history((int) $employee['id']),
+            'requests' => $service->forEmployee((int) $employee['id']),
+            'types' => $service->requestableTypes(),
+            'enabled' => App::settings()->bool('leave_requests_enabled'),
+            'workStart' => (string) App::settings()->get('work_start_time', '09:00'),
+            'tab' => in_array($request->query('tab'), ['apply', 'late', 'history'], true) ? $request->query('tab') : 'apply',
         ]);
     }
 
+    private function assertRequestsEnabled(): void
+    {
+        if (!App::settings()->bool('leave_requests_enabled')) {
+            throw new HttpException(403, 'Leave requests are turned off. Please contact HR.');
+        }
+    }
+
+    public function requestLeave(Request $request): Response
+    {
+        $this->assertRequestsEnabled();
+        App::get(LeaveRequestService::class)->create($this->employeeId(), $request->all(), $this->userId(), $request->ip());
+        return $this->redirect('/portal/leave?tab=history', 'Leave request sent to HR. You will be notified when it is reviewed.');
+    }
+
+    public function lateNotice(Request $request): Response
+    {
+        $this->assertRequestsEnabled();
+        App::get(LeaveRequestService::class)->createLateNotice($this->employeeId(), $request->all(), $this->userId(), $request->ip());
+        return $this->redirect('/portal/leave?tab=history', 'Late-arrival notice sent. A late sign-in on that day will count as a paid half day.');
+    }
+
+    public function cancelRequest(Request $request, string $id): Response
+    {
+        App::get(LeaveRequestService::class)->cancel($this->intParam($id), $this->employeeId(), $this->userId());
+        return $this->redirect('/portal/leave?tab=history', 'Request cancelled.');
+    }
+
+    // ------------------------------------------------------------------ payslips & advances
     public function payslips(Request $request): Response
     {
-        return $this->view('portal/payslips', ['title' => 'My payslips', 'items' => $this->finalizedItems($this->employeeId())]);
+        return $this->page('portal/payslips', ['title' => 'Payslips', 'items' => $this->finalizedItems($this->employeeId()),
+            'advances' => App::get(AdvanceService::class)->list(['employee_id' => $this->employeeId()])]);
     }
 
     public function download(Request $request, string $id): Response
@@ -107,11 +172,78 @@ final class PortalController extends Controller
 
     public function advances(Request $request): Response
     {
-        return $this->view('portal/advances', ['title' => 'My advances', 'advances' => App::get(AdvanceService::class)->list(['employee_id' => $this->employeeId()])]);
+        return $this->redirect('/portal/payslips#advances');
     }
 
+    // ------------------------------------------------------------------ profile & documents
     public function profile(Request $request): Response
     {
-        return $this->view('portal/profile', ['title' => 'My profile', 'employee' => $this->employee()]);
+        $employee = $this->employee();
+        $onboarding = App::get(OnboardingService::class);
+        return $this->page('portal/profile', [
+            'title' => 'Profile',
+            'employee' => $employee,
+            'editable' => $onboarding->canEditProfile($employee),
+            'documents' => $onboarding->documents((int) $employee['id']),
+            'docTypes' => OnboardingService::DOC_TYPES,
+        ]);
+    }
+
+    public function submitProfile(Request $request): Response
+    {
+        $selfie = $request->input('selfie');
+        App::get(OnboardingService::class)->submitProfile(
+            $this->employeeId(),
+            $request->all(),
+            $request->file('photo'),
+            is_string($selfie) && $selfie !== '' ? $selfie : null,
+            $request->input('face_descriptor'),
+            (int) $this->userId()
+        );
+        return $this->redirect('/portal/profile', 'Profile submitted. HR will review it shortly.');
+    }
+
+    public function uploadDocument(Request $request): Response
+    {
+        $file = $request->file('document');
+        if ($file === null) {
+            throw \App\Core\ValidationException::withMessage('document', 'Choose a file to upload.');
+        }
+        $employee = $this->employee();
+        App::get(OnboardingService::class)->addDocument((int) $employee['id'], $file, (string) $request->input('doc_type'), $request->input('title'), $this->userId());
+        if ($employee['profile_status'] === 'approved') {
+            App::get(\App\Services\NotifyService::class)->toPermission('employees.review', $employee['full_name'] . ' uploaded a new document', null, '/employees/' . $employee['id'] . '?tab=onboarding');
+        }
+        return $this->redirect('/portal/profile#documents', 'Document uploaded.');
+    }
+
+    public function deleteDocument(Request $request, string $id): Response
+    {
+        $employee = $this->employee();
+        if (!App::get(OnboardingService::class)->canEditProfile($employee)) {
+            throw new \App\Exceptions\BusinessRuleException('Documents of an approved profile can only be removed by HR.');
+        }
+        App::get(OnboardingService::class)->deleteDocument($this->intParam($id), (int) $employee['id'], $this->userId());
+        return $this->redirect('/portal/profile#documents', 'Document removed.');
+    }
+
+    public function document(Request $request, string $id): Response
+    {
+        $doc = $this->findOrFail('SELECT * FROM employee_documents WHERE id = :id AND employee_id = :e AND deleted_at IS NULL', ['id' => $this->intParam($id), 'e' => $this->employeeId()]);
+        $path = App::get(OnboardingService::class)->documentPath($doc);
+        if ($path === null) {
+            throw new HttpException(404);
+        }
+        return Response::download($path, $doc['original_name'], $doc['mime_type'], true);
+    }
+
+    public function photo(Request $request): Response
+    {
+        $name = $this->db()->fetchValue('SELECT photo_path FROM employees WHERE id = :id', ['id' => $this->employeeId()]);
+        $path = $name ? storage_path('uploads/photos/' . basename((string) $name)) : '';
+        if ($path === '' || !is_file($path)) {
+            throw new HttpException(404);
+        }
+        return Response::download($path, 'photo', (new \finfo(FILEINFO_MIME_TYPE))->file($path) ?: 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=600');
     }
 }

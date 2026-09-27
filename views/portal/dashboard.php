@@ -1,10 +1,39 @@
-<div class="page-head"><div><h1>Hello, <?= e(explode(' ', $employee['full_name'])[0]) ?></h1><p><?= e($employee['designation'] ?? '') ?> · <?= e($employee['department'] ?? '') ?> · <?= e($employee['employee_code']) ?></p></div></div>
-<div class="grid grid-3">
-    <div class="card stat"><div class="stat-label"><span class="stat-icon tone-green"><?= icon('calendar-check') ?></span> Today</div><div class="stat-value" style="font-size:20px"><?= $today ? e(App\Models\AttendanceStatus::meta($today['status'])['label']) : 'Not marked yet' ?></div></div>
-    <div class="card stat"><div class="stat-label"><span class="stat-icon tone-blue"><?= icon('leave') ?></span> Paid leave this month</div><div class="stat-value"><?= e(days($leave['remaining'])) ?> <span class="small muted">remaining</span></div><div class="stat-sub">Allocation <?= e(days($leave['available'])) ?> · Used <?= e(days($leave['used'])) ?></div></div>
-    <div class="card stat"><div class="stat-label"><span class="stat-icon tone-amber"><?= icon('coins') ?></span> Advance balance</div><div class="stat-value"><?= e(money(App\Support\Money::fromMinor(array_sum(array_map(fn ($a) => App\Support\Money::toMinor($a['remaining']), $advances))))) ?></div></div>
+<?php
+$profileTodo = in_array($employee['profile_status'], ['pending', 'changes_requested'], true);
+$advanceTotal = App\Support\Money::fromMinor(array_sum(array_map(fn ($a) => App\Support\Money::toMinor($a['remaining']), $advances)));
+?>
+<?php if ($profileTodo): ?>
+    <a class="banner-task" href="<?= e(url('/portal/profile')) ?>"><?= icon('alert') ?>
+        <span><strong><?= $employee['profile_status'] === 'changes_requested' ? 'HR asked you to update your profile' : 'Kindly complete your profile' ?></strong>
+        <?= $employee['profile_status'] === 'changes_requested' && $employee['profile_review_note'] ? e($employee['profile_review_note']) : 'Personal details, documents, profile picture and a live selfie.' ?></span></a>
+<?php elseif ($employee['profile_status'] === 'submitted'): ?>
+    <div class="banner-task" style="background:#eaf0fd;border-color:#cbd8f6;color:#1d3f94"><?= icon('clock') ?><span><strong>Profile under review</strong>HR is reviewing your profile. Sign-in is enabled after approval.</span></div>
+<?php endif; ?>
+
+<?= \App\Core\View::partial('portal/_punch', ['ctx' => $ctx, 'employee' => $employee]) ?>
+
+<h2 class="section">Overview</h2>
+<div class="tiles">
+    <a class="tile" href="<?= e(url('/portal/leave')) ?>"><div class="t-label">Paid leave left</div><div class="t-value"><?= e(days($leave['remaining'])) ?></div><div class="t-sub">of <?= e(days($leave['available'])) ?> this month</div></a>
+    <a class="tile" href="<?= e(url('/portal/attendance')) ?>"><div class="t-label">Unpaid days</div><div class="t-value"><?= e(days($leave['unpaid'])) ?></div><div class="t-sub">this month (leave)</div></a>
+    <a class="tile" href="<?= e(url('/portal/payslips')) ?>"><div class="t-label">Last payslip</div><div class="t-value" style="font-size:18px"><?= $payslips ? e(money($payslips[0]['net_salary'])) : '—' ?></div><div class="t-sub"><?= $payslips ? e(period_label($payslips[0]['period'])) : 'None yet' ?></div></a>
+    <a class="tile" href="<?= e(url('/portal/payslips#advances')) ?>"><div class="t-label">Advance balance</div><div class="t-value" style="font-size:18px"><?= e(money($advanceTotal)) ?></div><div class="t-sub"><?= count($advances) ?> active</div></a>
 </div>
-<div class="card mt-3"><div class="card-head"><h2>Latest payslips</h2><a class="btn btn-sm" href="<?= e(url('/portal/payslips')) ?>">All payslips</a></div>
-    <?php if (!$payslips): ?><div class="card-body muted">No payslips yet.</div><?php else: ?>
-    <table class="table"><tbody><?php foreach ($payslips as $p): ?><tr><td class="strong"><?= e(period_label($p['period'])) ?></td><td class="num"><?= e(money($p['net_salary'])) ?></td><td class="actions"><a class="btn btn-xs" href="<?= e(url('/portal/payslips/' . $p['id'] . '/download')) ?>"><?= icon('download', 'icon icon-sm') ?> Download</a></td></tr><?php endforeach; ?></tbody></table>
-    <?php endif; ?></div>
+
+<h2 class="section">Quick actions</h2>
+<div class="card">
+    <a class="list-item" href="<?= e(url('/portal/leave?tab=apply')) ?>"><span class="stat-icon tone-blue"><?= icon('leave') ?></span><span class="li-main"><span class="li-title">Request leave</span><span class="li-sub">Casual leave 12 h in advance · sick leave any time</span></span><?= icon('chevron-right', 'icon icon-sm') ?></a>
+    <a class="list-item" href="<?= e(url('/portal/leave?tab=late')) ?>"><span class="stat-icon tone-amber"><?= icon('clock') ?></span><span class="li-main"><span class="li-title">I'll be late</span><span class="li-sub">Tell HR before the office starts</span></span><?= icon('chevron-right', 'icon icon-sm') ?></a>
+    <a class="list-item" href="<?= e(url('/portal/payslips')) ?>"><span class="stat-icon tone-green"><?= icon('file') ?></span><span class="li-main"><span class="li-title">Payslips</span><span class="li-sub">Download your salary slips</span></span><?= icon('chevron-right', 'icon icon-sm') ?></a>
+    <button class="list-item" type="button" data-install-app hidden style="width:100%;border:0;background:none;text-align:left;font:inherit;cursor:pointer"><span class="stat-icon tone-purple"><?= icon('download') ?></span><span class="li-main"><span class="li-title">Install the app</span><span class="li-sub">Add Crew HR to your home screen</span></span></button>
+</div>
+
+<?php if ($requests): ?>
+<h2 class="section">Recent requests</h2>
+<div class="card">
+    <?php foreach ($requests as $r): ?>
+        <a class="list-item" href="<?= e(url('/portal/leave?tab=history')) ?>"><span class="li-main"><span class="li-title"><?= e($r['kind'] === 'late_arrival' ? 'Late arrival' : ($r['leave_type_name'] ?? 'Leave')) ?></span>
+            <span class="li-sub"><?= e(format_date($r['start_date'], 'D, d M')) ?><?= $r['end_date'] !== $r['start_date'] ? ' – ' . e(format_date($r['end_date'], 'd M')) : '' ?></span></span><?= status_badge($r['status'] === 'approved' ? 'completed' : ($r['status'] === 'rejected' ? 'failed' : $r['status']), ucfirst($r['status'])) ?></a>
+    <?php endforeach; ?>
+</div>
+<?php endif; ?>

@@ -1,0 +1,277 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\App;
+use App\Core\Database;
+use App\Core\ValidationException;
+use App\Core\Validator;
+use App\Exceptions\BusinessRuleException;
+use App\Models\AttendanceStatus;
+use App\Support\Days;
+use App\Support\Period;
+use DateTimeImmutable;
+
+/**
+ * Leave requests from the employee portal.
+ *
+ * Rules (per leave type, editable under Leaves → Leave types):
+ *  - min_notice_hours: the request must be made at least this many hours before
+ *    the first requested working day starts (work start time). Casual leave = 12.
+ *    NULL = may be requested any time (sick leave), including up to
+ *    backdate_days in the past.
+ *  - Approving writes Leave / Half Day Leave into attendance for each working
+ *    day (paid from the balance, remainder unpaid, as everywhere else).
+ *  - Rejecting marks past working days without a sign-in as Absent; future days
+ *    become Absent automatically if the employee does not sign in.
+ *
+ * Late-arrival notices: sent before the work start time of that day. A late
+ * sign-in covered by a (pending or approved) notice becomes a paid Half Day
+ * Leave instead of Half Day Absent; if HR rejects the notice it reverts to
+ * Half Day Absent.
+ */
+class LeaveRequestService
+{
+    private function now(): DateTimeImmutable
+    {
+        return new DateTimeImmutable('now');
+    }
+
+    private function workStart(string $date): DateTimeImmutable
+    {
+        return new DateTimeImmutable($date . ' ' . App::settings()->get('work_start_time', '09:00'));
+    }
+
+    /** @return list<string> working dates inside the employee's employment */
+    public function workingDates(array $employee, string $from, string $to): array
+    {
+        $calendar = App::get(CalendarService::class);
+        $dates = [];
+        for ($t = strtotime($from); $t <= strtotime($to); $t += 86400) {
+            $d = date('Y-m-d', $t);
+            if ($calendar->isWorkingDate($d) && $d >= $employee['joining_date'] && (empty($employee['exit_date']) || $d <= $employee['exit_date'])) {
+                $dates[] = $d;
+            }
+        }
+        return $dates;
+    }
+
+    /** @return array<string,mixed> */
+    private function employee(int $employeeId): array
+    {
+        $e = App::db()->fetch('SELECT * FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $employeeId]);
+        if ($e === null) {
+            throw new BusinessRuleException('Employee not found.');
+        }
+        return $e;
+    }
+
+    /** @return list<array<string,mixed>> leave types employees may request */
+    public function requestableTypes(): array
+    {
+        return App::db()->fetchAll('SELECT * FROM leave_types WHERE is_active = 1 AND requestable = 1 ORDER BY sort_order, name');
+    }
+
+    public function create(int $employeeId, array $input, ?int $userId, ?string $ip, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= $this->now();
+        $employee = $this->employee($employeeId);
+        $data = Validator::validate($input, [
+            'leave_type_id' => 'required|int', 'day_part' => 'required|in:full,half',
+            'start_date' => 'required|date', 'end_date' => 'nullable|date', 'reason' => 'required|max:1000',
+        ], ['leave_type_id' => 'Leave type', 'start_date' => 'Date', 'end_date' => 'End date']);
+        $type = App::db()->fetch('SELECT * FROM leave_types WHERE id = :id AND is_active = 1 AND requestable = 1', ['id' => $data['leave_type_id']]);
+        if ($type === null) {
+            throw ValidationException::withMessage('leave_type_id', 'Choose a valid leave type.');
+        }
+        $start = $data['start_date'];
+        $end = $data['day_part'] === 'half' ? $start : ($data['end_date'] ?: $start);
+        if ($end < $start) {
+            throw ValidationException::withMessage('end_date', 'The end date must be on or after the start date.');
+        }
+        if ((strtotime($end) - strtotime($start)) / 86400 > 31) {
+            throw ValidationException::withMessage('end_date', 'A single request can cover at most 31 days.');
+        }
+        $dates = $this->workingDates($employee, $start, $end);
+        if (!$dates) {
+            throw ValidationException::withMessage('start_date', 'The selected dates contain no working days.');
+        }
+        $this->assertNotice($type, $dates[0], $now);
+        foreach (array_unique(array_map(fn ($d) => substr($d, 0, 7), $dates)) as $period) {
+            App::get(PayrollLockService::class)->assertUnlocked($period, 'Payroll for ' . period_label($period) . ' is already finalized; leave can no longer be requested for that month.');
+        }
+        $overlap = App::db()->fetchValue(
+            "SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'leave' AND status IN ('pending','approved')
+             AND start_date <= :end AND end_date >= :start LIMIT 1",
+            ['e' => $employeeId, 'start' => $start, 'end' => $end]
+        );
+        if ($overlap) {
+            throw ValidationException::withMessage('start_date', 'You already have a leave request for these dates.');
+        }
+        $halves = count($dates) * ($data['day_part'] === 'half' ? 1 : 2);
+        $id = App::db()->insert('leave_requests', [
+            'employee_id' => $employeeId, 'kind' => 'leave', 'leave_type_id' => $type['id'],
+            'start_date' => $start, 'end_date' => $end, 'day_part' => $data['day_part'],
+            'working_days' => Days::fromHalves($halves), 'reason' => $data['reason'],
+            'submitted_by' => $userId, 'submitted_ip' => $ip,
+        ]);
+        $what = $type['name'] . ' · ' . Days::format(Days::fromHalves($halves)) . ' day(s) from ' . format_date($start);
+        App::audit()->log('leave_request.created', 'leave_request', $id, $employee['full_name'] . ' requested ' . $what, null, $data, $userId);
+        App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Leave request: ' . $employee['full_name'], $what . ' — ' . mb_substr($data['reason'], 0, 120), '/leave-requests');
+        return $id;
+    }
+
+    /** Applies the leave type's notice / backdating rule. */
+    public function assertNotice(array $type, string $firstDate, DateTimeImmutable $now): void
+    {
+        $startsAt = $this->workStart($firstDate);
+        if ($type['min_notice_hours'] !== null) {
+            $deadline = $startsAt->modify('-' . (int) $type['min_notice_hours'] . ' hours');
+            if ($now > $deadline) {
+                throw ValidationException::withMessage('start_date', sprintf(
+                    '%s must be requested at least %d hours before the working day starts. For %s the deadline was %s.',
+                    $type['name'], (int) $type['min_notice_hours'], format_date($firstDate, 'D, d M'), $deadline->format('d M, h:i A')
+                ));
+            }
+            return;
+        }
+        $earliest = $now->setTime(0, 0)->modify('-' . (int) $type['backdate_days'] . ' days')->format('Y-m-d');
+        if ($firstDate < $earliest) {
+            throw ValidationException::withMessage('start_date', sprintf('%s can be requested at most %d day(s) in the past.', $type['name'], (int) $type['backdate_days']));
+        }
+    }
+
+    public function createLateNotice(int $employeeId, array $input, ?int $userId, ?string $ip, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= $this->now();
+        $employee = $this->employee($employeeId);
+        $data = Validator::validate($input, ['date' => 'required|date', 'expected_arrival' => 'required|time', 'reason' => 'required|max:1000'],
+            ['expected_arrival' => 'Expected arrival time']);
+        if (!$this->workingDates($employee, $data['date'], $data['date'])) {
+            throw ValidationException::withMessage('date', 'That day is not a working day.');
+        }
+        if ($now >= $this->workStart($data['date'])) {
+            throw ValidationException::withMessage('date', 'A late-arrival notice must be sent before the work start time (' . App::settings()->get('work_start_time') . ') of that day.');
+        }
+        if (App::db()->fetchValue("SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'late_arrival' AND start_date = :d AND status IN ('pending','approved')", ['e' => $employeeId, 'd' => $data['date']])) {
+            throw ValidationException::withMessage('date', 'You already sent a late-arrival notice for this day.');
+        }
+        $id = App::db()->insert('leave_requests', [
+            'employee_id' => $employeeId, 'kind' => 'late_arrival', 'start_date' => $data['date'], 'end_date' => $data['date'],
+            'day_part' => 'half', 'expected_arrival' => $data['expected_arrival'], 'working_days' => '0.5', 'reason' => $data['reason'],
+            'submitted_by' => $userId, 'submitted_ip' => $ip,
+        ]);
+        App::audit()->log('leave_request.late_notice', 'leave_request', $id, $employee['full_name'] . ' will arrive late on ' . format_date($data['date']), null, $data, $userId);
+        App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Late arrival: ' . $employee['full_name'],
+            format_date($data['date'], 'D, d M') . ' around ' . substr($data['expected_arrival'], 0, 5) . ' — ' . mb_substr($data['reason'], 0, 120), '/leave-requests');
+        return $id;
+    }
+
+    public function cancel(int $requestId, int $employeeId, ?int $userId): void
+    {
+        $r = App::db()->fetch('SELECT * FROM leave_requests WHERE id = :id AND employee_id = :e', ['id' => $requestId, 'e' => $employeeId]);
+        if ($r === null || $r['status'] !== 'pending') {
+            throw new BusinessRuleException('Only pending requests can be cancelled.');
+        }
+        App::db()->update('leave_requests', ['status' => 'cancelled'], ['id' => $requestId]);
+        App::audit()->log('leave_request.cancelled', 'leave_request', $requestId, 'Leave request cancelled by employee', null, null, $userId);
+    }
+
+    private function load(int $requestId): array
+    {
+        $r = App::db()->fetch(
+            'SELECT r.*, lt.name AS leave_type_name, e.full_name FROM leave_requests r JOIN employees e ON e.id = r.employee_id
+             LEFT JOIN leave_types lt ON lt.id = r.leave_type_id WHERE r.id = :id',
+            ['id' => $requestId]
+        );
+        if ($r === null) {
+            throw new BusinessRuleException('Request not found.');
+        }
+        if ($r['status'] !== 'pending') {
+            throw new BusinessRuleException('This request has already been ' . $r['status'] . '.');
+        }
+        return $r;
+    }
+
+    public function approve(int $requestId, ?int $reviewerId, ?string $note = null): void
+    {
+        $attendance = App::get(AttendanceService::class);
+        App::db()->transaction(function (Database $db) use ($requestId, $reviewerId, $note, $attendance): void {
+            $r = $this->load($requestId);
+            $employee = $this->employee((int) $r['employee_id']);
+            if ($r['kind'] === 'leave') {
+                $status = $r['day_part'] === 'half' ? AttendanceStatus::HALF_DAY_LEAVE : AttendanceStatus::LEAVE;
+                foreach ($this->workingDates($employee, $r['start_date'], $r['end_date']) as $date) {
+                    $attendance->mark((int) $r['employee_id'], $date, $status, (int) $r['leave_type_id'], ['remarks' => 'Leave request #' . $r['id'] . ' approved'], 'request', $reviewerId);
+                }
+            }
+            // late notice: nothing to write — the sign-in already used (or will use) the notice
+            $db->update('leave_requests', ['status' => 'approved', 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'), 'review_note' => $note], ['id' => $requestId]);
+            App::audit()->log('leave_request.approved', 'leave_request', $requestId, 'Request of ' . $r['full_name'] . ' approved', null, ['note' => $note], $reviewerId);
+            App::get(NotifyService::class)->toEmployee((int) $r['employee_id'],
+                ($r['kind'] === 'leave' ? 'Leave approved: ' . $r['leave_type_name'] : 'Late arrival accepted') . ' (' . format_date($r['start_date'], 'd M') . ($r['end_date'] !== $r['start_date'] ? ' – ' . format_date($r['end_date'], 'd M') : '') . ')',
+                $note ?: null, '/portal/leave');
+        });
+    }
+
+    public function reject(int $requestId, ?int $reviewerId, ?string $note = null, ?DateTimeImmutable $now = null): void
+    {
+        $now ??= $this->now();
+        $attendance = App::get(AttendanceService::class);
+        App::db()->transaction(function (Database $db) use ($requestId, $reviewerId, $note, $now, $attendance): void {
+            $r = $this->load($requestId);
+            $employee = $this->employee((int) $r['employee_id']);
+            $workEnd = (string) App::settings()->get('work_end_time', '18:00');
+            if ($r['kind'] === 'leave') {
+                foreach ($this->workingDates($employee, $r['start_date'], $r['end_date']) as $date) {
+                    $dayOver = $now >= new DateTimeImmutable($date . ' ' . $workEnd);
+                    $record = $db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $r['employee_id'], 'd' => $date]);
+                    if ($dayOver && $record === null && !App::get(PayrollLockService::class)->isLocked(Period::fromDate($date))) {
+                        $attendance->mark((int) $r['employee_id'], $date, AttendanceStatus::ABSENT, null, ['remarks' => 'Leave request #' . $r['id'] . ' rejected — no sign-in'], 'request', $reviewerId);
+                    }
+                }
+            } else {
+                // A late sign-in that was treated as paid half day reverts to Half Day Absent.
+                $record = $db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $r['employee_id'], 'd' => $r['start_date']]);
+                if ($record && $record['status'] === AttendanceStatus::HALF_DAY_LEAVE && str_contains((string) $record['remarks'], 'Late arrival (notified)')) {
+                    $attendance->mark((int) $r['employee_id'], $r['start_date'], AttendanceStatus::HALF_DAY_ABSENT, null, ['remarks' => 'Late arrival — notice rejected'], 'request', $reviewerId);
+                }
+            }
+            $db->update('leave_requests', ['status' => 'rejected', 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'), 'review_note' => $note], ['id' => $requestId]);
+            App::audit()->log('leave_request.rejected', 'leave_request', $requestId, 'Request of ' . $r['full_name'] . ' rejected', null, ['note' => $note], $reviewerId);
+            App::get(NotifyService::class)->toEmployee((int) $r['employee_id'],
+                ($r['kind'] === 'leave' ? 'Leave not approved' : 'Late arrival notice not accepted') . ' (' . format_date($r['start_date'], 'd M') . ')',
+                ($note ? $note . ' ' : '') . ($r['kind'] === 'leave' ? 'Days without a sign-in are marked absent.' : 'The late sign-in counts as Half Day Absent.'), '/portal/leave');
+        });
+    }
+
+    /** A pending leave request covers the date (auto-absent waits for HR). */
+    public function hasOpenRequest(int $employeeId, string $date): bool
+    {
+        return (bool) App::db()->fetchValue(
+            "SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'leave' AND status = 'pending' AND start_date <= :d AND end_date >= :d2 LIMIT 1",
+            ['e' => $employeeId, 'd' => $date, 'd2' => $date]
+        );
+    }
+
+    /** @return array<string,mixed>|null pending/approved late notice for the date */
+    public function lateNotice(int $employeeId, string $date): ?array
+    {
+        return App::db()->fetch(
+            "SELECT * FROM leave_requests WHERE employee_id = :e AND kind = 'late_arrival' AND start_date = :d AND status IN ('pending','approved') LIMIT 1",
+            ['e' => $employeeId, 'd' => $date]
+        );
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function forEmployee(int $employeeId, int $limit = 50): array
+    {
+        return App::db()->fetchAll(
+            'SELECT r.*, lt.name AS leave_type_name, u.name AS reviewer FROM leave_requests r LEFT JOIN leave_types lt ON lt.id = r.leave_type_id
+             LEFT JOIN users u ON u.id = r.reviewed_by WHERE r.employee_id = :e ORDER BY r.id DESC LIMIT ' . max(1, $limit),
+            ['e' => $employeeId]
+        );
+    }
+}

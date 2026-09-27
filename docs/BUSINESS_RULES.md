@@ -110,3 +110,38 @@ Each `payroll_items` row stores everything the payslip needs:
 Payslips are rendered **only** from this snapshot. Salary changes create new
 `salary_structures` rows with an effective date, so a raise from Rs. 40,000 to
 Rs. 50,000 never changes an earlier payslip.
+
+## Portal sign-in (attendance) — version 1.1
+
+Applies to employees whose attendance source is **Portal sign-in**, after HR has approved their profile.
+
+**Sign-in is accepted only when all of these hold:**
+1. The request comes from an **office network IP** (Settings → Attendance sign-in). The server checks the address the request actually came from, so the employee cannot choose it.
+2. A **live selfie** is taken with the camera; uploading a photo from the gallery is not possible. The browser computes a face signature, and the **server** compares it with the face enrolled at onboarding (distance ≤ 0.50 by default). Every attempt is logged with its selfie, IP and score in **Attendance → Sign-in log**. After 3 failed face matches in one day, HR is notified.
+3. It is a working day within office hours, and the employee has not already signed in.
+
+**Automatic status:**
+
+| Sign-in time | Late notice sent before office start? | Attendance |
+|---|---|---|
+| ≤ start + grace (09:15) | — | **Present** |
+| after 09:15 | no | **Half Day Absent**: 0.5 day deducted |
+| after 09:15 | yes (pending or approved) | **Half Day Leave**: paid from the balance (leave type set in Settings, default Casual) |
+
+* If HR **rejects** the late notice, that day changes to Half Day Absent.
+* An approved half-day leave for the same day stays as it is; the sign-in only records the arrival time.
+* **Sign-out** records the leaving time and worked minutes.
+* **No sign-in** means the day is marked **Absent** automatically 30 minutes after office end, unless a leave request for that day is still pending (HR decides first).
+
+## Leave requests
+
+| Leave type | When it can be requested |
+|---|---|
+| Casual, Other paid, Unpaid | at least **12 hours before the working day starts**, e.g. by 9:00 PM the evening before |
+| Sick | **any time**, including the same day and up to 7 days back |
+
+(Editable per type under Leaves → Leave types.)
+
+* **Approve** writes Leave or Half Day Leave for each working day in the range. It is paid while the balance lasts, and the rest is unpaid.
+* **Reject** marks past days without a sign-in as **Absent**. Future days become Absent automatically if the employee doesn't sign in.
+* Requests for months whose payroll is finalized are refused.

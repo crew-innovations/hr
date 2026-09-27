@@ -25,6 +25,10 @@ class Scheduler
                 $r = App::get(EmailQueueService::class)->process();
                 return "sent {$r['sent']}, failed {$r['failed']}";
             }],
+            'auto_absent' => ['interval' => 900, 'web' => true, 'run' => function (): string {
+                $n = App::get(WebAttendanceService::class)->markAbsentees();
+                return "$n absence(s) marked";
+            }],
             'leave_allocation' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
                 $n = App::get(LeaveService::class)->allocateMonth(Period::current());
                 return "$n allocation(s) checked";

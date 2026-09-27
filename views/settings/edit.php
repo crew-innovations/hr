@@ -10,13 +10,21 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
             <?php if (in_array($group, ['payroll', 'attendance', 'leave'], true)): ?>
                 <div class="alert alert-info"><?= icon('info') ?><div>Changes apply to payrolls calculated from now on. Finalized payrolls keep the settings they were calculated with; open payrolls are flagged for recalculation.</div></div>
             <?php endif; ?>
+            <?php if ($group === 'sign_in' && $behindProxy): ?>
+                <div class="alert alert-error"><?= icon('alert') ?><div><b>This site is behind a CDN / proxy</b>, so the address above is the CDN's, not your office's. The office Wi-Fi check will not work reliably.
+                    In Hostinger go to <b>Performance → CDN</b> for hr.crewinnovations.tech and turn the CDN <b>off</b>, then reload this page.</div></div>
+            <?php endif; ?>
+            <?php if ($group === 'sign_in'): ?>
+                <div class="alert alert-info"><?= icon('info') ?><div style="flex:1"><b>Your current IP address is <code><?= e($currentIp) ?></code>.</b> Open this page on a device connected to the <b>office Wi-Fi</b> and add the IP shown here. Home and mobile-data connections will then be refused.
+                    <?php if (!App\Support\IpMatcher::matches($currentIp, App\Support\IpMatcher::parseList((string) setting('office_ips')))): ?><br><button class="btn btn-xs mt-1" type="button" data-append-ip="<?= e($currentIp) ?>">Add <?= e($currentIp) ?> to the list</button><?php endif; ?></div></div>
+            <?php endif; ?>
             <?php if ($group === 'email'): ?>
                 <div class="alert alert-info"><?= icon('info') ?><div><b>Hostinger Email:</b> host <code>smtp.hostinger.com</code>, port <code>465</code>, encryption <code>SSL/TLS</code>, username = the full mailbox address (e.g. hr@crewinnovations.tech) and its password.</div></div>
             <?php endif; ?>
             <div class="form-grid">
             <?php foreach ($definitions as $key => $def):
                 $value = old($key, $values[$key]);
-                $wide = in_array($def['type'], ['text'], true) || $key === 'weekend_days';
+                $wide = in_array($def['type'], ['text', 'iplist'], true) || $key === 'weekend_days';
                 ?>
                 <div class="field<?= $wide ? ' span-2' : '' ?>">
                     <?php if ($def['type'] === 'bool'): ?>
@@ -25,6 +33,8 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
                         <label for="<?= e($key) ?>"><?= e($def['label']) ?></label>
                         <?php if ($def['type'] === 'select'): ?>
                             <select id="<?= e($key) ?>" name="<?= e($key) ?>"><?php foreach ($def['options'] as $ov => $ol): ?><option value="<?= e($ov) ?>"<?= selected($ov, $value) ?>><?= e($ol) ?></option><?php endforeach; ?></select>
+                        <?php elseif ($def['type'] === 'iplist'): ?>
+                            <textarea id="<?= e($key) ?>" name="<?= e($key) ?>" rows="3" placeholder="e.g. 203.0.113.25" class="<?= has_error($key) ?>" style="font-family:monospace"><?= e($value) ?></textarea>
                         <?php elseif ($def['type'] === 'text'): ?>
                             <textarea id="<?= e($key) ?>" name="<?= e($key) ?>" rows="<?= $key === 'payslip_email_body' ? 11 : 3 ?>"><?= e($value) ?></textarea>
                         <?php elseif ($def['type'] === 'weekdays'):

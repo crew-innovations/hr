@@ -111,6 +111,10 @@
                     if (text) text.textContent = v;
                 });
                 if (opener.dataset.formAction && dlg.querySelector('form')) dlg.querySelector('form').action = opener.dataset.formAction;
+                if (opener.dataset.checks) {
+                    const checks = JSON.parse(opener.dataset.checks);
+                    Object.keys(checks).forEach((n) => { const c = dlg.querySelector('input[type=checkbox][name="' + n + '"]'); if (c) c.checked = !!checks[n]; });
+                }
                 dlg.showModal();
                 const first = dlg.querySelector('input:not([type=hidden]),select,textarea');
                 if (first) first.focus();
@@ -321,4 +325,35 @@ document.addEventListener('click', function (e) {
     document.querySelectorAll('select[data-day-status]').forEach(function (s) {
         if (!s.value && !s.disabled) s.value = b.dataset.fillAll;
     });
+});
+
+/* Live clock on the portal home; leave-type rule hint */
+(function () {
+    var clock = document.querySelector('[data-clock]');
+    if (clock) {
+        // server local time (company timezone), advanced by the elapsed time
+        var serverLocal = parseInt(clock.dataset.clock, 10) * 1000, started = Date.now();
+        var tick = function () {
+            var d = new Date(serverLocal + (Date.now() - started));
+            var h = d.getUTCHours(), m = d.getUTCMinutes();
+            clock.textContent = ((h % 12) || 12).toString().padStart(2, '0') + ':' + m.toString().padStart(2, '0') + (h < 12 ? ' AM' : ' PM');
+        };
+        tick(); setInterval(tick, 15000);
+    }
+    var sel = document.querySelector('select[data-hints]');
+    if (sel) {
+        var hints = JSON.parse(sel.dataset.hints || '{}');
+        var out = document.querySelector('[data-type-hint]');
+        var upd = function () { if (out) out.textContent = hints[sel.value] || ''; };
+        sel.addEventListener('change', upd); upd();
+    }
+})();
+
+/* Settings: add the current IP to the office list */
+document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-append-ip]');
+    if (!b) return;
+    var ta = document.getElementById('office_ips');
+    ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + b.dataset.appendIp;
+    b.remove();
 });

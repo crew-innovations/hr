@@ -11,16 +11,23 @@ $isActive = static function (string $prefix) use ($path): string {
 $portal = App\Core\App::settings()->bool('employee_portal_enabled') && can('portal.access') && !empty($user['employee_id']);
 $staff = can('dashboard.view');
 $notifications = $staff ? App\Core\App::get(App\Services\NotificationService::class)->forCurrentUser() : [];
+$notifyService = App\Core\App::get(App\Services\NotifyService::class);
+$inbox = array_values(array_filter($notifyService->latest((int) $user['id'], 8), fn ($n) => $n['read_at'] === null));
+$badgeCount = count($notifications) + $notifyService->unreadCount((int) $user['id']);
+$pendingRequests = can('leave_requests.manage') ? (int) App\Core\App::db()->fetchValue("SELECT COUNT(*) FROM leave_requests WHERE status = 'pending'") : 0;
+$pendingProfiles = can('employees.review') ? (int) App\Core\App::db()->fetchValue("SELECT COUNT(*) FROM employees WHERE profile_status = 'submitted' AND deleted_at IS NULL") : 0;
 $flash = App\Core\Session::pullFlash();
 $nav = [
     ['section' => null],
     ['url' => '/', 'icon' => 'dashboard', 'label' => 'Dashboard', 'can' => 'dashboard.view'],
     ['section' => 'People'],
-    ['url' => '/employees', 'icon' => 'users', 'label' => 'Employees', 'can' => 'employees.view'],
+    ['url' => '/employees', 'icon' => 'users', 'label' => 'Employees', 'can' => 'employees.view', 'count' => $pendingProfiles],
     ['url' => '/departments', 'icon' => 'building', 'label' => 'Departments', 'can' => 'departments.view'],
     ['section' => 'Time'],
     ['url' => '/attendance', 'icon' => 'calendar-check', 'label' => 'Attendance', 'can' => 'attendance.view'],
+    ['url' => '/leave-requests', 'icon' => 'send', 'label' => 'Leave Requests', 'can' => 'leave_requests.manage', 'count' => $pendingRequests],
     ['url' => '/leaves', 'icon' => 'leave', 'label' => 'Leaves', 'can' => 'leaves.view'],
+    ['url' => '/attendance/sign-ins', 'icon' => 'fingerprint', 'label' => 'Sign-in Log', 'can' => 'attendance.view'],
     ['section' => 'Payroll'],
     ['url' => '/payroll', 'icon' => 'wallet', 'label' => 'Payroll', 'can' => 'payroll.view'],
     ['url' => '/advances', 'icon' => 'coins', 'label' => 'Salary Advances', 'can' => 'advances.view'],
@@ -86,7 +93,7 @@ foreach ($nav as $item) {
                     <?php if ($item['section']): ?><div class="nav-section"><?= e($item['section']) ?></div><?php endif; ?>
                 <?php else: ?>
                     <?php $active = !empty($item['exact']) ? ($path === $item['url'] ? ' active' : '') : $isActive($item['url']); ?>
-                    <a href="<?= e(url($item['url'])) ?>" class="<?= $active ?>" title="<?= e($item['label']) ?>"><?= icon($item['icon']) ?><span><?= e($item['label']) ?></span></a>
+                    <a href="<?= e(url($item['url'])) ?>" class="<?= $active ?>" title="<?= e($item['label']) ?>"><?= icon($item['icon']) ?><span><?= e($item['label']) ?></span><?php if (!empty($item['count'])): ?><em class="nav-count"><?= (int) $item['count'] ?></em><?php endif; ?></a>
                 <?php endif; ?>
             <?php endforeach; ?>
         </nav>
@@ -105,13 +112,17 @@ foreach ($nav as $item) {
             <div class="topbar-actions">
                 <?php if ($staff): ?>
                 <div class="dropdown" data-dropdown>
-                    <button class="icon-btn" type="button" data-dropdown-toggle aria-label="Notifications"><?= icon('bell') ?><?php if ($notifications): ?><span class="dot"><?= count($notifications) ?></span><?php endif; ?></button>
+                    <button class="icon-btn" type="button" data-dropdown-toggle aria-label="Notifications"><?= icon('bell') ?><?php if ($badgeCount): ?><span class="dot"><?= $badgeCount > 9 ? '9+' : $badgeCount ?></span><?php endif; ?></button>
                     <div class="dropdown-menu" style="width:320px">
                         <div class="dropdown-head">Notifications</div>
+                        <?php foreach ($inbox as $n): ?>
+                            <a class="notif-item" href="<?= e(url('/notifications/' . $n['id'])) ?>"><strong><?= e($n['title']) ?></strong><small><?= e($n['body'] ?? '') ?></small></a>
+                        <?php endforeach; ?>
                         <?php foreach ($notifications as $n): ?>
                             <a class="notif-item" href="<?= e(url($n['url'])) ?>"><strong><?= e($n['title']) ?></strong><small><?= e($n['detail']) ?></small></a>
                         <?php endforeach; ?>
-                        <?php if (!$notifications): ?><div class="notif-item muted">You're all caught up.</div><?php endif; ?>
+                        <?php if (!$notifications && !$inbox): ?><div class="notif-item muted">You're all caught up.</div><?php endif; ?>
+                        <div class="divider"></div><a href="<?= e(url('/notifications')) ?>">All notifications</a>
                     </div>
                 </div>
                 <?php endif; ?>

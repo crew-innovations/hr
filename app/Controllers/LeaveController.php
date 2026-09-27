@@ -67,7 +67,9 @@ final class LeaveController extends Controller
 
     private function typeData(Request $request, ?int $ignoreId = null): array
     {
-        $data = $this->validate($request, ['name' => 'required|max:100', 'code' => 'required|max:20|alpha_dash', 'uses_balance' => 'boolean', 'is_active' => 'boolean', 'sort_order' => 'nullable|int']);
+        $data = $this->validate($request, ['name' => 'required|max:100', 'code' => 'required|max:20|alpha_dash', 'uses_balance' => 'boolean', 'is_active' => 'boolean', 'sort_order' => 'nullable|int',
+            'requestable' => 'boolean', 'min_notice_hours' => 'nullable|int|min_value:0|max_value:720', 'backdate_days' => 'nullable|int|min_value:0|max_value:60']);
+        $data['backdate_days'] = (int) ($data['backdate_days'] ?? 0);
         $data['code'] = strtoupper($data['code']);
         $data['sort_order'] = (int) ($data['sort_order'] ?? 0);
         if ($this->db()->fetchValue('SELECT id FROM leave_types WHERE code = :c' . ($ignoreId ? ' AND id <> :id' : ''), ['c' => $data['code']] + ($ignoreId ? ['id' => $ignoreId] : []))) {

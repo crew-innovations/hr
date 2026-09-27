@@ -6,7 +6,7 @@
 #   bash bin/build-release.sh            -> build/crew-hr-<version>.zip
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="$(php -r 'echo (require "'"$ROOT"'/config/app.php")["version"] ?? "1.0.0";' 2>/dev/null || echo 1.0.0)"
+VERSION="$(grep -oE "'version' => '[0-9.]+'" "$ROOT/config/app.php" | grep -oE '[0-9.]+' || echo 1.0.0)"
 OUT="$ROOT/build"
 STAGE="$OUT/crew-hr"
 rm -rf "$STAGE" && mkdir -p "$STAGE"

@@ -30,9 +30,18 @@ Options -Indexes -MultiViews
     Require all granted
 </Files>
 
+<IfModule mod_mime.c>
+    AddType application/manifest+json .webmanifest
+    AddType application/octet-stream .bin
+</IfModule>
+
 <IfModule mod_headers.c>
     Header always set X-Content-Type-Options "nosniff"
-    <FilesMatch "\.(css|js|svg|png|jpg|jpeg|webp|woff2?)$">
+    <FilesMatch "\.(css|js|svg|png|jpg|jpeg|webp|woff2?|bin)$">
         Header set Cache-Control "public, max-age=2592000"
     </FilesMatch>
+    <Files "sw.js">
+        Header set Cache-Control "no-cache"
+        Header set Service-Worker-Allowed "/"
+    </Files>
 </IfModule>

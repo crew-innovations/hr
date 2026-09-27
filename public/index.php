@@ -14,6 +14,7 @@ use App\Core\Kernel;
 use App\Core\Request;
 use App\Core\Router;
 use App\Core\View;
+use App\Services\AutoUpdater;
 use App\Services\Scheduler;
 
 $request = Request::capture();
@@ -28,6 +29,11 @@ if ($baseUrl === '' && str_ends_with($scriptDir, '/public')) {
     $baseUrl = ($parent !== '' && str_starts_with($requestPath, $parent)) ? $parent : '';
 }
 View::share('baseUrl', $baseUrl);
+
+// Apply database changes shipped with a newly uploaded version (no SSH needed)
+if (App::isInstalled()) {
+    AutoUpdater::runIfNeeded();
+}
 
 // Company timezone from settings (falls back to APP_TIMEZONE)
 if (App::isInstalled()) {
@@ -57,6 +63,6 @@ if (Config::get('app.web_scheduler') && App::isInstalled() && PHP_SAPI !== 'cli-
     try {
         (new Scheduler())->runDue(webOnly: true);
     } catch (Throwable $e) {
-        App\Core\Logger::exception($e);
+        \App\Core\Logger::exception($e);
     }
 }

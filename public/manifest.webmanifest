@@ -1,0 +1,15 @@
+{
+  "name": "Crew Innovations HR",
+  "short_name": "Crew HR",
+  "description": "Attendance sign-in, leave, payslips and profile for Crew Innovations employees.",
+  "start_url": "/portal",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef2f8",
+  "theme_color": "#152a4d",
+  "icons": [
+    { "src": "/assets/img/app-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/assets/img/app-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

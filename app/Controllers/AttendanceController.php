@@ -228,6 +228,32 @@ final class AttendanceController extends Controller
         return $this->redirect('/attendance/import');
     }
 
+    public function signIns(Request $request): Response
+    {
+        $filters = [
+            'employee_id' => ctype_digit((string) $request->query('employee_id', '')) ? (int) $request->query('employee_id') : null,
+            'date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $request->query('date', '')) ? $request->query('date') : null,
+            'result' => in_array($request->query('result'), ['accepted', 'rejected'], true) ? $request->query('result') : null,
+        ];
+        return $this->view('attendance/sign_ins', [
+            'title' => 'Sign-in log',
+            'rows' => App::get(\App\Services\WebAttendanceService::class)->log($filters, 200),
+            'filters' => $filters,
+            'employees' => $this->db()->fetchAll("SELECT id, full_name FROM employees WHERE deleted_at IS NULL ORDER BY full_name"),
+            'officeIps' => App::get(\App\Services\WebAttendanceService::class)->officeIps(),
+        ]);
+    }
+
+    public function punchSelfie(Request $request, string $id): Response
+    {
+        $punch = $this->findOrFail('SELECT selfie_path FROM attendance_punches WHERE id = :id', ['id' => $this->intParam($id)]);
+        $path = App::get(\App\Services\SelfieStorage::class)->path($punch['selfie_path']);
+        if ($path === null) {
+            throw new \App\Core\HttpException(404);
+        }
+        return Response::download($path, 'selfie.jpg', 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=300');
+    }
+
     public function template(Request $request): Response
     {
         $rows = [['employee_id', 'date', 'status', 'leave_type', 'check_in', 'check_out', 'remarks']];

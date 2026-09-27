@@ -1,0 +1,324 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\App;
+use App\Core\Database;
+use App\Exceptions\BusinessRuleException;
+use App\Models\AttendanceStatus;
+use App\Support\FaceMatcher;
+use App\Support\IpMatcher;
+use App\Support\Period;
+use DateTimeImmutable;
+
+/**
+ * Portal sign-in / sign-out.
+ *
+ * A sign-in is accepted only when:
+ *  1. the request comes from an office network IP (Settings → Sign-in),
+ *  2. the live selfie's face matches the employee's enrolled face
+ *     (descriptor computed in the browser, distance checked here),
+ *  3. it is a working day within office hours and the profile is approved.
+ *
+ * Attendance is then marked automatically:
+ *  - on time (≤ start + grace)            → Present
+ *  - late, with a late-arrival notice     → Half Day Leave (paid from balance)
+ *  - late, without notice                 → Half Day Absent (0.5 deducted)
+ * Every attempt (accepted or rejected) is logged with its selfie.
+ */
+class WebAttendanceService
+{
+    public const MAX_FAILED_ATTEMPTS_ALERT = 3;
+
+    private function settings(): SettingsService
+    {
+        return App::settings();
+    }
+
+    public function officeIps(): array
+    {
+        return IpMatcher::parseList((string) $this->settings()->get('office_ips', ''));
+    }
+
+    public function ipAllowed(string $ip): bool
+    {
+        $list = $this->officeIps();
+        return $list === [] || IpMatcher::matches($ip, $list);
+    }
+
+    private function time(string $date, string $setting, string $default): DateTimeImmutable
+    {
+        return new DateTimeImmutable($date . ' ' . $this->settings()->get($setting, $default));
+    }
+
+    /** @return array<string,mixed> everything the sign-in screen needs */
+    public function context(array $employee, string $ip, ?DateTimeImmutable $now = null): array
+    {
+        $now ??= new DateTimeImmutable();
+        $date = $now->format('Y-m-d');
+        $calendar = App::get(CalendarService::class);
+        $record = App::db()->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employee['id'], 'd' => $date]);
+        $start = $this->time($date, 'work_start_time', '09:00');
+        $end = $this->time($date, 'work_end_time', '18:00');
+        $grace = $this->settings()->int('grace_minutes', 15);
+        $faceRequired = $this->settings()->bool('face_verification_enabled');
+        $ctx = [
+            'date' => $date,
+            'ip' => $ip,
+            'ip_configured' => $this->officeIps() !== [],
+            'ip_allowed' => $this->ipAllowed($ip),
+            'face_required' => $faceRequired,
+            'face_enrolled' => !empty($employee['face_descriptor']),
+            'profile_approved' => $employee['profile_status'] === 'approved',
+            'working_day' => $calendar->isWorkingDate($date),
+            'holiday' => $calendar->holidays(Period::fromDate($date))[$date] ?? null,
+            'record' => $record,
+            'work_start' => $start->format('h:i A'),
+            'late_after' => $start->modify("+$grace minutes")->format('h:i A'),
+            'work_end' => $end->format('h:i A'),
+            'late_notice' => App::get(LeaveRequestService::class)->lateNotice((int) $employee['id'], $date),
+            'enabled' => $this->settings()->bool('web_attendance_enabled'),
+        ];
+        $ctx['block_reason'] = $this->blockReason($employee, $ctx, $now, 'in');
+        $ctx['can_sign_in'] = $ctx['block_reason'] === null;
+        $ctx['can_sign_out'] = $record && $record['check_in'] && !$record['check_out'] && $ctx['ip_allowed'];
+        return $ctx;
+    }
+
+    private function blockReason(array $employee, array $ctx, DateTimeImmutable $now, string $type): ?string
+    {
+        if (!$ctx['enabled']) {
+            return 'Portal sign-in is turned off. Please contact HR.';
+        }
+        if (!$ctx['profile_approved']) {
+            return 'Complete your profile and wait for HR approval before signing in.';
+        }
+        if ($ctx['face_required'] && !$ctx['face_enrolled']) {
+            return 'Your face is not enrolled yet. Take a live selfie on your profile and wait for HR approval.';
+        }
+        if (!$ctx['ip_allowed']) {
+            return 'You are not connected to the office Wi-Fi. Sign-in is only possible from the office network.';
+        }
+        if ($type === 'out') {
+            return null;
+        }
+        if (!$ctx['working_day']) {
+            return $ctx['holiday'] ? 'Today is a public holiday (' . $ctx['holiday'] . ').' : 'Today is not a working day.';
+        }
+        if ($now->format('Y-m-d') < $employee['joining_date'] || (!empty($employee['exit_date']) && $now->format('Y-m-d') > $employee['exit_date'])) {
+            return 'You are not employed on this date.';
+        }
+        $record = $ctx['record'];
+        if ($record && $record['check_in']) {
+            return 'You already signed in today at ' . date('h:i A', strtotime($record['check_in'])) . '.';
+        }
+        if ($record && in_array($record['status'], [AttendanceStatus::LEAVE, AttendanceStatus::UNPAID_LEAVE, AttendanceStatus::HOLIDAY, AttendanceStatus::WEEKLY_OFF], true)) {
+            return 'Today is marked as ' . AttendanceStatus::meta($record['status'])['label'] . '.';
+        }
+        if ($now >= $this->time($now->format('Y-m-d'), 'work_end_time', '18:00')) {
+            return 'Office hours are over for today.';
+        }
+        return null;
+    }
+
+    /**
+     * @return array{status:string,label:string,message:string,record:array<string,mixed>}
+     */
+    public function punch(int $employeeId, string $type, string $ip, string $userAgent, ?string $selfieDataUrl, mixed $descriptor, ?DateTimeImmutable $now = null): array
+    {
+        $now ??= new DateTimeImmutable();
+        if (!in_array($type, ['in', 'out'], true)) {
+            throw new BusinessRuleException('Invalid request.');
+        }
+        $db = App::db();
+        $employee = $db->fetch('SELECT * FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $employeeId]);
+        if ($employee === null || $employee['status'] !== 'active') {
+            throw new BusinessRuleException('Your employee profile is not active.');
+        }
+        $ctx = $this->context($employee, $ip, $now);
+        if ($type === 'out' && !$ctx['can_sign_out']) {
+            $reason = $this->blockReason($employee, $ctx, $now, 'out') ?? 'You have not signed in today, or you already signed out.';
+            $this->logPunch($employeeId, $type, $now, $ip, $userAgent, null, null, 'rejected', $reason);
+            throw new BusinessRuleException($reason);
+        }
+        if ($type === 'in' && !$ctx['can_sign_in']) {
+            $this->logPunch($employeeId, $type, $now, $ip, $userAgent, null, null, 'rejected', $ctx['block_reason']);
+            throw new BusinessRuleException($ctx['block_reason']);
+        }
+
+        // Live selfie + face verification
+        $selfiePath = null;
+        $distance = null;
+        if ($ctx['face_required'] || $selfieDataUrl) {
+            if (!$selfieDataUrl) {
+                throw new BusinessRuleException('A live selfie is required to sign in.');
+            }
+            $selfiePath = App::get(SelfieStorage::class)->storeDataUrl($selfieDataUrl, $employeeId);
+            if ($ctx['face_required']) {
+                try {
+                    $vector = FaceMatcher::parse($descriptor);
+                } catch (\InvalidArgumentException) {
+                    $this->logPunch($employeeId, $type, $now, $ip, $userAgent, $selfiePath, null, 'rejected', 'No face detected');
+                    throw new BusinessRuleException('No face was detected. Look straight at the camera in good light and try again.');
+                }
+                $distance = FaceMatcher::distance($vector, FaceMatcher::parse($employee['face_descriptor']));
+                $threshold = (float) $this->settings()->get('face_match_threshold', '0.50');
+                if ($distance > $threshold) {
+                    $this->logPunch($employeeId, $type, $now, $ip, $userAgent, $selfiePath, $distance, 'rejected', 'Face did not match');
+                    $this->alertOnRepeatedFailures($employee, $now);
+                    throw new BusinessRuleException('Your face could not be verified. Remove glasses or mask, face the camera in good light and try again.');
+                }
+            }
+        }
+
+        $attendance = App::get(AttendanceService::class);
+        $date = $now->format('Y-m-d');
+        $time = $now->format('H:i:s');
+        $userId = App::auth()->id();
+
+        if ($type === 'out') {
+            $record = $ctx['record'];
+            $worked = max(0, intdiv($now->getTimestamp() - strtotime($date . ' ' . $record['check_in']), 60));
+            $saved = $attendance->mark($employeeId, $date, $record['status'], $record['leave_type_id'] ? (int) $record['leave_type_id'] : null,
+                ['check_out' => $time, 'worked_minutes' => $worked], $record['source'], $userId);
+            $this->logPunch($employeeId, 'out', $now, $ip, $userAgent, $selfiePath, $distance, 'accepted', null, (int) $saved['id']);
+            return ['status' => $saved['status'], 'label' => 'Signed out', 'message' => 'Signed out at ' . $now->format('h:i A') . ' — worked ' . intdiv($worked, 60) . 'h ' . ($worked % 60) . 'm.', 'record' => $saved];
+        }
+
+        $start = $this->time($date, 'work_start_time', '09:00');
+        $grace = $this->settings()->int('grace_minutes', 15);
+        $lateMinutes = max(0, intdiv($now->getTimestamp() - $start->getTimestamp(), 60));
+        $existing = $ctx['record'];
+        $leaveTypeId = null;
+        if ($existing && $existing['status'] === AttendanceStatus::HALF_DAY_LEAVE) {
+            // approved half-day leave for today: keep it, just record the arrival
+            $status = AttendanceStatus::HALF_DAY_LEAVE;
+            $leaveTypeId = $existing['leave_type_id'] ? (int) $existing['leave_type_id'] : null;
+            $remarks = $existing['remarks'];
+            $message = 'Signed in at ' . $now->format('h:i A') . ' (half-day leave today).';
+        } elseif ($now <= $start->modify("+$grace minutes")) {
+            $status = AttendanceStatus::PRESENT;
+            $remarks = null;
+            $message = 'Signed in at ' . $now->format('h:i A') . '. Marked Present — have a great day!';
+        } elseif ($ctx['late_notice']) {
+            $status = AttendanceStatus::HALF_DAY_LEAVE;
+            $code = (string) $this->settings()->get('late_notice_leave_type', 'CL');
+            $leaveTypeId = (int) ($db->fetchValue('SELECT id FROM leave_types WHERE code = :c AND is_active = 1', ['c' => $code]) ?: 0) ?: null;
+            $remarks = 'Late arrival (notified) — ' . $lateMinutes . ' min late';
+            $message = 'Signed in ' . $lateMinutes . ' minutes late. Your late notice was received, so this counts as a paid half day (Half Day Leave).';
+        } else {
+            $status = AttendanceStatus::HALF_DAY_ABSENT;
+            $remarks = 'Late arrival — ' . $lateMinutes . ' min late';
+            $message = 'Signed in ' . $lateMinutes . ' minutes late without prior notice. Marked Half Day Absent.';
+        }
+        $saved = $attendance->mark($employeeId, $date, $status, $leaveTypeId, [
+            'check_in' => $time, 'late_minutes' => $lateMinutes, 'remarks' => $remarks,
+        ], 'web', $userId);
+        $this->logPunch($employeeId, 'in', $now, $ip, $userAgent, $selfiePath, $distance, 'accepted', null, (int) $saved['id']);
+        if ($status === AttendanceStatus::HALF_DAY_ABSENT || str_contains((string) $remarks, 'Late arrival (notified)')) {
+            App::get(NotifyService::class)->toPermission('attendance.edit', $employee['full_name'] . ' signed in late (' . $lateMinutes . ' min)',
+                AttendanceStatus::meta($status)['label'] . ($ctx['late_notice'] ? ' — late notice was sent.' : ' — no late notice.'), '/attendance/day?date=' . $date);
+        }
+        return ['status' => $status, 'label' => AttendanceStatus::meta($status)['label'], 'message' => $message, 'record' => $saved];
+    }
+
+    private function logPunch(int $employeeId, string $type, DateTimeImmutable $now, string $ip, string $ua, ?string $selfie, ?float $distance, string $result, ?string $reason, ?int $recordId = null): void
+    {
+        App::db()->insert('attendance_punches', [
+            'employee_id' => $employeeId,
+            'punch_type' => $type,
+            'punched_at' => $now->format('Y-m-d H:i:s'),
+            'ip_address' => $ip,
+            'user_agent' => mb_substr($ua, 0, 255),
+            'selfie_path' => $selfie,
+            'face_distance' => $distance === null ? null : number_format($distance, 4, '.', ''),
+            'result' => $result,
+            'reject_reason' => $reason === null ? null : mb_substr($reason, 0, 255),
+            'attendance_record_id' => $recordId,
+        ]);
+    }
+
+    private function alertOnRepeatedFailures(array $employee, DateTimeImmutable $now): void
+    {
+        $fails = (int) App::db()->fetchValue(
+            "SELECT COUNT(*) FROM attendance_punches WHERE employee_id = :e AND result = 'rejected' AND reject_reason = 'Face did not match' AND DATE(punched_at) = :d",
+            ['e' => $employee['id'], 'd' => $now->format('Y-m-d')]
+        );
+        if ($fails === self::MAX_FAILED_ATTEMPTS_ALERT) {
+            App::get(NotifyService::class)->toPermission('attendance.edit', 'Face verification failed 3 times: ' . $employee['full_name'],
+                'Check the sign-in photos in the sign-in log. Mark attendance manually if appropriate.', '/attendance/sign-ins?employee_id=' . $employee['id']);
+        }
+    }
+
+    /**
+     * Marks Absent for portal-sign-in employees who did not sign in, once the
+     * working day is over. Covers the last few days so a missed cron run
+     * catches up. Pending leave requests and locked payroll months are skipped.
+     *
+     * @return int records created
+     */
+    public function markAbsentees(?DateTimeImmutable $now = null, int $lookbackDays = 3): int
+    {
+        if (!$this->settings()->bool('auto_absent_enabled') || !$this->settings()->bool('web_attendance_enabled')) {
+            return 0;
+        }
+        $now ??= new DateTimeImmutable();
+        $db = App::db();
+        $calendar = App::get(CalendarService::class);
+        $locks = App::get(PayrollLockService::class);
+        $requests = App::get(LeaveRequestService::class);
+        $attendance = App::get(AttendanceService::class);
+        $count = 0;
+        for ($i = $lookbackDays; $i >= 0; $i--) {
+            $date = $now->modify("-$i days")->format('Y-m-d');
+            if (!$calendar->isWorkingDate($date) || $locks->isLocked(Period::fromDate($date))) {
+                continue;
+            }
+            if ($now < $this->time($date, 'work_end_time', '18:00')->modify('+30 minutes')) {
+                continue;
+            }
+            $employees = $db->fetchAll(
+                "SELECT e.id, e.full_name FROM employees e
+                 WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider = 'web' AND e.profile_status = 'approved'
+                   AND e.joining_date <= :d AND (e.exit_date IS NULL OR e.exit_date >= :d2)
+                   AND NOT EXISTS (SELECT 1 FROM attendance_records a WHERE a.employee_id = e.id AND a.attendance_date = :d3)",
+                ['d' => $date, 'd2' => $date, 'd3' => $date]
+            );
+            foreach ($employees as $e) {
+                if ($requests->hasOpenRequest((int) $e['id'], $date)) {
+                    continue;
+                }
+                $attendance->mark((int) $e['id'], $date, AttendanceStatus::ABSENT, null, ['remarks' => 'No sign-in'], 'auto', null);
+                App::get(NotifyService::class)->toEmployee((int) $e['id'], 'Marked absent on ' . format_date($date, 'D, d M'), 'No sign-in was recorded. If this is wrong, contact HR.', '/portal/attendance', false);
+                $count++;
+            }
+        }
+        return $count;
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function log(array $filters, int $limit = 100): array
+    {
+        $where = ['1=1'];
+        $params = [];
+        if (!empty($filters['employee_id'])) {
+            $where[] = 'p.employee_id = :e';
+            $params['e'] = (int) $filters['employee_id'];
+        }
+        if (!empty($filters['date'])) {
+            $where[] = 'DATE(p.punched_at) = :d';
+            $params['d'] = $filters['date'];
+        }
+        if (!empty($filters['result'])) {
+            $where[] = 'p.result = :r';
+            $params['r'] = $filters['result'];
+        }
+        return App::db()->fetchAll(
+            'SELECT p.*, e.full_name, e.employee_code FROM attendance_punches p JOIN employees e ON e.id = p.employee_id
+             WHERE ' . implode(' AND ', $where) . ' ORDER BY p.id DESC LIMIT ' . max(1, $limit),
+            $params
+        );
+    }
+}

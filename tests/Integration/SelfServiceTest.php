@@ -1,0 +1,201 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration;
+
+use App\Core\App;
+use App\Core\ValidationException;
+use App\Exceptions\BusinessRuleException;
+use App\Services\LeaveRequestService;
+use App\Services\LeaveService;
+use App\Services\WebAttendanceService;
+use App\Support\FaceMatcher;
+use App\Support\Period;
+use DateTimeImmutable;
+
+/**
+ * Portal sign-in (office IP + face), late rules, leave requests and auto-absent.
+ * Dates: 2026-09-28 is a Monday (weekly off = Sunday).
+ */
+final class SelfServiceTest extends DatabaseTestCase
+{
+    private array $face;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->face = array_map(fn ($i) => round(sin($i * 1.7) * 0.12, 6), range(0, 127));
+        App::settings()->set('office_ips', '203.0.113.25');
+        App::settings()->set('work_start_time', '09:00');
+        App::settings()->set('work_end_time', '18:00');
+        App::settings()->set('grace_minutes', '15');
+    }
+
+    private function enrolledEmployee(string $name = 'Sara Malik'): int
+    {
+        $id = $this->createEmployee($name, '60000', '2026-09-01', ['attendance_provider' => 'web']);
+        $this->db->update('employees', ['profile_status' => 'approved', 'face_descriptor' => FaceMatcher::encode($this->face), 'face_enrolled_at' => '2026-09-01 10:00:00'], ['id' => $id]);
+        return $id;
+    }
+
+    private function selfie(): string
+    {
+        $img = imagecreatetruecolor(320, 240);
+        for ($i = 0; $i < 300; $i++) {
+            imagefilledrectangle($img, ($i * 37) % 320, ($i * 53) % 240, ($i * 37) % 320 + 18, ($i * 53) % 240 + 18, imagecolorallocate($img, ($i * 7) % 255, ($i * 13) % 255, ($i * 29) % 255));
+        }
+        ob_start();
+        imagejpeg($img, null, 90);
+        return 'data:image/jpeg;base64,' . base64_encode((string) ob_get_clean());
+    }
+
+    private function punch(int $id, string $time, string $type = 'in', ?array $face = null, string $ip = '203.0.113.25'): array
+    {
+        return App::get(WebAttendanceService::class)->punch($id, $type, $ip, 'phpunit', $this->selfie(), $face ?? $this->face, new DateTimeImmutable($time));
+    }
+
+    private function record(int $id, string $date): ?array
+    {
+        return $this->db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $id, 'd' => $date]);
+    }
+
+    public function testOnTimeSignInIsPresent(): void
+    {
+        $id = $this->enrolledEmployee();
+        $r = $this->punch($id, '2026-09-28 09:14:00');
+        $this->assertSame('present', $r['status']);
+        $rec = $this->record($id, '2026-09-28');
+        $this->assertSame('09:14:00', $rec['check_in']);
+        $this->assertSame('web', $rec['source']);
+        $out = $this->punch($id, '2026-09-28 17:44:00', 'out');
+        $this->assertSame('present', $out['status']);
+        $this->assertSame(510, (int) $this->record($id, '2026-09-28')['worked_minutes']);
+    }
+
+    public function testLateWithoutNoticeIsHalfDayAbsent(): void
+    {
+        $id = $this->enrolledEmployee();
+        $r = $this->punch($id, '2026-09-28 09:40:00');
+        $this->assertSame('half_day_absent', $r['status']);
+        $rec = $this->record($id, '2026-09-28');
+        $this->assertSame('0.5', $rec['unpaid_days']);
+        $this->assertSame(40, (int) $rec['late_minutes']);
+    }
+
+    public function testLateWithAdvanceNoticeIsPaidHalfDay(): void
+    {
+        $id = $this->enrolledEmployee();
+        App::get(LeaveRequestService::class)->createLateNotice($id, ['date' => '2026-09-28', 'expected_arrival' => '11:00', 'reason' => 'Bank work'], null, null, new DateTimeImmutable('2026-09-28 08:30:00'));
+        $r = $this->punch($id, '2026-09-28 10:50:00');
+        $this->assertSame('half_day_leave', $r['status']);
+        $rec = $this->record($id, '2026-09-28');
+        $this->assertSame(['0.5', '0.0'], [$rec['paid_leave_days'], $rec['unpaid_days']]);
+        // HR rejects the notice -> becomes Half Day Absent
+        $reqId = (int) $this->db->fetchValue("SELECT id FROM leave_requests WHERE kind = 'late_arrival'");
+        App::get(LeaveRequestService::class)->reject($reqId, null, 'Not acceptable');
+        $this->assertSame('half_day_absent', $this->record($id, '2026-09-28')['status']);
+    }
+
+    public function testLateNoticeMustBeBeforeWorkStarts(): void
+    {
+        $id = $this->enrolledEmployee();
+        $this->expectException(ValidationException::class);
+        App::get(LeaveRequestService::class)->createLateNotice($id, ['date' => '2026-09-28', 'expected_arrival' => '11:00', 'reason' => 'x'], null, null, new DateTimeImmutable('2026-09-28 09:05:00'));
+    }
+
+    public function testSignInOutsideOfficeNetworkIsRefused(): void
+    {
+        $id = $this->enrolledEmployee();
+        try {
+            $this->punch($id, '2026-09-28 09:00:00', 'in', null, '198.51.100.9');
+            $this->fail('Sign-in from home network must be refused');
+        } catch (BusinessRuleException $e) {
+            $this->assertStringContainsString('office Wi-Fi', $e->getMessage());
+        }
+        $this->assertNull($this->record($id, '2026-09-28'));
+        $this->assertSame('rejected', $this->db->fetchValue('SELECT result FROM attendance_punches WHERE employee_id = :e', ['e' => $id]));
+    }
+
+    public function testDifferentFaceIsRefused(): void
+    {
+        $id = $this->enrolledEmployee();
+        $other = array_map(fn ($i) => round(cos($i * 0.9) * 0.12, 6), range(0, 127));
+        try {
+            $this->punch($id, '2026-09-28 09:00:00', 'in', $other);
+            $this->fail('A different face must be refused');
+        } catch (BusinessRuleException $e) {
+            $this->assertStringContainsString('could not be verified', $e->getMessage());
+        }
+        $this->assertNull($this->record($id, '2026-09-28'));
+        $punch = $this->db->fetch('SELECT * FROM attendance_punches WHERE employee_id = :e', ['e' => $id]);
+        $this->assertSame('Face did not match', $punch['reject_reason']);
+        $this->assertNotNull($punch['selfie_path'], 'the failed selfie is kept for HR');
+    }
+
+    public function testSignInRequiresApprovedProfileAndWorkingDay(): void
+    {
+        $id = $this->createEmployee('New Joiner', '50000', '2026-09-01', ['attendance_provider' => 'web']);
+        $this->db->update('employees', ['profile_status' => 'pending'], ['id' => $id]);
+        $ctx = App::get(WebAttendanceService::class)->context($this->db->fetch('SELECT * FROM employees WHERE id = :id', ['id' => $id]), '203.0.113.25', new DateTimeImmutable('2026-09-28 09:00:00'));
+        $this->assertFalse($ctx['can_sign_in']);
+        $enrolled = $this->enrolledEmployee('Ali');
+        $this->expectException(BusinessRuleException::class);
+        $this->punch($enrolled, '2026-09-27 09:00:00'); // Sunday
+    }
+
+    public function testCasualLeaveNeeds12HoursNotice(): void
+    {
+        $id = $this->enrolledEmployee();
+        $svc = App::get(LeaveRequestService::class);
+        $cl = (int) $this->db->fetchValue("SELECT id FROM leave_types WHERE code = 'CL'");
+        // Tue 29 Sep starts 09:00 -> deadline Mon 28 Sep 21:00
+        $svc->create($id, ['leave_type_id' => $cl, 'day_part' => 'full', 'start_date' => '2026-09-29', 'end_date' => '2026-09-29', 'reason' => 'Family'], null, null, new DateTimeImmutable('2026-09-28 20:59:00'));
+        $this->expectException(ValidationException::class);
+        $svc->create($id, ['leave_type_id' => $cl, 'day_part' => 'full', 'start_date' => '2026-09-30', 'end_date' => '2026-09-30', 'reason' => 'Family'], null, null, new DateTimeImmutable('2026-09-29 21:01:00'));
+    }
+
+    public function testSickLeaveAnyTimeIncludingBackdated(): void
+    {
+        $id = $this->enrolledEmployee();
+        $sl = (int) $this->db->fetchValue("SELECT id FROM leave_types WHERE code = 'SL'");
+        $svc = App::get(LeaveRequestService::class);
+        $reqId = $svc->create($id, ['leave_type_id' => $sl, 'day_part' => 'full', 'start_date' => '2026-09-28', 'end_date' => '2026-09-29', 'reason' => 'Fever'], null, null, new DateTimeImmutable('2026-09-29 11:00:00'));
+        $this->assertSame('2.0', $this->db->fetchValue('SELECT working_days FROM leave_requests WHERE id = :id', ['id' => $reqId]));
+        $svc->approve($reqId, null);
+        $this->assertSame('leave', $this->record($id, '2026-09-28')['status']);
+        $this->assertSame('request', $this->record($id, '2026-09-29')['source']);
+        $this->assertSame('0.0', App::get(LeaveService::class)->summary($id, Period::fromString('2026-09'))['remaining']);
+        $this->expectException(ValidationException::class); // more than 7 days back
+        $svc->create($id, ['leave_type_id' => $sl, 'day_part' => 'full', 'start_date' => '2026-09-15', 'end_date' => '2026-09-15', 'reason' => 'Old'], null, null, new DateTimeImmutable('2026-09-29 11:00:00'));
+    }
+
+    public function testRejectedLeaveMarksPastDaysAbsent(): void
+    {
+        $id = $this->enrolledEmployee();
+        $sl = (int) $this->db->fetchValue("SELECT id FROM leave_types WHERE code = 'SL'");
+        $svc = App::get(LeaveRequestService::class);
+        $reqId = $svc->create($id, ['leave_type_id' => $sl, 'day_part' => 'full', 'start_date' => '2026-09-28', 'end_date' => '2026-09-30', 'reason' => 'Unwell'], null, null, new DateTimeImmutable('2026-09-28 10:00:00'));
+        $svc->reject($reqId, null, 'No medical certificate', new DateTimeImmutable('2026-09-29 19:00:00'));
+        $this->assertSame('absent', $this->record($id, '2026-09-28')['status']);
+        $this->assertSame('absent', $this->record($id, '2026-09-29')['status']);
+        $this->assertNull($this->record($id, '2026-09-30'), 'future day stays open until the day is over');
+    }
+
+    public function testAutoAbsentSkipsPendingRequestsAndSignedInDays(): void
+    {
+        $a = $this->enrolledEmployee('Present Person');
+        $b = $this->enrolledEmployee('No Show');
+        $c = $this->enrolledEmployee('Pending Request');
+        $this->punch($a, '2026-09-28 09:00:00');
+        $sl = (int) $this->db->fetchValue("SELECT id FROM leave_types WHERE code = 'SL'");
+        App::get(LeaveRequestService::class)->create($c, ['leave_type_id' => $sl, 'day_part' => 'full', 'start_date' => '2026-09-28', 'end_date' => '2026-09-28', 'reason' => 'Sick'], null, null, new DateTimeImmutable('2026-09-28 08:00:00'));
+        $svc = App::get(WebAttendanceService::class);
+        $this->assertSame(0, $svc->markAbsentees(new DateTimeImmutable('2026-09-28 17:00:00'), 0), 'not before the day ends');
+        $this->assertSame(1, $svc->markAbsentees(new DateTimeImmutable('2026-09-28 18:45:00'), 0));
+        $this->assertSame('absent', $this->record($b, '2026-09-28')['status']);
+        $this->assertSame('auto', $this->record($b, '2026-09-28')['source']);
+        $this->assertSame('present', $this->record($a, '2026-09-28')['status']);
+        $this->assertNull($this->record($c, '2026-09-28'));
+    }
+}

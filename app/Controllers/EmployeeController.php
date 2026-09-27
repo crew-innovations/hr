@@ -12,6 +12,7 @@ use App\Services\AdvanceService;
 use App\Services\EmployeeService;
 use App\Services\ExportService;
 use App\Services\LeaveService;
+use App\Services\OnboardingService;
 use App\Services\SalaryService;
 use App\Services\UploadService;
 use App\Support\Period;
@@ -74,7 +75,7 @@ final class EmployeeController extends Controller
         return $this->view('employees/form', [
             'title' => 'Add employee',
             'employee' => ['employee_code' => $this->employees->nextCode(), 'status' => 'active', 'employment_type' => 'full_time',
-                'payment_method' => 'bank_transfer', 'attendance_provider' => 'manual', 'joining_date' => date('Y-m-d')],
+                'payment_method' => 'bank_transfer', 'attendance_provider' => setting('web_attendance_enabled', '1') ? 'web' : 'manual', 'joining_date' => date('Y-m-d')],
             'salary' => null,
             'departments' => $this->departments(true),
             'devices' => $this->devices(),
@@ -96,6 +97,14 @@ final class EmployeeController extends Controller
             $data['photo_path'] = App::get(UploadService::class)->storeImage($file, 'photos');
         }
         $id = $this->employees->create($data, $salary, $this->userId());
+        if ($request->input('send_invite') && $data['email']) {
+            try {
+                $invite = App::get(OnboardingService::class)->invite($id, $this->userId());
+                \App\Core\Session::flash('info', 'Invitation queued to ' . $invite['email'] . '. If the email does not arrive, share this link (valid 72 hours): ' . $invite['link']);
+            } catch (\App\Exceptions\BusinessRuleException $e) {
+                \App\Core\Session::flash('warning', 'Employee created, but the invitation was not sent: ' . $e->getMessage());
+            }
+        }
         return $this->redirect('/employees/' . $id, 'Employee created successfully.');
     }
 
@@ -136,6 +145,12 @@ final class EmployeeController extends Controller
                 $data['items'] = $canSalary || App::auth()->can('payroll.view') ? $this->db()->fetchAll(
                     'SELECT i.*, r.period, r.status AS run_status FROM payroll_items i JOIN payroll_runs r ON r.id = i.payroll_run_id
                      WHERE i.employee_id = :e ORDER BY r.period DESC', ['e' => $employeeId]) : [];
+                break;
+            case 'onboarding':
+                $data['documents'] = App::get(OnboardingService::class)->documents($employeeId);
+                $data['docTypes'] = OnboardingService::DOC_TYPES;
+                $data['login'] = $this->db()->fetch('SELECT id, email, status, last_login_at FROM users WHERE employee_id = :e AND deleted_at IS NULL', ['e' => $employeeId]);
+                $data['punches'] = App::get(\App\Services\WebAttendanceService::class)->log(['employee_id' => $employeeId], 10);
                 break;
             case 'advances':
                 $data['advances'] = App::auth()->can('advances.view') ? App::get(AdvanceService::class)->list(['employee_id' => $employeeId]) : [];
@@ -187,6 +202,70 @@ final class EmployeeController extends Controller
         ]);
         App::get(SalaryService::class)->change((int) $employee['id'], $data, $data['effective_from'], $data['reason'], $this->userId());
         return $this->redirect('/employees/' . $employee['id'] . '?tab=salary', 'Salary updated. Previous salary records are preserved in history.');
+    }
+
+    public function invite(Request $request, string $id): Response
+    {
+        $employee = $this->load($id);
+        $invite = App::get(OnboardingService::class)->invite((int) $employee['id'], $this->userId());
+        \App\Core\Session::flash('info', 'If the email does not arrive, share this link with ' . $employee['full_name'] . ' (valid 72 hours): ' . $invite['link']);
+        return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'Invitation ' . ($invite['created'] ? 'sent' : 're-sent') . ' to ' . $invite['email'] . '.');
+    }
+
+    public function approveProfile(Request $request, string $id): Response
+    {
+        $employee = $this->load($id);
+        App::get(OnboardingService::class)->approve((int) $employee['id'], $this->userId());
+        return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'Profile approved. The employee can now sign in for attendance.');
+    }
+
+    public function requestChanges(Request $request, string $id): Response
+    {
+        $employee = $this->load($id);
+        $data = $this->validate($request, ['note' => 'required|max:500']);
+        App::get(OnboardingService::class)->requestChanges((int) $employee['id'], $data['note'], $this->userId());
+        return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'The employee has been asked to update their profile.');
+    }
+
+    public function uploadDocument(Request $request, string $id): Response
+    {
+        $employee = $this->load($id);
+        $file = $request->file('document');
+        if ($file === null) {
+            throw \App\Core\ValidationException::withMessage('document', 'Choose a file to upload.');
+        }
+        App::get(OnboardingService::class)->addDocument((int) $employee['id'], $file, (string) $request->input('doc_type'), $request->input('title'), $this->userId());
+        return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'Document uploaded.');
+    }
+
+    public function deleteDocument(Request $request, string $id, string $doc): Response
+    {
+        $employee = $this->load($id);
+        App::get(OnboardingService::class)->deleteDocument($this->intParam($doc), (int) $employee['id'], $this->userId());
+        return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'Document removed.');
+    }
+
+    public function document(Request $request, string $id, string $doc): Response
+    {
+        $row = $this->findOrFail('SELECT * FROM employee_documents WHERE id = :d AND employee_id = :e AND deleted_at IS NULL', ['d' => $this->intParam($doc), 'e' => $this->intParam($id)]);
+        $path = App::get(OnboardingService::class)->documentPath($row);
+        if ($path === null) {
+            throw new \App\Core\HttpException(404);
+        }
+        App::audit()->log('employee.document_viewed', 'employee', $row['employee_id'], 'Viewed document ' . $row['original_name']);
+        return Response::download($path, $row['original_name'], $row['mime_type'], true);
+    }
+
+    /** Enrolled (or pending) face reference selfie. */
+    public function selfie(Request $request, string $id): Response
+    {
+        $employee = $this->load($id);
+        $relative = $request->query('pending') ? $employee['pending_face_selfie_path'] : $employee['face_selfie_path'];
+        $path = App::get(\App\Services\SelfieStorage::class)->path($relative);
+        if ($path === null) {
+            throw new \App\Core\HttpException(404);
+        }
+        return Response::download($path, 'selfie.jpg', 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=300');
     }
 
     private function departments(bool $activeOnly = false): array

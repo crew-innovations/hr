@@ -1,0 +1,31 @@
+<div class="page-head">
+    <div><div class="breadcrumb"><a href="<?= e(url('/attendance')) ?>">Attendance</a> / Sign-in log</div><h1>Sign-in log</h1>
+        <p>Every portal sign-in and sign-out attempt, with the live selfie, IP address and face-match score.</p></div>
+</div>
+<?php if (!$officeIps): ?><div class="alert alert-warning"><?= icon('alert') ?><div>No office network IP is configured, so employees can sign in from any network. <?php if (can('settings.manage')): ?><a href="<?= e(url('/settings/sign_in')) ?>">Add the office Wi-Fi IP</a>.<?php endif; ?></div></div><?php endif; ?>
+<div class="card">
+    <form class="filters" method="get" action="<?= e(url('/attendance/sign-ins')) ?>">
+        <div class="f"><label for="employee_id">Employee</label><select id="employee_id" name="employee_id" data-autosubmit><option value="">All</option><?php foreach ($employees as $e): ?><option value="<?= (int) $e['id'] ?>"<?= selected($e['id'], $filters['employee_id']) ?>><?= e($e['full_name']) ?></option><?php endforeach; ?></select></div>
+        <div class="f"><label for="date">Date</label><input type="date" id="date" name="date" value="<?= e($filters['date'] ?? '') ?>" data-autosubmit></div>
+        <div class="f"><label for="result">Result</label><select id="result" name="result" data-autosubmit><option value="">All</option><option value="accepted"<?= selected('accepted', $filters['result']) ?>>Accepted</option><option value="rejected"<?= selected('rejected', $filters['result']) ?>>Rejected</option></select></div>
+    </form>
+    <?php if (!$rows): ?>
+        <?= \App\Core\View::partial('partials/empty', ['icon' => 'fingerprint', 'title' => 'No sign-ins yet', 'text' => 'Portal sign-ins appear here once employees start signing in.']) ?>
+    <?php else: ?>
+    <div class="table-wrap"><table class="table">
+        <thead><tr><th>Selfie</th><th>Employee</th><th>Type</th><th>Time</th><th>IP address</th><th class="num">Face distance</th><th>Result</th></tr></thead>
+        <tbody><?php foreach ($rows as $p): ?>
+            <tr>
+                <td><?php if ($p['selfie_path']): ?><a href="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" target="_blank" rel="noopener"><img class="thumb" src="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" alt="Selfie" loading="lazy"></a><?php else: ?><span class="thumb" style="display:inline-block"></span><?php endif; ?></td>
+                <td><a class="strong" href="<?= e(url('/employees/' . $p['employee_id'], ['tab' => 'onboarding'])) ?>"><?= e($p['full_name']) ?></a><div class="small muted"><?= e($p['employee_code']) ?></div></td>
+                <td><?= $p['punch_type'] === 'in' ? 'Sign in' : 'Sign out' ?></td>
+                <td class="nowrap"><?= e(format_datetime($p['punched_at'])) ?></td>
+                <td class="small"><?= e($p['ip_address']) ?><?php if ($officeIps && !App\Support\IpMatcher::matches($p['ip_address'], $officeIps)): ?> <span class="badge badge-red">Not office</span><?php endif; ?></td>
+                <td class="num"><?= $p['face_distance'] !== null ? e(number_format((float) $p['face_distance'], 2)) : '—' ?></td>
+                <td><?= $p['result'] === 'accepted' ? status_badge('completed', 'Accepted') : status_badge('failed', 'Rejected') ?><?php if ($p['reject_reason']): ?><div class="small muted"><?= e($p['reject_reason']) ?></div><?php endif; ?></td>
+            </tr>
+        <?php endforeach; ?></tbody>
+    </table></div>
+    <?php endif; ?>
+</div>
+<p class="help mt-2">Face distance: lower means more similar. Sign-in is accepted at or below the configured threshold (<?= e(setting('face_match_threshold', '0.50')) ?>).</p>

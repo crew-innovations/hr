@@ -31,8 +31,13 @@ built as a standalone **PHP + MySQL** application for ordinary shared hosting
   and private storage.
 * **Biometric-ready**: a provider interface plus a push/pull API with API keys that
   converts raw punches into attendance, without tying you to a manufacturer.
-* **Employee portal** (optional): employees see only their own attendance, leave,
-  payslips, advances and profile.
+* **Employee app** (installable PWA with an app-style bottom tab bar):
+  * invitation email, then the employee completes their profile (documents, profile picture, live selfie) and HR approves;
+  * **attendance sign-in** allowed only from the office Wi-Fi IP, with live-selfie face verification;
+  * automatic Present / late → Half Day Absent / late with notice → paid Half Day Leave;
+  * leave requests (casual ≥ 12 h notice, sick any time) with HR approval;
+  * late-arrival notices, payslips, advances and notifications.
+  Employees only ever see their own records.
 * **Installer**, **cron scheduler** (with a no-cron fallback), and **daily database backups**.
 
 ## Documentation
@@ -43,6 +48,7 @@ built as a standalone **PHP + MySQL** application for ordinary shared hosting
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Architecture, folder structure, ERD, auth, PDF, email, biometric and security design |
 | [docs/BUSINESS_RULES.md](docs/BUSINESS_RULES.md) | Exact payroll, leave, half-day and advance rules with worked examples |
 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Monthly workflow for the HR team |
+| [docs/UPGRADE_1.1.md](docs/UPGRADE_1.1.md) | Upgrading the live site to 1.1 (sign-in, employee app, leave requests) |
 | [docs/API.md](docs/API.md) | Attendance / biometric API |
 | [docs/BACKUP.md](docs/BACKUP.md) | Backup and restore |
 

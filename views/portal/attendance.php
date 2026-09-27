@@ -1,3 +1,22 @@
-<div class="page-head"><div><h1>My attendance</h1><p>Paid leave used <?= e(days($leave['used'])) ?> of <?= e(days($leave['available'])) ?> · Unpaid <?= e(days($leave['unpaid'])) ?></p></div>
-    <div class="page-actions"><?= \App\Core\View::partial('partials/month-nav', ['period' => $period, 'path' => '/portal/attendance', 'query' => []]) ?></div></div>
+<?= \App\Core\View::partial('portal/_punch', ['ctx' => $ctx, 'employee' => $employee]) ?>
+
+<h2 class="section" style="display:flex;justify-content:space-between;align-items:center">
+    <span><?= e($period->label()) ?></span>
+    <span><?= \App\Core\View::partial('partials/month-nav', ['period' => $period, 'path' => '/portal/attendance', 'query' => []]) ?></span>
+</h2>
+<div class="tiles mb-2">
+    <div class="tile"><div class="t-label">Paid leave used</div><div class="t-value"><?= e(days($leave['used'])) ?></div><div class="t-sub">of <?= e(days($leave['available'])) ?></div></div>
+    <div class="tile"><div class="t-label">Unpaid leave</div><div class="t-value"><?= e(days($leave['unpaid'])) ?></div><div class="t-sub">days</div></div>
+</div>
 <div class="card"><?= \App\Core\View::partial('partials/employee-month', ['period' => $period, 'records' => $records, 'employee' => $employee]) ?></div>
+
+<?php if ($punches): ?>
+<h2 class="section">Recent sign-ins</h2>
+<div class="card">
+    <?php foreach ($punches as $p): ?>
+        <div class="list-item"><span class="stat-icon tone-<?= $p['result'] === 'accepted' ? 'green' : 'red' ?>"><?= icon($p['punch_type'] === 'in' ? 'fingerprint' : 'logout') ?></span>
+            <span class="li-main"><span class="li-title"><?= $p['punch_type'] === 'in' ? 'Sign in' : 'Sign out' ?> · <?= e(format_datetime($p['punched_at'])) ?></span>
+            <span class="li-sub"><?= $p['result'] === 'accepted' ? 'Accepted' : e('Rejected: ' . $p['reject_reason']) ?></span></span></div>
+    <?php endforeach; ?>
+</div>
+<?php endif; ?>

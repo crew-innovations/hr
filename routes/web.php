@@ -27,6 +27,9 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/profile/password', [C\ProfileController::class, 'password'], ['throttle:10,10']);
 
         $r->get('/', [C\DashboardController::class, 'index']);
+        $r->get('/notifications', [C\NotificationController::class, 'index']);
+        $r->post('/notifications/read-all', [C\NotificationController::class, 'readAll']);
+        $r->get('/notifications/{id}', [C\NotificationController::class, 'open']);
         $r->get('/search', [C\SearchController::class, 'index'], ['can:employees.view']);
 
         // Employees
@@ -39,6 +42,13 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/employees/{id}', [C\EmployeeController::class, 'update'], ['can:employees.edit']);
         $r->post('/employees/{id}/status', [C\EmployeeController::class, 'status'], ['can:employees.deactivate']);
         $r->post('/employees/{id}/salary', [C\EmployeeController::class, 'salary'], ['can:employees.salary']);
+        $r->post('/employees/{id}/invite', [C\EmployeeController::class, 'invite'], ['can:employees.edit']);
+        $r->post('/employees/{id}/profile/approve', [C\EmployeeController::class, 'approveProfile'], ['can:employees.review']);
+        $r->post('/employees/{id}/profile/changes', [C\EmployeeController::class, 'requestChanges'], ['can:employees.review']);
+        $r->post('/employees/{id}/documents', [C\EmployeeController::class, 'uploadDocument'], ['can:employees.review']);
+        $r->post('/employees/{id}/documents/{doc}/delete', [C\EmployeeController::class, 'deleteDocument'], ['can:employees.review']);
+        $r->get('/employees/{id}/documents/{doc}', [C\EmployeeController::class, 'document'], ['can:employees.review']);
+        $r->get('/employees/{id}/selfie', [C\EmployeeController::class, 'selfie'], ['can:employees.review']);
         $r->get('/employees/{id}/photo', [C\FileController::class, 'photo'], ['can:employees.view']);
 
         // Departments
@@ -57,6 +67,11 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/attendance/import', [C\AttendanceController::class, 'importForm'], ['can:attendance.import']);
         $r->post('/attendance/import', [C\AttendanceController::class, 'import'], ['can:attendance.import']);
         $r->get('/attendance/import/template', [C\AttendanceController::class, 'template'], ['can:attendance.import']);
+        $r->get('/attendance/sign-ins', [C\AttendanceController::class, 'signIns'], ['can:attendance.view']);
+        $r->get('/attendance/sign-ins/{id}/selfie', [C\AttendanceController::class, 'punchSelfie'], ['can:attendance.view']);
+        $r->get('/leave-requests', [C\LeaveRequestController::class, 'index'], ['can:leaves.view|leave_requests.manage']);
+        $r->post('/leave-requests/{id}/approve', [C\LeaveRequestController::class, 'approve'], ['can:leave_requests.manage']);
+        $r->post('/leave-requests/{id}/reject', [C\LeaveRequestController::class, 'reject'], ['can:leave_requests.manage']);
         $r->get('/holidays', [C\HolidayController::class, 'index'], ['can:attendance.view']);
         $r->post('/holidays', [C\HolidayController::class, 'store'], ['can:holidays.manage']);
         $r->post('/holidays/{id}/delete', [C\HolidayController::class, 'destroy'], ['can:holidays.manage']);
@@ -115,6 +130,8 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/settings/backups', [C\SettingsController::class, 'backups'], ['can:settings.manage']);
         $r->post('/settings/backups', [C\SettingsController::class, 'createBackup'], ['can:settings.manage']);
         $r->get('/settings/backups/{name}', [C\SettingsController::class, 'downloadBackup'], ['can:settings.manage']);
+        $r->get('/settings/system', [C\SettingsController::class, 'system'], ['can:settings.manage']);
+        $r->post('/settings/system/update', [C\SettingsController::class, 'runUpdate'], ['can:settings.manage']);
         $r->get('/settings/{group}', [C\SettingsController::class, 'edit'], ['can:settings.manage']);
         $r->post('/settings/{group}', [C\SettingsController::class, 'update'], ['can:settings.manage']);
         $r->get('/users', [C\UserController::class, 'index'], ['can:users.manage']);
@@ -135,15 +152,24 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/biometric/keys', [C\BiometricController::class, 'storeKey'], ['can:biometric.manage']);
         $r->post('/biometric/keys/{id}/revoke', [C\BiometricController::class, 'revokeKey'], ['can:biometric.manage']);
 
-        // Employee self-service portal
+        // Employee self-service portal (mobile app layout)
         $r->group('/portal', ['portal'], function ($r): void {
             $r->get('', [C\PortalController::class, 'dashboard']);
             $r->get('/attendance', [C\PortalController::class, 'attendance']);
+            $r->post('/attendance/punch', [C\PortalController::class, 'punch'], ['throttle:20,1']);
             $r->get('/leave', [C\PortalController::class, 'leave']);
+            $r->post('/leave', [C\PortalController::class, 'requestLeave'], ['throttle:20,10']);
+            $r->post('/leave/late', [C\PortalController::class, 'lateNotice'], ['throttle:20,10']);
+            $r->post('/leave/{id}/cancel', [C\PortalController::class, 'cancelRequest']);
             $r->get('/payslips', [C\PortalController::class, 'payslips']);
             $r->get('/payslips/{id}/download', [C\PortalController::class, 'download']);
             $r->get('/advances', [C\PortalController::class, 'advances']);
             $r->get('/profile', [C\PortalController::class, 'profile']);
+            $r->post('/profile', [C\PortalController::class, 'submitProfile'], ['throttle:20,10']);
+            $r->post('/documents', [C\PortalController::class, 'uploadDocument'], ['throttle:30,10']);
+            $r->post('/documents/{id}/delete', [C\PortalController::class, 'deleteDocument']);
+            $r->get('/documents/{id}', [C\PortalController::class, 'document']);
+            $r->get('/photo', [C\PortalController::class, 'photo']);
         });
     });
 });

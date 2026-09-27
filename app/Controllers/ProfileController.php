@@ -15,7 +15,8 @@ final class ProfileController extends Controller
     {
         $user = $this->db()->fetch('SELECT u.*, r.name AS role_name FROM users u JOIN roles r ON r.id = u.role_id WHERE u.id = :id', ['id' => $this->userId()]);
         $logins = $this->db()->fetchAll("SELECT action, ip_address, user_agent, created_at FROM audit_logs WHERE user_id = :u AND action IN ('auth.login','auth.logout') ORDER BY id DESC LIMIT 8", ['u' => $this->userId()]);
-        return $this->view('profile/show', ['title' => 'My account', 'user' => $user, 'logins' => $logins]);
+        $layout = App::auth()->can('dashboard.view') ? 'layouts/app' : 'layouts/portal';
+        return $this->view('profile/show', ['title' => 'My account', 'user' => $user, 'logins' => $logins], $layout);
     }
 
     public function password(Request $request): Response

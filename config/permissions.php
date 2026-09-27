@@ -16,6 +16,7 @@ return [
         'employees.edit' => 'Edit employees',
         'employees.deactivate' => 'Deactivate employees',
         'employees.salary' => 'View & change salary information',
+        'employees.review' => 'Review employee profiles & documents',
     ],
     'Departments' => [
         'departments.view' => 'View departments',
@@ -30,6 +31,7 @@ return [
     'Leaves' => [
         'leaves.view' => 'View leave balances & history',
         'leaves.manage' => 'Manage leave types & balance adjustments',
+        'leave_requests.manage' => 'Approve / reject employee leave requests',
     ],
     'Payroll' => [
         'payroll.view' => 'View payroll',

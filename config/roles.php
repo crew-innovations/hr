@@ -15,10 +15,10 @@ return [
         'description' => 'Employees, departments, attendance, leaves, payroll, advances, payslips and reports.',
         'permissions' => [
             'dashboard.view',
-            'employees.view', 'employees.create', 'employees.edit', 'employees.deactivate', 'employees.salary',
+            'employees.view', 'employees.create', 'employees.edit', 'employees.deactivate', 'employees.salary', 'employees.review',
             'departments.view', 'departments.manage',
             'attendance.view', 'attendance.edit', 'attendance.import', 'holidays.manage',
-            'leaves.view', 'leaves.manage',
+            'leaves.view', 'leaves.manage', 'leave_requests.manage',
             'payroll.view', 'payroll.calculate', 'payroll.review', 'payroll.approve', 'payroll.finalize', 'payroll.mark_paid',
             'advances.view', 'advances.manage',
             'payslips.view', 'payslips.generate', 'payslips.email',

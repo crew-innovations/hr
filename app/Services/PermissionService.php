@@ -17,8 +17,14 @@ final class PermissionService
     {
         $db = App::db();
         $db->transaction(function () use ($db): void {
+            $existing = array_flip($db->fetchColumn('SELECT slug FROM permissions'));
+            $isUpgrade = $existing !== [];
+            $new = [];
             foreach (Config::get('permissions', []) as $module => $permissions) {
                 foreach ($permissions as $slug => $name) {
+                    if (!isset($existing[$slug])) {
+                        $new[] = $slug;
+                    }
                     $db->query(
                         'INSERT INTO permissions (slug, name, module) VALUES (:s, :n, :m)
                          ON DUPLICATE KEY UPDATE name = VALUES(name), module = VALUES(module)',
@@ -38,6 +44,9 @@ final class PermissionService
                     // Default permissions are only applied when the role is first created,
                     // so later customisations made in the UI are preserved.
                     $this->grant((int) $roleId, $role['permissions']);
+                } elseif ($isUpgrade && $new) {
+                    // Permissions introduced by an upgrade go to the built-in roles that list them.
+                    $this->grant((int) $roleId, in_array('*', $role['permissions'], true) ? $new : array_values(array_intersect($new, $role['permissions'])));
                 }
             }
         });

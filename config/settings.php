@@ -76,5 +76,19 @@ return [
     ],
     'portal' => [
         'employee_portal_enabled' => ['label' => 'Enable employee self-service portal', 'type' => 'bool', 'default' => '0'],
+        'invite_new_employees' => ['label' => 'Create a portal login and email an invitation when an employee is added', 'type' => 'bool', 'default' => '1'],
+        'leave_requests_enabled' => ['label' => 'Employees can request leave from the portal', 'type' => 'bool', 'default' => '1'],
+    ],
+    'sign_in' => [
+        'web_attendance_enabled' => ['label' => 'Employees sign in for attendance from the portal', 'type' => 'bool', 'default' => '1'],
+        'office_ips' => ['label' => 'Office network IP addresses (one per line)', 'type' => 'iplist', 'default' => '',
+            'help' => 'Sign-in is only accepted from these public IP addresses (your office Wi-Fi). Ranges like 203.0.113.0/24 are allowed. Leave empty to allow any network (not recommended).'],
+        'face_verification_enabled' => ['label' => 'Require a live selfie that matches the employee\'s enrolled face', 'type' => 'bool', 'default' => '1'],
+        'face_match_threshold' => ['label' => 'Face match strictness (distance)', 'type' => 'select', 'default' => '0.50',
+            'options' => ['0.40' => 'Strict (0.40)', '0.45' => 'High (0.45)', '0.50' => 'Balanced (0.50, recommended)', '0.55' => 'Relaxed (0.55)']],
+        'late_notice_leave_type' => ['label' => 'Leave type used when a late arrival was notified in advance', 'type' => 'string', 'default' => 'CL',
+            'help' => 'Leave type code. A notified late arrival becomes a paid Half Day Leave from this type (uses 0.5 of the balance).'],
+        'auto_absent_enabled' => ['label' => 'Automatically mark Absent when an employee does not sign in', 'type' => 'bool', 'default' => '1',
+            'help' => 'Runs after the work end time for employees whose attendance source is "Portal sign-in". Days with a pending leave request are skipped until HR decides.'],
     ],
 ];

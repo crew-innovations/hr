@@ -44,7 +44,7 @@ class EmployeeService
         'iban' => 'nullable|max:40',
         'biometric_id' => 'nullable|max:50',
         'biometric_device_id' => 'nullable|int',
-        'attendance_provider' => 'required|in:manual,csv,biometric',
+        'attendance_provider' => 'required|in:manual,csv,biometric,web',
         'notes' => 'nullable|max:5000',
     ];
 

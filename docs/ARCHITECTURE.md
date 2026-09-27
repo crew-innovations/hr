@@ -201,3 +201,23 @@ Step-by-step: **docs/DEPLOYMENT_HOSTINGER.md**. Backups: **docs/BACKUP.md**.
 * **New setting**: add it to `config/settings.php`. It appears in the Settings UI automatically.
 * **New migration**: add `database/migrations/0002_*.sql`, then run `php bin/console migrate`.
 * **New attendance source**: implement `AttendanceProviderInterface` and run it through `AttendanceImporter`.
+
+## 12. Version 1.1: self-service and sign-in
+
+* **OnboardingService**: invitation (creates an Employee-role login plus a 72-hour set-password link),
+  profile submission (employee-editable fields only), documents (`employee_documents`, stored in
+  `storage/uploads/documents/<employee>/`), and the pending → approved face reference.
+* **LeaveRequestService** (`leave_requests`): notice and backdating rules per leave type, and
+  approve/reject effects on attendance through `AttendanceService` (payroll locks still apply).
+* **WebAttendanceService**: office IP check (`IpMatcher`, IPv4/IPv6/CIDR), face distance (`FaceMatcher`,
+  128-d descriptor from self-hosted face-api in the browser, compared on the server), status rules,
+  `attendance_punches` log with selfies (`storage/uploads/selfies/`), and the auto-absent scheduler task.
+* **NotifyService** (`notifications`): in-app bell, with optional email queued in `email_logs`.
+* **AutoUpdater**: applies pending migrations on the first request after an upload (backup first), because Hostinger File Manager deployments have no SSH.
+* **Portal UI**: `layouts/portal.php` (app bar + bottom tabs), `manifest.webmanifest`, and `sw.js`
+  (caches static assets only; pages and payslips are never cached).
+
+Limits worth knowing: face matching runs in the browser, so someone technically skilled could
+forge the face signature. The office-IP restriction, the stored selfie on every sign-in, and HR's
+sign-in log are the backstops. This is not certified liveness detection: a printed photo held up to
+the camera may pass. For stronger guarantees, use the biometric device integration.

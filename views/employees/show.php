@@ -1,7 +1,7 @@
 <?php
 $e = $employee;
 $base = '/employees/' . $e['id'];
-$tabs = ['overview' => 'Overview', 'attendance' => 'Attendance', 'leave' => 'Leave'];
+$tabs = ['overview' => 'Overview', 'onboarding' => 'Profile & documents', 'attendance' => 'Attendance', 'leave' => 'Leave'];
 if ($canSalary) { $tabs['salary'] = 'Salary'; }
 if (can('payroll.view')) { $tabs['payroll'] = 'Payroll history'; }
 if (can('advances.view')) { $tabs['advances'] = 'Advances'; }
@@ -22,13 +22,19 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
     </div>
 </div>
 
+<?php if ($e['profile_status'] === 'submitted' && can('employees.review')): ?>
+    <div class="alert alert-info"><?= icon('info') ?><div style="flex:1"><strong><?= e($e['full_name']) ?> submitted their profile.</strong> Review the details, documents and live selfie. <a href="<?= e(url($base, ['tab' => 'onboarding'])) ?>">Review now →</a></div></div>
+<?php elseif (in_array($e['profile_status'], ['pending', 'changes_requested'], true)): ?>
+    <div class="alert alert-warning"><?= icon('clock') ?><div>Waiting for the employee to <?= $e['profile_status'] === 'pending' ? 'complete' : 'update' ?> their profile in the portal.</div></div>
+<?php endif; ?>
+
 <div class="grid grid-4 mb-3">
     <div class="card stat"><div class="stat-label">Paid leave this month</div><div class="stat-value"><?= e(days($leave['remaining'])) ?> <span class="small muted">of <?= e(days($leave['available'])) ?> left</span></div><div class="stat-sub">Used <?= e(days($leave['used'])) ?> · Unpaid <?= e(days($leave['unpaid'])) ?></div></div>
     <?php if ($canSalary && $salary): ?>
     <div class="card stat"><div class="stat-label">Basic salary</div><div class="stat-value"><?= e(money($salary['basic_salary'])) ?></div><div class="stat-sub">Since <?= format_date($salary['effective_from']) ?></div></div>
     <?php endif; ?>
     <div class="card stat"><div class="stat-label">Employee ID</div><div class="stat-value" style="font-size:20px"><?= e($e['employee_code']) ?></div><div class="stat-sub"><?= e(human_label($e['employment_type'])) ?></div></div>
-    <div class="card stat"><div class="stat-label">Attendance source</div><div class="stat-value" style="font-size:20px"><?= e(human_label($e['attendance_provider'])) ?></div><div class="stat-sub"><?= $e['biometric_id'] ? 'Biometric ID ' . e($e['biometric_id']) : 'No biometric mapping' ?></div></div>
+    <div class="card stat"><div class="stat-label">Attendance source</div><div class="stat-value" style="font-size:20px"><?= e($e['attendance_provider'] === 'web' ? 'Portal sign-in' : human_label($e['attendance_provider'])) ?></div><div class="stat-sub"><?= $e['biometric_id'] ? 'Biometric ID ' . e($e['biometric_id']) : 'No biometric mapping' ?></div></div>
 </div>
 
 <div class="card">
@@ -72,6 +78,65 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
                 <?php if ($e['notes']): ?><h3 class="mb-2 mt-3">Notes</h3><p class="text-2"><?= nl2br(e($e['notes'])) ?></p><?php endif; ?>
             </div>
         </div>
+
+    <?php elseif ($tab === 'onboarding'): ?>
+        <div class="card-body grid grid-2">
+            <div>
+                <h3 class="mb-2">Portal access</h3>
+                <dl class="dl">
+                    <dt>Profile status</dt><dd><?= match ($e['profile_status']) {
+                        'approved' => status_badge('completed', 'Approved'), 'submitted' => status_badge('processing', 'Submitted — review'),
+                        'changes_requested' => status_badge('pending', 'Changes requested'), default => status_badge('pending', 'Not completed') } ?></dd>
+                    <dt>Portal login</dt><dd><?= $login ? e($login['email']) . ' · last sign-in ' . format_datetime($login['last_login_at']) : 'No login yet' ?></dd>
+                    <dt>Attendance source</dt><dd><?= e(human_label($e['attendance_provider'] === 'web' ? 'portal_sign_in' : $e['attendance_provider'])) ?></dd>
+                    <dt>Face enrolled</dt><dd><?= $e['face_enrolled_at'] ? format_datetime($e['face_enrolled_at']) : 'No' ?></dd>
+                    <?php if ($e['profile_review_note']): ?><dt>Last note</dt><dd><?= e($e['profile_review_note']) ?></dd><?php endif; ?>
+                </dl>
+                <?php if (can('employees.edit')): ?>
+                    <form class="inline-form" method="post" action="<?= e(url($base . '/invite')) ?>"><?= csrf_field() ?><button class="btn btn-sm mt-2" type="submit"><?= icon('send', 'icon icon-sm') ?> <?= $login ? 'Re-send invitation' : 'Create login & send invitation' ?></button></form>
+                <?php endif; ?>
+            </div>
+            <div>
+                <h3 class="mb-2">Photos</h3>
+                <div style="display:flex;gap:18px;flex-wrap:wrap">
+                    <div style="text-align:center"><?php if ($e['photo_path']): ?><img class="selfie-preview" src="<?= e(url($base . '/photo')) ?>" alt=""><?php else: ?><span class="selfie-preview" style="display:inline-block"></span><?php endif; ?><div class="small muted mt-1">Profile picture</div></div>
+                    <div style="text-align:center"><?php if ($e['face_selfie_path']): ?><img class="selfie-preview" src="<?= e(url($base . '/selfie')) ?>" alt=""><?php else: ?><span class="selfie-preview" style="display:inline-block"></span><?php endif; ?><div class="small muted mt-1">Enrolled face</div></div>
+                    <?php if ($e['pending_face_selfie_path']): ?><div style="text-align:center"><img class="selfie-preview" src="<?= e(url($base . '/selfie', ['pending' => 1])) ?>" alt="" style="border-color:#f5d9a3"><div class="small mt-1" style="color:var(--amber)">New selfie (pending)</div></div><?php endif; ?>
+                </div>
+                <p class="help mt-2">Check that the live selfie clearly shows the same person as the profile picture before approving — it becomes the face used to verify every sign-in.</p>
+            </div>
+        </div>
+        <?php if ($e['profile_status'] === 'submitted' && can('employees.review')): ?>
+        <div class="card-body" style="border-top:1px solid var(--border);display:flex;gap:10px;flex-wrap:wrap">
+            <form class="inline-form" method="post" action="<?= e(url($base . '/profile/approve')) ?>" data-confirm="Approve this profile and enrol the selfie as the face reference?"><?= csrf_field() ?><button class="btn btn-success" type="submit"><?= icon('check', 'icon icon-sm') ?> Approve profile</button></form>
+            <button class="btn btn-danger" type="button" data-open-dialog="changes-dialog">Request changes</button>
+        </div>
+        <?php endif; ?>
+        <div class="card-head" style="border-top:1px solid var(--border)"><h2>Documents</h2></div>
+        <?php if (!$documents): ?><div class="card-body muted">No documents uploaded.</div><?php else: ?>
+        <table class="table"><thead><tr><th>Type</th><th>File</th><th>Uploaded</th><th></th></tr></thead><tbody>
+            <?php foreach ($documents as $d): ?><tr><td class="strong"><?= e($docTypes[$d['doc_type']] ?? $d['doc_type']) ?><?php if ($d['title']): ?><div class="small muted"><?= e($d['title']) ?></div><?php endif; ?></td>
+                <td><a href="<?= e(url($base . '/documents/' . $d['id'])) ?>" target="_blank" rel="noopener"><?= e($d['original_name']) ?></a> <span class="small muted"><?= e(number_format($d['file_size'] / 1024)) ?> KB</span></td>
+                <td class="small"><?= e($d['uploaded_by_name'] ?? '') ?> · <?= format_datetime($d['created_at']) ?></td>
+                <td class="actions"><?php if (can('employees.review')): ?><form class="inline-form" method="post" action="<?= e(url($base . '/documents/' . $d['id'] . '/delete')) ?>" data-confirm="Remove this document?"><?= csrf_field() ?><button class="btn btn-xs btn-danger" type="submit">Remove</button></form><?php endif; ?></td></tr><?php endforeach; ?>
+        </tbody></table>
+        <?php endif; ?>
+        <?php if (can('employees.review')): ?>
+        <form class="card-body" style="border-top:1px solid var(--border);display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end" method="post" action="<?= e(url($base . '/documents')) ?>" enctype="multipart/form-data">
+            <?= csrf_field() ?>
+            <div><label for="doc_type">Type</label><select id="doc_type" name="doc_type"><?php foreach ($docTypes as $k => $l): ?><option value="<?= $k ?>"><?= e($l) ?></option><?php endforeach; ?></select></div>
+            <div><label for="doc_title">Title</label><input id="doc_title" name="title" maxlength="150"></div>
+            <div style="flex:1;min-width:220px"><label for="document">File (PDF/JPG/PNG, 5 MB)</label><input type="file" id="document" name="document" required></div>
+            <button class="btn" type="submit"><?= icon('upload', 'icon icon-sm') ?> Upload</button>
+        </form>
+        <?php endif; ?>
+        <?php if ($punches): ?>
+        <div class="card-head" style="border-top:1px solid var(--border)"><h2>Recent sign-ins</h2><a class="btn btn-sm" href="<?= e(url('/attendance/sign-ins', ['employee_id' => $e['id']])) ?>">Full log</a></div>
+        <table class="table table-compact"><tbody><?php foreach ($punches as $p): ?><tr>
+            <td><?php if ($p['selfie_path']): ?><img class="thumb" src="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" alt="" loading="lazy"><?php endif; ?></td>
+            <td><?= $p['punch_type'] === 'in' ? 'Sign in' : 'Sign out' ?></td><td><?= e(format_datetime($p['punched_at'])) ?></td><td class="small"><?= e($p['ip_address']) ?></td>
+            <td><?= $p['result'] === 'accepted' ? status_badge('completed', 'Accepted') : status_badge('failed', 'Rejected') ?></td></tr><?php endforeach; ?></tbody></table>
+        <?php endif; ?>
 
     <?php elseif ($tab === 'attendance'): ?>
         <div class="filters" style="justify-content:space-between">
@@ -167,6 +232,16 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
     <?php endif; ?>
 </div>
 
+<?php if (can('employees.review')): ?>
+<dialog class="modal" id="changes-dialog">
+    <form method="post" action="<?= e(url($base . '/profile/changes')) ?>">
+        <?= csrf_field() ?>
+        <div class="modal-head"><h2>Request profile changes</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
+        <div class="modal-body"><div class="field"><label for="note">What should the employee fix? (sent to them)</label><textarea id="note" name="note" required maxlength="500" rows="3" placeholder="e.g. The selfie is blurry — please retake it in good light. Upload the back side of your CNIC."></textarea></div></div>
+        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-danger" type="submit">Send</button></div>
+    </form>
+</dialog>
+<?php endif; ?>
 <?php if (can('employees.deactivate')): ?>
 <dialog class="modal" id="status-dialog">
     <form method="post" action="<?= e(url($base . '/status')) ?>">

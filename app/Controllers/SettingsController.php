@@ -24,7 +24,8 @@ final class SettingsController extends Controller
         'attendance' => ['Attendance', 'Working hours, weekends, grace period and late rules', 'calendar-check'],
         'leave' => ['Leave', 'Monthly paid leave and carry forward', 'leave'],
         'email' => ['Email', 'SMTP server and payslip email template', 'mail'],
-        'portal' => ['Employee portal', 'Self-service access for employees', 'user'],
+        'portal' => ['Employee portal', 'Self-service access, invitations and leave requests', 'user'],
+        'sign_in' => ['Attendance sign-in', 'Office Wi-Fi IP, live selfie face check, auto absent', 'fingerprint'],
     ];
 
     public function index(Request $request): Response
@@ -54,6 +55,8 @@ final class SettingsController extends Controller
             'definitions' => $definitions,
             'values' => $values,
             'passwordSet' => $settings->isStored('smtp_password') || (string) \App\Core\Env::get('MAIL_PASSWORD', '') !== '',
+            'currentIp' => $request->ip(),
+            'behindProxy' => !\App\Core\Env::get('TRUST_PROXY', false) && ($request->header('X-Forwarded-For') || $request->header('CF-Connecting-IP') || $request->header('X-Real-IP')),
         ]);
     }
 
@@ -76,6 +79,7 @@ final class SettingsController extends Controller
                 'text' => 'nullable|max:5000',
                 'password' => 'nullable|max:255',
                 'weekdays', 'file' => 'nullable',
+                'iplist' => 'nullable|max:2000',
                 default => 'nullable|max:255',
             };
         }
@@ -83,6 +87,17 @@ final class SettingsController extends Controller
         $input['weekend_days'] = implode(',', array_filter(array_map('intval', $request->array('weekend_days')), fn ($d) => $d >= 1 && $d <= 7));
         $data = Validator::validate($input, $rules, array_map(fn ($d) => $d['label'], $definitions));
 
+        if ($group === 'sign_in') {
+            $bad = array_filter(preg_split('/[\s,;]+/', (string) $data['office_ips']) ?: [], fn ($x) => $x !== '' && !\App\Support\IpMatcher::isValidEntry($x));
+            if ($bad) {
+                throw new ValidationException(['office_ips' => 'Not a valid IP address or range: ' . implode(', ', $bad)]);
+            }
+            $data['office_ips'] = implode("\n", \App\Support\IpMatcher::parseList((string) $data['office_ips']));
+            if (!$this->db()->fetchValue('SELECT id FROM leave_types WHERE code = :c', ['c' => strtoupper((string) $data['late_notice_leave_type'])])) {
+                throw new ValidationException(['late_notice_leave_type' => 'Unknown leave type code (see Leaves → Leave types).']);
+            }
+            $data['late_notice_leave_type'] = strtoupper((string) $data['late_notice_leave_type']);
+        }
         if ($group === 'payroll' && (float) $data['working_days'] <= 0) {
             throw new ValidationException(['working_days' => 'Working days must be greater than zero.']);
         }
@@ -123,6 +138,40 @@ final class SettingsController extends Controller
             }
         }
         return $this->redirect('/settings/' . $group, $new ? 'Settings saved.' : 'No changes.');
+    }
+
+    /** @return list<string> migrations present on disk but not applied */
+    private function pendingMigrations(): array
+    {
+        $files = array_map(fn ($f) => basename($f, '.sql'), glob(base_path('database/migrations/*.sql')) ?: []);
+        sort($files);
+        $done = $this->db()->fetchColumn('SELECT migration FROM migrations');
+        return array_values(array_diff($files, $done));
+    }
+
+    public function system(Request $request): Response
+    {
+        return $this->view('settings/system', [
+            'title' => 'System update',
+            'version' => \App\Core\Config::get('app.version'),
+            'pending' => $this->pendingMigrations(),
+            'applied' => $this->db()->fetchAll('SELECT * FROM migrations ORDER BY id'),
+            'php' => PHP_VERSION,
+            'db' => (string) $this->db()->fetchValue('SELECT VERSION()'),
+            'ip' => $request->ip(),
+        ]);
+    }
+
+    public function runUpdate(Request $request): Response
+    {
+        if (!App::auth()->isSuperAdmin()) {
+            throw new HttpException(403, 'Only a Super Admin can run system updates.');
+        }
+        App::get(BackupService::class)->run();
+        $applied = (new \App\Services\Migrator($this->db(), base_path('database/migrations')))->migrate();
+        (require base_path('database/seeds/DefaultSeeder.php'))();
+        App::audit()->log('system.updated', 'system', null, 'Database updated: ' . ($applied ? implode(', ', $applied) : 'nothing to apply'));
+        return $this->redirect('/settings/system', $applied ? 'Update complete: ' . implode(', ', $applied) . '. A backup was taken first.' : 'Database is already up to date.');
     }
 
     public function testEmail(Request $request): Response

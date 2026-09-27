@@ -91,13 +91,19 @@ $select = function (string $name, string $label, array $options, bool $blank = f
         <div class="form-section-title">Attendance integration</div>
         <div class="form-section-desc">Map the employee to a biometric device for automatic attendance (optional).</div>
         <div class="form-grid-3">
-            <?= $select('attendance_provider', 'Attendance source', ['manual' => 'Manual entry', 'csv' => 'CSV / Excel import', 'biometric' => 'Biometric device']) ?>
+            <?= $select('attendance_provider', 'Attendance source', ['web' => 'Portal sign-in (office Wi-Fi + selfie)', 'manual' => 'Manual entry by HR', 'csv' => 'CSV / Excel import', 'biometric' => 'Biometric device']) ?>
             <?= $field('biometric_id', 'Biometric employee ID', 'text', ['placeholder' => 'ID enrolled on the device, e.g. 102']) ?>
             <?= $select('biometric_device_id', 'Biometric device', array_column($devices, 'name', 'id'), true) ?>
             <div class="field span-3"><label for="notes">Internal notes</label><textarea id="notes" name="notes" rows="3"><?= e($v('notes')) ?></textarea></div>
         </div>
     </div>
 
+    <?php if ($isNew && can('employees.edit')): ?>
+    <div class="form-section">
+        <label class="check"><input type="checkbox" name="send_invite" value="1"<?= checked(old('send_invite', setting('invite_new_employees', '1'))) ?>> <span><b>Create a portal login and email an invitation</b> — the employee sets a password, then completes their profile (documents, photo, live selfie).</span></label>
+        <div class="help" style="margin-left:25px">Requires an email address. You only need to fill in name, email, joining date, role and salary — the employee adds the rest.</div>
+    </div>
+    <?php endif; ?>
     <div class="form-actions">
         <a class="btn" href="<?= e(url($isNew ? '/employees' : '/employees/' . $employee['id'])) ?>">Cancel</a>
         <button class="btn btn-primary" type="submit"><?= $isNew ? 'Create employee' : 'Save changes' ?></button>
