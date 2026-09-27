@@ -5,6 +5,8 @@ Version 1.2 adds:
 * **Live-face check with a head turn** (liveness). A printed photo or a photo on another phone cannot pass. The photo is taken automatically when the face is centred and well lit, and the face signature is averaged over 3 frames for more reliable matching.
 * **Health and travel allowances** for **selected employees only**. For each employee HR chooses the amount and whether **receipts are required**. Employees upload receipts in the app, and HR checks and approves them. Approved amounts are paid with that month's salary.
 * **Slack** alerts (optional): "you are late" messages to the employee, late sign-ins and leave requests to an HR channel, and system error alerts.
+* **Add attendance manually**: when an employee cannot sign in or out from the app, HR enters the times with a reason
+  (Attendance → Daily sheet → *Add attendance manually*, or *Times* on the employee's row).
 * **Full backup** (database + all files) in one zip, and a **health check** URL for uptime monitoring.
 
 Your data stays as it is. The update takes a database backup automatically before it changes anything.

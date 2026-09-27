@@ -51,3 +51,6 @@ $waitingToOpen = !$signedIn && $ctx['opens_in'] > 0 && $ctx['opens_in'] < 6 * 36
     <p class="small muted" style="margin:8px 4px 0">You can use this app from anywhere. Only <b>Sign in / Sign out</b> needs the office Wi-Fi.</p>
 <?php endif; ?>
 <div id="punch-result" class="alert" hidden style="margin-top:12px"></div>
+<?php if (!$signedOut && $ctx['working_day']): ?>
+    <p class="small muted" style="margin:8px 4px 0">Problem signing in or out (camera, phone or Wi-Fi)? Tell HR — they can record your attendance manually.</p>
+<?php endif; ?>

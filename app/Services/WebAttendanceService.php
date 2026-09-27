@@ -199,32 +199,8 @@ class WebAttendanceService
             return ['status' => $saved['status'], 'label' => 'Signed out', 'message' => 'Signed out at ' . $now->format('h:i A') . ' — worked ' . intdiv($worked, 60) . 'h ' . ($worked % 60) . 'm.', 'record' => $saved];
         }
 
-        $start = $this->time($date, 'work_start_time', '09:00');
-        $grace = $this->settings()->int('grace_minutes', 15);
-        $lateMinutes = max(0, intdiv($now->getTimestamp() - $start->getTimestamp(), 60));
-        $existing = $ctx['record'];
-        $leaveTypeId = null;
-        if ($existing && $existing['status'] === AttendanceStatus::HALF_DAY_LEAVE) {
-            // approved half-day leave for today: keep it, just record the arrival
-            $status = AttendanceStatus::HALF_DAY_LEAVE;
-            $leaveTypeId = $existing['leave_type_id'] ? (int) $existing['leave_type_id'] : null;
-            $remarks = $existing['remarks'];
-            $message = 'Signed in at ' . $now->format('h:i A') . ' (half-day leave today).';
-        } elseif ($now <= $start->modify("+$grace minutes")) {
-            $status = AttendanceStatus::PRESENT;
-            $remarks = null;
-            $message = 'Signed in at ' . $now->format('h:i A') . '. Marked Present — have a great day!';
-        } elseif ($ctx['late_notice']) {
-            $status = AttendanceStatus::HALF_DAY_LEAVE;
-            $code = (string) $this->settings()->get('late_notice_leave_type', 'CL');
-            $leaveTypeId = (int) ($db->fetchValue('SELECT id FROM leave_types WHERE code = :c AND is_active = 1', ['c' => $code]) ?: 0) ?: null;
-            $remarks = 'Late arrival (notified) — ' . $lateMinutes . ' min late';
-            $message = 'Signed in ' . $lateMinutes . ' minutes late. Your late notice was received, so this counts as a paid half day (Half Day Leave).';
-        } else {
-            $status = AttendanceStatus::HALF_DAY_ABSENT;
-            $remarks = 'Late arrival — ' . $lateMinutes . ' min late';
-            $message = 'Signed in ' . $lateMinutes . ' minutes late without prior notice. Marked Half Day Absent.';
-        }
+        $decision = $this->decideSignIn($employeeId, $date, $now, $ctx['record']);
+        ['status' => $status, 'leave_type_id' => $leaveTypeId, 'remarks' => $remarks, 'late_minutes' => $lateMinutes, 'message' => $message] = $decision;
         $saved = $attendance->mark($employeeId, $date, $status, $leaveTypeId, [
             'check_in' => $time, 'late_minutes' => $lateMinutes, 'remarks' => $remarks,
         ], 'web', $userId);
@@ -242,6 +218,118 @@ class WebAttendanceService
                 AttendanceStatus::meta($status)['label'] . ($ctx['late_notice'] ? ' — late notice was sent.' : ' — no late notice.'), '/attendance/day?date=' . $date);
         }
         return ['status' => $status, 'label' => AttendanceStatus::meta($status)['label'], 'message' => $message, 'record' => $saved];
+    }
+
+    /**
+     * The attendance a sign-in at $at results in (same rules for the app and for HR's manual entries):
+     * on time -> Present; late with a late notice -> paid Half Day Leave; late without -> Half Day Absent;
+     * an approved half-day leave for the day is kept.
+     *
+     * @return array{status:string,leave_type_id:?int,remarks:?string,late_minutes:int,message:string}
+     */
+    public function decideSignIn(int $employeeId, string $date, DateTimeImmutable $at, ?array $existing): array
+    {
+        $start = $this->time($date, 'work_start_time', '09:00');
+        $grace = $this->settings()->int('grace_minutes', 15);
+        $lateMinutes = max(0, intdiv($at->getTimestamp() - $start->getTimestamp(), 60));
+        if ($existing && $existing['status'] === AttendanceStatus::HALF_DAY_LEAVE && !str_contains((string) $existing['remarks'], 'Late arrival')) {
+            return ['status' => AttendanceStatus::HALF_DAY_LEAVE, 'leave_type_id' => $existing['leave_type_id'] ? (int) $existing['leave_type_id'] : null,
+                'remarks' => $existing['remarks'], 'late_minutes' => $lateMinutes, 'message' => 'Signed in at ' . $at->format('h:i A') . ' (half-day leave today).'];
+        }
+        if ($at <= $start->modify("+$grace minutes")) {
+            return ['status' => AttendanceStatus::PRESENT, 'leave_type_id' => null, 'remarks' => null, 'late_minutes' => $lateMinutes,
+                'message' => 'Signed in at ' . $at->format('h:i A') . '. Marked Present — have a great day!'];
+        }
+        if (App::get(LeaveRequestService::class)->lateNotice($employeeId, $date)) {
+            $code = (string) $this->settings()->get('late_notice_leave_type', 'CL');
+            $leaveTypeId = (int) (App::db()->fetchValue('SELECT id FROM leave_types WHERE code = :c AND is_active = 1', ['c' => $code]) ?: 0) ?: null;
+            return ['status' => AttendanceStatus::HALF_DAY_LEAVE, 'leave_type_id' => $leaveTypeId, 'remarks' => 'Late arrival (notified) — ' . $lateMinutes . ' min late',
+                'late_minutes' => $lateMinutes,
+                'message' => 'Signed in ' . $lateMinutes . ' minutes late. Your late notice was received, so this counts as a paid half day (Half Day Leave).'];
+        }
+        return ['status' => AttendanceStatus::HALF_DAY_ABSENT, 'leave_type_id' => null, 'remarks' => 'Late arrival — ' . $lateMinutes . ' min late',
+            'late_minutes' => $lateMinutes, 'message' => 'Signed in ' . $lateMinutes . ' minutes late without prior notice. Marked Half Day Absent.'];
+    }
+
+    /**
+     * HR records a sign-in / sign-out for an employee (phone, camera or Wi-Fi problem, forgot to sign out, …).
+     * $status 'auto' applies the same rules as the app; any other status is used as given. A reason is required;
+     * the entry is audited, shown as "Manual (HR)" in the sign-in log, and the employee is notified.
+     *
+     * @return array<string,mixed> the saved attendance record
+     */
+    public function manualEntry(int $employeeId, string $date, ?string $checkIn, ?string $checkOut, string $status, string $reason, ?int $userId, ?DateTimeImmutable $now = null): array
+    {
+        $now ??= new DateTimeImmutable();
+        $reason = trim($reason);
+        if ($reason === '') {
+            throw \App\Core\ValidationException::withMessage('reason', 'Please give a reason (e.g. "Phone camera not working").');
+        }
+        if ($date > $now->format('Y-m-d')) {
+            throw \App\Core\ValidationException::withMessage('date', 'Attendance cannot be entered for a future date.');
+        }
+        if ($status !== 'auto' && !AttendanceStatus::isValid($status)) {
+            throw \App\Core\ValidationException::withMessage('status', 'Choose a valid status.');
+        }
+        $norm = static fn (?string $t): ?string => $t === null || trim($t) === '' ? null : substr(trim($t), 0, 5) . ':00';
+        $checkIn = $norm($checkIn);
+        $checkOut = $norm($checkOut);
+        $db = App::db();
+        $existing = $db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employeeId, 'd' => $date]);
+        $effectiveIn = $checkIn ?? ($existing['check_in'] ?? null);
+        if ($checkOut !== null && $effectiveIn === null) {
+            throw \App\Core\ValidationException::withMessage('check_in', 'Enter the sign-in time as well.');
+        }
+        if ($checkOut !== null && $checkOut <= $effectiveIn) {
+            throw \App\Core\ValidationException::withMessage('check_out', 'The sign-out time must be after the sign-in time.');
+        }
+        if ($status === 'auto' && $effectiveIn === null) {
+            throw \App\Core\ValidationException::withMessage('check_in', 'Enter the sign-in time, or choose a status (e.g. Absent or Leave).');
+        }
+        $employee = $db->fetch('SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $employeeId])
+            ?? throw new BusinessRuleException('Employee not found.');
+        $admin = $userId ? (string) $db->fetchValue('SELECT name FROM users WHERE id = :id', ['id' => $userId]) : 'HR';
+        $note = 'Entered by ' . $admin . ': ' . mb_substr($reason, 0, 150);
+
+        $extra = [];
+        $leaveTypeId = null;
+        if ($status === 'auto') {
+            $d = $this->decideSignIn($employeeId, $date, new DateTimeImmutable($date . ' ' . $effectiveIn), $existing);
+            $status = $d['status'];
+            $leaveTypeId = $d['leave_type_id'];
+            $extra['late_minutes'] = $d['late_minutes'];
+            $extra['remarks'] = trim(($d['remarks'] ? $d['remarks'] . ' · ' : '') . $note);
+        } else {
+            $leaveTypeId = $existing && $existing['status'] === $status && $existing['leave_type_id'] ? (int) $existing['leave_type_id'] : null;
+            if ($effectiveIn !== null) {
+                $extra['late_minutes'] = max(0, intdiv(strtotime($date . ' ' . $effectiveIn) - $this->time($date, 'work_start_time', '09:00')->getTimestamp(), 60));
+            }
+            $extra['remarks'] = $note;
+        }
+        if ($checkIn !== null) {
+            $extra['check_in'] = $checkIn;
+        }
+        if ($checkOut !== null) {
+            $extra['check_out'] = $checkOut;
+            $extra['worked_minutes'] = intdiv(strtotime($date . ' ' . $checkOut) - strtotime($date . ' ' . $effectiveIn), 60);
+        }
+        $saved = App::get(AttendanceService::class)->mark($employeeId, $date, $status, $leaveTypeId, $extra, 'manual', $userId);
+        foreach (['in' => $checkIn, 'out' => $checkOut] as $type => $time) {
+            if ($time !== null) {
+                $db->insert('attendance_punches', [
+                    'employee_id' => $employeeId, 'punch_type' => $type, 'punched_at' => $date . ' ' . $time, 'ip_address' => 'manual',
+                    'user_agent' => mb_substr($note, 0, 255), 'result' => 'accepted', 'attendance_record_id' => (int) $saved['id'],
+                ]);
+            }
+        }
+        App::audit()->log('attendance.manual_entry', 'attendance', $saved['id'], 'Manual attendance for ' . $employee['full_name'] . ' on ' . format_date($date)
+            . ($checkIn ? ' · in ' . substr($checkIn, 0, 5) : '') . ($checkOut ? ' · out ' . substr($checkOut, 0, 5) : '') . ' · ' . AttendanceStatus::meta($status)['label'],
+            $existing, ['reason' => $reason, 'status' => $status, 'check_in' => $checkIn, 'check_out' => $checkOut], $userId);
+        App::get(NotifyService::class)->toEmployee($employeeId, 'HR updated your attendance for ' . format_date($date, 'D, d M'),
+            AttendanceStatus::meta($status)['label'] . ($effectiveIn ? ' · in ' . date('h:i A', strtotime($effectiveIn)) : '')
+            . (($checkOut ?? ($existing['check_out'] ?? null)) ? ' · out ' . date('h:i A', strtotime((string) ($checkOut ?? $existing['check_out']))) : '') . ' — ' . $reason,
+            '/portal/attendance', false);
+        return $saved;
     }
 
     private ?bool $liveness = null;

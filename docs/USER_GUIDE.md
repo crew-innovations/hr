@@ -24,6 +24,15 @@ Choosing the right half-day status:
 * **Half Day Leave (HDL)**: approved half-day leave. **0.5 is taken from the paid
   balance.** It is only unpaid if the balance has run out.
 
+### When an employee cannot sign in from the app
+
+Phone, camera or Wi-Fi problem, or they forgot to sign out? Use **Add attendance manually**, found on
+Attendance → **Daily sheet** (or the **Times** button on the employee's row), the **Sign-in log** and the employee's **Attendance** tab.
+Enter the sign-in and/or sign-out time and a **reason**. With **Automatic**, the same rules as the app apply
+(on time = Present, late = Half Day Absent, or paid half day if they sent a late notice). Pick a status yourself to override,
+e.g. **Present** if they were on time but the app failed. The entry appears in the Sign-in log as **Manual (HR)**, is saved in
+the audit log, and the employee gets a notification.
+
 ## 2. Review leave
 
 **Leaves** shows each person's allocation, used, remaining and unpaid days for the

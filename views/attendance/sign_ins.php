@@ -1,6 +1,7 @@
 <div class="page-head">
     <div><div class="breadcrumb"><a href="<?= e(url('/attendance')) ?>">Attendance</a> / Sign-in log</div><h1>Sign-in log</h1>
-        <p>Every portal sign-in and sign-out attempt, with the live selfie, IP address and face-match score.</p></div>
+        <p>Every portal sign-in and sign-out attempt, with the live selfie, IP address and face-match score. Entries made by HR are marked <b>Manual (HR)</b>.</p></div>
+    <?php if (can('attendance.edit')): ?><div class="page-actions"><button class="btn btn-primary" type="button" data-open-dialog="manual-dialog"><?= icon('plus', 'icon icon-sm') ?> Add attendance manually</button></div><?php endif; ?>
 </div>
 <?php if (!$officeIps): ?><div class="alert alert-warning"><?= icon('alert') ?><div>No office network IP is configured, so employees can sign in from any network. <?php if (can('settings.manage')): ?><a href="<?= e(url('/settings/sign_in')) ?>">Add the office Wi-Fi IP</a>.<?php endif; ?></div></div><?php endif; ?>
 <div class="card">
@@ -20,7 +21,8 @@
                 <td><a class="strong" href="<?= e(url('/employees/' . $p['employee_id'], ['tab' => 'onboarding'])) ?>"><?= e($p['full_name']) ?></a><div class="small muted"><?= e($p['employee_code']) ?></div></td>
                 <td><?= $p['punch_type'] === 'in' ? 'Sign in' : 'Sign out' ?></td>
                 <td class="nowrap"><?= e(format_datetime($p['punched_at'])) ?></td>
-                <td class="small"><?= e($p['ip_address']) ?><?php if ($officeIps && !App\Support\IpMatcher::matches($p['ip_address'], $officeIps)): ?> <span class="badge badge-red">Not office</span><?php endif; ?></td>
+                <td class="small"><?php if ($p['ip_address'] === 'manual'): ?><span class="badge badge-purple">Manual (HR)</span><div class="muted" style="max-width:260px"><?= e((string) $p['user_agent']) ?></div>
+                    <?php else: ?><?= e($p['ip_address']) ?><?php if ($officeIps && !App\Support\IpMatcher::matches($p['ip_address'], $officeIps)): ?> <span class="badge badge-red">Not office</span><?php endif; ?><?php endif; ?></td>
                 <td class="num"><?= $p['face_distance'] !== null ? e(number_format((float) $p['face_distance'], 2)) : '—' ?></td>
                 <td><?php if (($p['liveness_passed'] ?? null) === null): ?><span class="muted">—</span><?php elseif ((int) $p['liveness_passed'] === 1): ?><span class="badge badge-green" title="Turned head <?= e((string) $p['liveness_challenge']) ?>">Head turn ✓</span><?php else: ?><span class="badge badge-amber">Not done</span><?php endif; ?></td>
                 <td><?= $p['result'] === 'accepted' ? status_badge('completed', 'Accepted') : status_badge('failed', 'Rejected') ?><?php if ($p['reject_reason']): ?><div class="small muted"><?= e($p['reject_reason']) ?></div><?php endif; ?></td>
@@ -30,3 +32,4 @@
     <?php endif; ?>
 </div>
 <p class="help mt-2">Face distance: lower means more similar. Sign-in is accepted at or below the configured threshold (<?= e(setting('face_match_threshold', '0.50')) ?>).</p>
+<?php if (can('attendance.edit')): ?><?= \App\Core\View::partial('attendance/_manual_dialog', []) ?><?php endif; ?>

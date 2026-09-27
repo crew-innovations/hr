@@ -15,6 +15,7 @@ $next = date('Y-m-d', strtotime($date . ' +1 day'));
             <a class="btn btn-sm" href="<?= e(url('/attendance/day', ['date' => $next, 'department_id' => $departmentId])) ?>" aria-label="Next day"><?= icon('chevron-right', 'icon icon-sm') ?></a>
         </div>
         <a class="btn btn-sm" href="<?= e(url('/attendance', ['period' => substr($date, 0, 7)])) ?>">Monthly sheet</a>
+        <?php if ($editable): ?><button class="btn btn-sm btn-primary" type="button" data-open-dialog="manual-dialog" data-fill-employee-id="" data-fill-date="<?= e(min($date, date('Y-m-d'))) ?>" data-fill-check-in="" data-fill-check-out="" data-fill-status="auto" data-fill-reason=""><?= icon('plus', 'icon icon-sm') ?> Add attendance manually</button><?php endif; ?>
     </div>
 </div>
 
@@ -55,7 +56,9 @@ $next = date('Y-m-d', strtotime($date . ' +1 day'));
                 <td><select name="leave_type[<?= $id ?>]" <?= $editable ? '' : 'disabled' ?> aria-label="Leave type"><option value="">—</option>
                     <?php foreach ($leaveTypes as $lt): ?><option value="<?= (int) $lt['id'] ?>"<?= selected($lt['id'], $r['leave_type_id']) ?>><?= e($lt['name']) ?></option><?php endforeach; ?></select></td>
                 <td><input type="text" name="remarks[<?= $id ?>]" value="<?= e($r['remarks'] ?? '') ?>" maxlength="255" <?= $editable ? '' : 'disabled' ?> aria-label="Remarks"></td>
-                <td class="muted nowrap"><?= $r['check_in'] ? e(substr($r['check_in'], 0, 5) . ' – ' . substr((string) $r['check_out'], 0, 5)) : '—' ?></td>
+                <td class="nowrap"><span class="muted"><?= $r['check_in'] ? e(substr($r['check_in'], 0, 5) . ' – ' . ($r['check_out'] ? substr((string) $r['check_out'], 0, 5) : '…')) : '—' ?></span>
+                    <?php if ($editable && $date <= date('Y-m-d')): ?><button class="btn btn-xs" type="button" title="Enter sign-in / sign-out times" data-open-dialog="manual-dialog" data-fill-employee-id="<?= $id ?>" data-fill-date="<?= e($date) ?>"
+                        data-fill-check-in="<?= e(substr((string) $r['check_in'], 0, 5)) ?>" data-fill-check-out="<?= e(substr((string) $r['check_out'], 0, 5)) ?>" data-fill-status="auto" data-fill-reason=""><?= icon('clock', 'icon icon-sm') ?> Times</button><?php endif; ?></td>
             </tr>
         <?php endforeach; ?>
         </tbody>
@@ -64,3 +67,4 @@ $next = date('Y-m-d', strtotime($date . ' +1 day'));
     <?php endif; ?>
 </form>
 <form id="dept-filter" method="get" action="<?= e(url('/attendance/day')) ?>"><input type="hidden" name="date" value="<?= e($date) ?>"></form>
+<?php if ($editable): ?><?= \App\Core\View::partial('attendance/_manual_dialog', []) ?><?php endif; ?>

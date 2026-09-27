@@ -190,6 +190,58 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->assertSame(2, (int) $this->db->fetchValue('SELECT COUNT(*) FROM attendance_records WHERE employee_id = :e', ['e' => $id]));
     }
 
+    // ------------------------------------------------------------------ manual entry by HR
+    private function manual(int $id, string $date, ?string $in, ?string $out, string $status = 'auto', string $reason = 'Phone camera broken'): array
+    {
+        return App::get(WebAttendanceService::class)->manualEntry($id, $date, $in, $out, $status, $reason, 1, new DateTimeImmutable('2026-09-30 20:00:00'));
+    }
+
+    public function testManualEntryAppliesTheSameLateRules(): void
+    {
+        $id = $this->enrolled();
+        $onTime = $this->manual($id, '2026-09-28', '09:05', '18:00');
+        $this->assertSame('present', $onTime['status']);
+        $this->assertSame('manual', $onTime['source']);
+        $this->assertSame(535, (int) $onTime['worked_minutes']);
+        $this->assertStringContainsString('Phone camera broken', (string) $onTime['remarks']);
+
+        $late = $this->manual($id, '2026-09-29', '09:40', null);
+        $this->assertSame('half_day_absent', $late['status']);
+        $this->assertSame(40, (int) $late['late_minutes']);
+        // sign-out added later keeps the status and computes worked time from the stored sign-in
+        $out = $this->manual($id, '2026-09-29', null, '17:40');
+        $this->assertSame('half_day_absent', $out['status']);
+        $this->assertSame(480, (int) $out['worked_minutes']);
+
+        $this->assertSame(4, (int) $this->db->fetchValue("SELECT COUNT(*) FROM attendance_punches WHERE employee_id = :e AND ip_address = 'manual'", ['e' => $id]));
+        $this->assertSame(2, (int) $this->db->fetchValue("SELECT COUNT(*) FROM audit_logs WHERE action = 'attendance.manual_entry' AND entity_id = :r", ['r' => $late['id']]));
+    }
+
+    public function testManualEntryCanOverrideStatusAndValidates(): void
+    {
+        $id = $this->enrolled();
+        $saved = $this->manual($id, '2026-09-28', '09:50', '18:00', 'present', 'App outage this morning');
+        $this->assertSame('present', $saved['status']);
+        $this->assertSame(50, (int) $saved['late_minutes']);
+
+        $cases = [
+            ['2026-09-29', '09:00', null, 'auto', '  '],          // reason required
+            ['2026-10-05', '09:00', null, 'auto', 'x'],           // future date
+            ['2026-09-29', '10:00', '09:00', 'auto', 'x'],        // out before in
+            ['2026-09-29', null, '18:00', 'auto', 'x'],           // out without any sign-in
+            ['2026-09-29', null, null, 'auto', 'x'],              // auto needs a time
+        ];
+        foreach ($cases as [$date, $in, $out, $status, $reason]) {
+            try {
+                $this->manual($id, $date, $in, $out, $status, $reason);
+                $this->fail("Manual entry must be refused: $date $in $out '$reason'");
+            } catch (ValidationException) {
+            }
+        }
+        $absent = $this->manual($id, '2026-09-29', null, null, 'absent', 'Did not come, confirmed by phone');
+        $this->assertSame('absent', $absent['status']);
+    }
+
     // ------------------------------------------------------------------ allowances
     public function testOnlyAssignedEmployeesCanClaim(): void
     {

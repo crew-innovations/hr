@@ -228,6 +228,26 @@ final class AttendanceController extends Controller
         return $this->redirect('/attendance/import');
     }
 
+    /** HR enters sign-in / sign-out times for an employee (phone or camera problem, forgot to sign out, …). */
+    public function manual(Request $request): Response
+    {
+        $data = $this->validate($request, [
+            'employee_id' => 'required|int', 'date' => 'required|date', 'check_in' => 'nullable|time', 'check_out' => 'nullable|time',
+            'status' => 'required|max:30', 'reason' => 'required|max:255',
+        ], ['check_in' => 'Sign-in time', 'check_out' => 'Sign-out time']);
+        App::get(\App\Services\WebAttendanceService::class)->manualEntry(
+            $data['employee_id'], $data['date'], $data['check_in'], $data['check_out'], (string) $data['status'], (string) $data['reason'], $this->userId()
+        );
+        $name = (string) $this->db()->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $data['employee_id']]);
+        return $this->back($request, 'Attendance saved for ' . $name . ' on ' . format_date($data['date']) . '. The employee has been notified.', '/attendance/day?date=' . $data['date']);
+    }
+
+    /** @return list<array<string,mixed>> active employees for the manual-entry form */
+    public static function manualEmployees(): array
+    {
+        return App::db()->fetchAll("SELECT id, full_name, employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' ORDER BY full_name");
+    }
+
     public function signIns(Request $request): Response
     {
         $filters = [

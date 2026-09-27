@@ -144,6 +144,7 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
         <div class="filters" style="justify-content:space-between">
             <?= \App\Core\View::partial('partials/month-nav', ['period' => $period, 'path' => $base, 'query' => ['tab' => 'attendance']]) ?>
             <div class="small text-2">Paid leave: <b><?= e(days($monthLeave['used'])) ?></b> used of <?= e(days($monthLeave['available'])) ?> · Unpaid leave: <b><?= e(days($monthLeave['unpaid'])) ?></b></div>
+            <?php if (can('attendance.edit')): ?><button class="btn btn-sm btn-primary" type="button" data-open-dialog="manual-dialog"><?= icon('plus', 'icon icon-sm') ?> Add attendance manually</button><?php endif; ?>
         </div>
         <?= \App\Core\View::partial('partials/employee-month', ['period' => $period, 'records' => $grid['records'][(int) $e['id']] ?? [], 'employee' => $e]) ?>
 
@@ -313,3 +314,4 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
     </form>
 </dialog>
 <?php endif; ?>
+<?php if ($tab === 'attendance' && can('attendance.edit')): ?><?= \App\Core\View::partial('attendance/_manual_dialog', ['fixedEmployee' => $e]) ?><?php endif; ?>
