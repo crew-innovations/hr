@@ -126,6 +126,34 @@ final class Request
         return $file;
     }
 
+    /**
+     * Multiple files from one input (name="field[]"), normalised to a list of
+     * $_FILES-style entries. Empty slots are dropped.
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function files(string $key): array
+    {
+        $raw = $this->files[$key] ?? null;
+        if (!is_array($raw) || !isset($raw['name'])) {
+            return [];
+        }
+        if (!is_array($raw['name'])) {
+            return ($raw['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE ? [] : [$raw];
+        }
+        $out = [];
+        foreach (array_keys($raw['name']) as $i) {
+            $file = [];
+            foreach (['name', 'type', 'tmp_name', 'error', 'size'] as $k) {
+                $file[$k] = $raw[$k][$i] ?? null;
+            }
+            if (is_scalar($file['name']) && ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
+                $out[] = $file;
+            }
+        }
+        return $out;
+    }
+
     public function header(string $name): ?string
     {
         $key = 'HTTP_' . strtoupper(str_replace('-', '_', $name));

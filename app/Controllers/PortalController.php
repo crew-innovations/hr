@@ -10,6 +10,7 @@ use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
 use App\Services\AdvanceService;
+use App\Services\AllowanceService;
 use App\Services\AttendanceService;
 use App\Services\LeaveRequestService;
 use App\Services\LeaveService;
@@ -72,6 +73,7 @@ final class PortalController extends Controller
             'payslips' => array_slice($this->finalizedItems((int) $employee['id']), 0, 2),
             'advances' => array_filter(App::get(AdvanceService::class)->list(['employee_id' => $employee['id']]), fn ($a) => $a['status'] === 'active'),
             'requests' => array_slice(App::get(LeaveRequestService::class)->forEmployee((int) $employee['id'], 3), 0, 3),
+            'hasAllowances' => App::get(AllowanceService::class)->hasAllowances((int) $employee['id']),
         ]);
     }
 
@@ -92,17 +94,43 @@ final class PortalController extends Controller
         ]);
     }
 
+    /** One-time token for the sign-in button (a replayed or stale request is refused). */
+    public static function punchNonce(): string
+    {
+        $nonce = Session::get('punch_nonce');
+        if (!is_string($nonce) || strlen($nonce) !== 32) {
+            $nonce = bin2hex(random_bytes(16));
+            Session::put('punch_nonce', $nonce);
+        }
+        return $nonce;
+    }
+
     public function punch(Request $request): Response
     {
-        $result = App::get(WebAttendanceService::class)->punch(
-            $this->employeeId(),
-            (string) $request->input('type'),
-            $request->ip(),
-            $request->userAgent(),
-            is_string($request->input('selfie')) ? $request->input('selfie') : null,
-            $request->input('face_descriptor')
-        );
-        return $this->json(['ok' => true, 'status' => $result['status'], 'label' => $result['label'], 'message' => $result['message']]);
+        $expected = Session::get('punch_nonce');
+        $given = (string) $request->input('punch_nonce', '');
+        $next = bin2hex(random_bytes(16));
+        Session::put('punch_nonce', $next);
+        if (!is_string($expected) || $given === '' || !hash_equals($expected, $given)) {
+            return $this->json(['ok' => false, 'message' => 'This screen has expired. Please try again.', 'nonce' => $next, 'reload' => true], 409);
+        }
+        $liveness = $request->input('liveness');
+        try {
+            $result = App::get(WebAttendanceService::class)->punch(
+                $this->employeeId(),
+                (string) $request->input('type'),
+                $request->ip(),
+                $request->userAgent(),
+                is_string($request->input('selfie')) ? $request->input('selfie') : null,
+                $request->input('face_descriptor'),
+                null,
+                $liveness === null || $liveness === '' ? null : $liveness === '1',
+                is_string($request->input('challenge')) ? $request->input('challenge') : null
+            );
+        } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage(), 'nonce' => $next], 409);
+        }
+        return $this->json(['ok' => true, 'status' => $result['status'], 'label' => $result['label'], 'message' => $result['message'], 'nonce' => $next]);
     }
 
     // ------------------------------------------------------------------ leave
@@ -154,6 +182,7 @@ final class PortalController extends Controller
     public function payslips(Request $request): Response
     {
         return $this->page('portal/payslips', ['title' => 'Payslips', 'items' => $this->finalizedItems($this->employeeId()),
+            'hasAllowances' => App::get(AllowanceService::class)->hasAllowances($this->employeeId()),
             'advances' => App::get(AdvanceService::class)->list(['employee_id' => $this->employeeId()])]);
     }
 
@@ -173,6 +202,54 @@ final class PortalController extends Controller
     public function advances(Request $request): Response
     {
         return $this->redirect('/portal/payslips#advances');
+    }
+
+    // ------------------------------------------------------------------ allowances
+    public function allowances(Request $request): Response
+    {
+        $employeeId = $this->employeeId();
+        $service = App::get(AllowanceService::class);
+        $allowances = $service->activeForEmployee($employeeId);
+        $period = Period::current()->key();
+        foreach ($allowances as &$a) {
+            $a['left'] = null;
+            if ((int) $a['requires_receipt'] === 1 && (float) $a['monthly_amount'] > 0) {
+                $a['left'] = max(0, \App\Support\Money::toMinor($a['monthly_amount']) - $service->approvedTotal($employeeId, (int) $a['allowance_type_id'], $period));
+            }
+        }
+        unset($a);
+        $claims = $service->claims(['employee_id' => $employeeId], 50);
+        return $this->page('portal/allowances', [
+            'title' => 'Allowances',
+            'allowances' => $allowances,
+            'claims' => $claims,
+            'receipts' => $service->receiptsFor(array_column($claims, 'id')),
+        ]);
+    }
+
+    public function submitClaim(Request $request): Response
+    {
+        App::get(AllowanceService::class)->submitClaim($this->employeeId(), $request->all(), $request->files('receipts'), $this->userId());
+        return $this->redirect('/portal/allowances', 'Claim sent to HR. You will be notified when it is reviewed.');
+    }
+
+    public function cancelClaim(Request $request, string $id): Response
+    {
+        App::get(AllowanceService::class)->cancel($this->intParam($id), $this->employeeId(), $this->userId());
+        return $this->redirect('/portal/allowances', 'Claim cancelled.');
+    }
+
+    public function receipt(Request $request, string $id, string $receipt): Response
+    {
+        $row = $this->findOrFail(
+            'SELECT r.* FROM allowance_claim_receipts r JOIN allowance_claims c ON c.id = r.claim_id WHERE r.id = :r AND c.id = :c AND c.employee_id = :e',
+            ['r' => $this->intParam($receipt), 'c' => $this->intParam($id), 'e' => $this->employeeId()]
+        );
+        $path = App::get(AllowanceService::class)->receiptPath($row);
+        if ($path === null) {
+            throw new HttpException(404);
+        }
+        return Response::download($path, $row['original_name'], $row['mime_type'], true);
     }
 
     // ------------------------------------------------------------------ profile & documents

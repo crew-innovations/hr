@@ -54,17 +54,92 @@ class BackupService
         return $file;
     }
 
-    /** @return list<array{name:string,size:int,time:int}> */
+    /**
+     * Full backup: a fresh database dump plus every stored file (documents,
+     * photos, receipts, payslip PDFs, company logo and — optionally — the
+     * attendance sign-in selfies) in one zip under storage/backups.
+     * .env is NOT included: keep a copy of it (APP_KEY) somewhere safe.
+     */
+    public function runFull(bool $includeSignInSelfies = true): string
+    {
+        if (!class_exists(\ZipArchive::class)) {
+            throw new \RuntimeException('The PHP zip extension is required for full backups.');
+        }
+        @set_time_limit(600);
+        $sql = $this->run();
+        $file = storage_path('backups/full-' . date('Ymd-His') . '.zip');
+        $zip = new \ZipArchive();
+        if ($zip->open($file, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            throw new \RuntimeException('Cannot create the backup archive.');
+        }
+        $zip->addFile($sql, 'database/' . basename($sql));
+        $zip->setCompressionName('database/' . basename($sql), \ZipArchive::CM_STORE);
+
+        $keepSelfies = [];
+        if (!$includeSignInSelfies) {
+            foreach (App::db()->fetchAll('SELECT face_selfie_path, pending_face_selfie_path FROM employees') as $row) {
+                foreach ($row as $v) {
+                    if ($v) {
+                        $keepSelfies['uploads/selfies/' . $v] = true;
+                    }
+                }
+            }
+        }
+        $count = 0;
+        foreach (['uploads', 'payslips'] as $folder) {
+            $root = storage_path($folder);
+            if (!is_dir($root)) {
+                continue;
+            }
+            $it = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS));
+            foreach ($it as $f) {
+                if (!$f->isFile() || $f->getFilename()[0] === '.') {
+                    continue;
+                }
+                $relative = $folder . '/' . str_replace('\\', '/', substr($f->getPathname(), strlen($root) + 1));
+                if (str_starts_with($relative, 'uploads/imports/')) {
+                    continue;
+                }
+                if (!$includeSignInSelfies && str_starts_with($relative, 'uploads/selfies/') && !isset($keepSelfies[$relative])) {
+                    continue;
+                }
+                $zip->addFile($f->getPathname(), 'storage/' . $relative);
+                // images, PDFs and archives are already compressed
+                if (preg_match('/\.(jpe?g|png|webp|pdf|gz|zip)$/i', $relative)) {
+                    $zip->setCompressionName('storage/' . $relative, \ZipArchive::CM_STORE);
+                }
+                $count++;
+            }
+        }
+        $zip->addFromString('README.txt', "Crew HR full backup " . date('c') . "\n\n"
+            . "database/  SQL dump — import with phpMyAdmin (Import) or: gunzip -c backup-*.sql.gz | mysql -u USER -p DBNAME\n"
+            . "storage/   copy into the app's storage/ folder (documents, photos, receipts, payslips, selfies)\n\n"
+            . "Keep your .env file (APP_KEY) as well: encrypted settings such as the SMTP password and Slack token need it.\n");
+        if (!$zip->close()) {
+            throw new \RuntimeException('Writing the backup archive failed (disk full?).');
+        }
+        @chmod($file, 0640);
+        // full archives are large: keep the 3 most recent
+        $archives = glob(storage_path('backups/full-*.zip')) ?: [];
+        rsort($archives);
+        foreach (array_slice($archives, 3) as $old) {
+            @unlink($old);
+        }
+        App::audit()->log('backup.full_created', 'backup', basename($file), 'Full backup created (database + ' . $count . ' files)');
+        return $file;
+    }
+
+    /** @return list<array{name:string,size:int,time:int,full:bool}> */
     public function list(): array
     {
-        $files = glob(storage_path('backups/backup-*.sql.gz')) ?: [];
-        rsort($files);
-        return array_map(fn ($f) => ['name' => basename($f), 'size' => (int) filesize($f), 'time' => (int) filemtime($f)], $files);
+        $files = array_merge(glob(storage_path('backups/backup-*.sql.gz')) ?: [], glob(storage_path('backups/full-*.zip')) ?: []);
+        usort($files, fn ($a, $b) => filemtime($b) <=> filemtime($a) ?: strcmp($b, $a));
+        return array_map(fn ($f) => ['name' => basename($f), 'size' => (int) filesize($f), 'time' => (int) filemtime($f), 'full' => str_ends_with($f, '.zip')], $files);
     }
 
     public function path(string $name): ?string
     {
-        if (!preg_match('/^backup-\d{8}-\d{6}\.sql\.gz$/', $name)) {
+        if (!preg_match('/^(backup-\d{8}-\d{6}\.sql\.gz|full-\d{8}-\d{6}\.zip)$/', $name)) {
             return null;
         }
         $path = storage_path('backups/' . $name);

@@ -116,6 +116,7 @@ Rs. 50,000 never changes an earlier payslip.
 Applies to employees whose attendance source is **Portal sign-in**, after HR has approved their profile.
 
 **Sign-in is accepted only when all of these hold:**
+0. It is **08:50 or later** (Settings → *Sign-in button opens at*). Before that, the app shows a countdown. *(1.2)*
 1. The request comes from an **office network IP** (Settings → Attendance sign-in). The server checks the address the request actually came from, so the employee cannot choose it.
 2. A **live selfie** is taken with the camera; uploading a photo from the gallery is not possible. The browser computes a face signature, and the **server** compares it with the face enrolled at onboarding (distance ≤ 0.50 by default). Every attempt is logged with its selfie, IP and score in **Attendance → Sign-in log**. After 3 failed face matches in one day, HR is notified.
 3. It is a working day within office hours, and the employee has not already signed in.
@@ -130,7 +131,9 @@ Applies to employees whose attendance source is **Portal sign-in**, after HR has
 
 * If HR **rejects** the late notice, that day changes to Half Day Absent.
 * An approved half-day leave for the same day stays as it is; the sign-in only records the arrival time.
-* **Sign-out** records the leaving time and worked minutes.
+* **Sign-out** records the leaving time and worked minutes. It also needs the office Wi-Fi and a live selfie. The app shows **Sign in** and **Sign out** side by side; Sign out is enabled after signing in.
+* **Liveness (1.2):** before the photo, the employee turns their head to a random side and looks back. A flat photo cannot change its nose-to-eye geometry, so it fails. The photo is then taken automatically and the face signature is the average of 3 consistent frames. With *Block sign-in when the head-turn liveness check is not completed* off, a sign-in without the head turn is still accepted and marked "Not done" in the Sign-in log. With it on, such a sign-in is refused.
+* **Records:** attendance records are never deleted. Sign-in selfies are kept for at least 180 days, then removed by the daily clean-up (the sign-in record stays).
 * **No sign-in** means the day is marked **Absent** automatically 30 minutes after office end, unless a leave request for that day is still pending (HR decides first).
 
 ## Leave requests
@@ -145,3 +148,23 @@ Applies to employees whose attendance source is **Portal sign-in**, after HR has
 * **Approve** writes Leave or Half Day Leave for each working day in the range. It is paid while the balance lasts, and the rest is unpaid.
 * **Reject** marks past days without a sign-in as **Absent**. Future days become Absent automatically if the employee doesn't sign in.
 * Requests for months whose payroll is finalized are refused.
+
+## Allowances (health, travel, …) — version 1.2
+
+Allowances are **given per employee**. An employee without an assigned allowance never sees it and cannot claim it.
+
+| Receipts required? | What is paid | When |
+|---|---|---|
+| **No** | the fixed **monthly amount** | automatically with every salary from *Starts from*, while active |
+| **Yes** | the sum of **approved claims** for that month, capped at the **monthly limit** (0 = no limit) | in the payroll month chosen when approving |
+
+* A claim needs a date (up to 90 days back, not in the future), an amount (not above the monthly limit), a description and
+  **1–5 receipts** (JPG, PNG, WEBP or PDF, max 5 MB each; the real file type is checked). Receipts are stored privately and
+  can only be opened by HR and by the employee who uploaded them.
+* **Approve:** HR may approve less than claimed. The amount can never exceed what is left of the monthly limit for the chosen month.
+  The pay month defaults to the expense month, or the next month whose payroll is not finalized. Approving flags that month's
+  payroll for **recalculation**.
+* **Reject** requires a reason, which is shown to the employee. Employees can cancel a claim while it is pending.
+* **Payroll:** allowances appear as separate earning lines on the payslip (e.g. *Health Allowance (receipts)*). They are **not**
+  part of the attendance-deduction base, so absences never reduce a reimbursement. Claims still pending for the month are
+  listed as a warning in payroll review.

@@ -120,6 +120,9 @@ class LeaveRequestService
         $what = $type['name'] . ' · ' . Days::format(Days::fromHalves($halves)) . ' day(s) from ' . format_date($start);
         App::audit()->log('leave_request.created', 'leave_request', $id, $employee['full_name'] . ' requested ' . $what, null, $data, $userId);
         App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Leave request: ' . $employee['full_name'], $what . ' — ' . mb_substr($data['reason'], 0, 120), '/leave-requests');
+        if (App::settings()->bool('slack_leave_alerts')) {
+            App::get(SlackService::class)->toChannel(':palm_tree: *Leave request* from ' . $employee['full_name'] . ': ' . $what . ' — "' . mb_substr($data['reason'], 0, 150) . '"');
+        }
         return $id;
     }
 
@@ -164,6 +167,9 @@ class LeaveRequestService
             'submitted_by' => $userId, 'submitted_ip' => $ip,
         ]);
         App::audit()->log('leave_request.late_notice', 'leave_request', $id, $employee['full_name'] . ' will arrive late on ' . format_date($data['date']), null, $data, $userId);
+        if (App::settings()->bool('slack_leave_alerts')) {
+            App::get(SlackService::class)->toChannel(':hourglass: *' . $employee['full_name'] . '* will be late on ' . format_date($data['date'], 'D, d M') . ' (around ' . substr($data['expected_arrival'], 0, 5) . '): ' . mb_substr($data['reason'], 0, 150));
+        }
         App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Late arrival: ' . $employee['full_name'],
             format_date($data['date'], 'D, d M') . ' around ' . substr($data['expected_arrival'], 0, 5) . ' — ' . mb_substr($data['reason'], 0, 120), '/leave-requests');
         return $id;

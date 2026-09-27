@@ -13,7 +13,7 @@
         <?= \App\Core\View::partial('partials/empty', ['icon' => 'fingerprint', 'title' => 'No sign-ins yet', 'text' => 'Portal sign-ins appear here once employees start signing in.']) ?>
     <?php else: ?>
     <div class="table-wrap"><table class="table">
-        <thead><tr><th>Selfie</th><th>Employee</th><th>Type</th><th>Time</th><th>IP address</th><th class="num">Face distance</th><th>Result</th></tr></thead>
+        <thead><tr><th>Selfie</th><th>Employee</th><th>Type</th><th>Time</th><th>IP address</th><th class="num">Face distance</th><th>Liveness</th><th>Result</th></tr></thead>
         <tbody><?php foreach ($rows as $p): ?>
             <tr>
                 <td><?php if ($p['selfie_path']): ?><a href="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" target="_blank" rel="noopener"><img class="thumb" src="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" alt="Selfie" loading="lazy"></a><?php else: ?><span class="thumb" style="display:inline-block"></span><?php endif; ?></td>
@@ -22,6 +22,7 @@
                 <td class="nowrap"><?= e(format_datetime($p['punched_at'])) ?></td>
                 <td class="small"><?= e($p['ip_address']) ?><?php if ($officeIps && !App\Support\IpMatcher::matches($p['ip_address'], $officeIps)): ?> <span class="badge badge-red">Not office</span><?php endif; ?></td>
                 <td class="num"><?= $p['face_distance'] !== null ? e(number_format((float) $p['face_distance'], 2)) : '—' ?></td>
+                <td><?php if (($p['liveness_passed'] ?? null) === null): ?><span class="muted">—</span><?php elseif ((int) $p['liveness_passed'] === 1): ?><span class="badge badge-green" title="Turned head <?= e((string) $p['liveness_challenge']) ?>">Head turn ✓</span><?php else: ?><span class="badge badge-amber">Not done</span><?php endif; ?></td>
                 <td><?= $p['result'] === 'accepted' ? status_badge('completed', 'Accepted') : status_badge('failed', 'Rejected') ?><?php if ($p['reject_reason']): ?><div class="small muted"><?= e($p['reject_reason']) ?></div><?php endif; ?></td>
             </tr>
         <?php endforeach; ?></tbody>

@@ -150,6 +150,13 @@ An HTTP trigger also exists: `https://hr.crewinnovations.tech/cron/run?token=<CR
 Also check that these return **403 Forbidden**:
 `https://hr.crewinnovations.tech/.env`, `/storage/`, `/config/app.php`, `/vendor/autoload.php`.
 
+## Uptime monitoring
+
+`GET https://hr.crewinnovations.tech/api/health` returns `{"ok":true,…}` with HTTP 200 when the database and file storage
+work, and HTTP 503 otherwise. It reveals no private data. Point a free monitor (e.g. UptimeRobot, *HTTP(s) – Keyword*, keyword
+`"ok":true`, every 5 minutes) at it to be alerted if the site goes down. With Slack configured (Settings → Slack), unexpected
+errors are also posted to the HR channel, at most once every 10 minutes.
+
 ## After go-live
 
 * Change `APP_DEBUG` to `false` (the installer already writes this).

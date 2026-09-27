@@ -22,9 +22,28 @@ use App\Services\BiometricService;
  */
 final class AttendanceApiController extends Controller
 {
+    /**
+     * GET /api/health: for uptime monitors (e.g. UptimeRobot). 200 when the
+     * database and storage work, 503 otherwise. Reveals no private details.
+     */
     public function health(Request $request): Response
     {
-        return $this->json(['ok' => true, 'time' => date('c')]);
+        $checks = ['database' => false, 'storage' => false, 'scheduler' => null];
+        try {
+            $checks['database'] = (int) \App\Core\App::db()->fetchValue('SELECT 1') === 1;
+            $last = \App\Core\App::db()->fetchValue('SELECT MAX(last_run_at) FROM scheduled_tasks');
+            // the scheduler also runs on normal page visits; "stale" only means no cron and no visitors for 6 h
+            $checks['scheduler'] = $last !== null && strtotime((string) $last) > time() - 6 * 3600 ? 'ok' : 'stale';
+        } catch (\Throwable) {
+            $checks['database'] = false;
+        }
+        $probe = storage_path('cache/.health');
+        $checks['storage'] = @file_put_contents($probe, (string) time()) !== false;
+        $free = @disk_free_space(storage_path());
+        $checks['disk'] = $free === false ? null : ($free > 200 * 1024 * 1024 ? 'ok' : 'low');
+        $ok = $checks['database'] && $checks['storage'];
+        return $this->json(['ok' => $ok, 'checks' => $checks, 'version' => \App\Core\Config::get('app.version'), 'time' => date('c')], $ok ? 200 : 503)
+            ->withHeader('Cache-Control', 'no-store');
     }
 
     /**

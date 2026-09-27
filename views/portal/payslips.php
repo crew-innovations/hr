@@ -21,3 +21,8 @@
             <span class="strong"><?= e(money($a['remaining'])) ?></span> <?= status_badge($a['status']) ?></div>
     <?php endforeach; ?>
 </div>
+
+<?php if (!empty($hasAllowances)): ?>
+<h2 class="section">Allowances</h2>
+<div class="card"><a class="list-item" href="<?= e(url('/portal/allowances')) ?>"><span class="stat-icon tone-purple"><?= icon('receipt') ?></span><span class="li-main"><span class="li-title">My allowances &amp; claims</span><span class="li-sub">Submit receipts and track approvals</span></span><?= icon('chevron-right', 'icon icon-sm') ?></a></div>
+<?php endif; ?>

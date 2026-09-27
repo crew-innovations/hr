@@ -69,7 +69,7 @@ final class PayrollCalculator
                     'overtime' => $r->overtime += $adj['amount'],
                     default => $r->otherEarnings += $adj['amount'],
                 };
-                $this->line($r, 'earning', $adj['type'], $adj['label'], $adj['amount'], 'adjustment', $adj['id']);
+                $this->line($r, 'earning', $adj['type'], $adj['label'], $adj['amount'], $adj['source'] ?? 'adjustment', $adj['id']);
             } else {
                 if (!in_array($adj['type'], self::DEDUCTION_TYPES, true)) {
                     throw new InvalidArgumentException("Unknown deduction type [{$adj['type']}].");

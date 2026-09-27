@@ -25,6 +25,10 @@ class Scheduler
                 $r = App::get(EmailQueueService::class)->process();
                 return "sent {$r['sent']}, failed {$r['failed']}";
             }],
+            'slack_queue' => ['interval' => 60, 'web' => true, 'run' => function (): string {
+                $r = App::get(SlackService::class)->process();
+                return "sent {$r['sent']}, failed {$r['failed']}";
+            }],
             'auto_absent' => ['interval' => 900, 'web' => true, 'run' => function (): string {
                 $n = App::get(WebAttendanceService::class)->markAbsentees();
                 return "$n absence(s) marked";
@@ -51,6 +55,7 @@ class Scheduler
                 $db->query('DELETE FROM remember_tokens WHERE expires_at < NOW()');
                 $db->query('DELETE FROM password_resets WHERE expires_at < :d', ['d' => date('Y-m-d H:i:s', strtotime('-7 days'))]);
                 $db->query('DELETE FROM rate_limits WHERE window_start < :d', ['d' => date('Y-m-d H:i:s', strtotime('-1 day'))]);
+                App::get(WebAttendanceService::class)->pruneSelfies();
                 foreach (glob(storage_path('uploads/imports/*')) ?: [] as $f) {
                     if (filemtime($f) < strtotime('-30 days')) {
                         @unlink($f);

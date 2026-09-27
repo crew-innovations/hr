@@ -78,6 +78,8 @@ class WebAttendanceService
             'work_start' => $start->format('h:i A'),
             'late_after' => $start->modify("+$grace minutes")->format('h:i A'),
             'work_end' => $end->format('h:i A'),
+            'opens_at' => $this->time($date, 'sign_in_opens_at', '08:50')->format('h:i A'),
+            'opens_in' => max(0, $this->time($date, 'sign_in_opens_at', '08:50')->getTimestamp() - $now->getTimestamp()),
             'late_notice' => App::get(LeaveRequestService::class)->lateNotice((int) $employee['id'], $date),
             'enabled' => $this->settings()->bool('web_attendance_enabled'),
         ];
@@ -120,14 +122,19 @@ class WebAttendanceService
         if ($now >= $this->time($now->format('Y-m-d'), 'work_end_time', '18:00')) {
             return 'Office hours are over for today.';
         }
+        if ($now < $this->time($now->format('Y-m-d'), 'sign_in_opens_at', '08:50')) {
+            return 'Sign-in opens at ' . $this->time($now->format('Y-m-d'), 'sign_in_opens_at', '08:50')->format('h:i A') . '.';
+        }
         return null;
     }
 
     /**
      * @return array{status:string,label:string,message:string,record:array<string,mixed>}
      */
-    public function punch(int $employeeId, string $type, string $ip, string $userAgent, ?string $selfieDataUrl, mixed $descriptor, ?DateTimeImmutable $now = null): array
+    public function punch(int $employeeId, string $type, string $ip, string $userAgent, ?string $selfieDataUrl, mixed $descriptor, ?DateTimeImmutable $now = null, ?bool $liveness = null, ?string $challenge = null): array
     {
+        $this->liveness = $liveness;
+        $this->challenge = $challenge === null ? null : mb_substr(preg_replace('/[^a-z_]/', '', $challenge) ?? '', 0, 20);
         $now ??= new DateTimeImmutable();
         if (!in_array($type, ['in', 'out'], true)) {
             throw new BusinessRuleException('Invalid request.');
@@ -146,6 +153,11 @@ class WebAttendanceService
         if ($type === 'in' && !$ctx['can_sign_in']) {
             $this->logPunch($employeeId, $type, $now, $ip, $userAgent, null, null, 'rejected', $ctx['block_reason']);
             throw new BusinessRuleException($ctx['block_reason']);
+        }
+
+        if ($ctx['face_required'] && $this->settings()->bool('liveness_required') && $liveness !== true) {
+            $this->logPunch($employeeId, $type, $now, $ip, $userAgent, null, null, 'rejected', 'Liveness check not completed');
+            throw new BusinessRuleException('Please complete the head-turn check in the camera before taking the photo.');
         }
 
         // Live selfie + face verification
@@ -218,15 +230,28 @@ class WebAttendanceService
         ], 'web', $userId);
         $this->logPunch($employeeId, 'in', $now, $ip, $userAgent, $selfiePath, $distance, 'accepted', null, (int) $saved['id']);
         if ($status === AttendanceStatus::HALF_DAY_ABSENT || str_contains((string) $remarks, 'Late arrival (notified)')) {
+            $slack = App::get(SlackService::class);
+            if ($this->settings()->bool('slack_late_alerts')) {
+                $slack->toChannel(':alarm_clock: *' . $employee['full_name'] . '* signed in at ' . $now->format('h:i A') . ' — ' . $lateMinutes . ' min late → ' . AttendanceStatus::meta($status)['label'] . ($ctx['late_notice'] ? ' (late notice was sent)' : ' (no late notice)'));
+            }
+            if ($this->settings()->bool('slack_dm_late')) {
+                $slack->toEmployee($employeeId, 'Hi ' . explode(' ', $employee['full_name'])[0] . ', you signed in late today at ' . $now->format('h:i A') . ' (' . $lateMinutes . ' min late). Attendance: ' . AttendanceStatus::meta($status)['label'] . '.'
+                    . ($ctx['late_notice'] ? '' : ' Tip: use "I\'ll be late" in the HR app before ' . $this->settings()->get('work_start_time') . ' to get a paid half day instead.'));
+            }
             App::get(NotifyService::class)->toPermission('attendance.edit', $employee['full_name'] . ' signed in late (' . $lateMinutes . ' min)',
                 AttendanceStatus::meta($status)['label'] . ($ctx['late_notice'] ? ' — late notice was sent.' : ' — no late notice.'), '/attendance/day?date=' . $date);
         }
         return ['status' => $status, 'label' => AttendanceStatus::meta($status)['label'], 'message' => $message, 'record' => $saved];
     }
 
+    private ?bool $liveness = null;
+    private ?string $challenge = null;
+
     private function logPunch(int $employeeId, string $type, DateTimeImmutable $now, string $ip, string $ua, ?string $selfie, ?float $distance, string $result, ?string $reason, ?int $recordId = null): void
     {
         App::db()->insert('attendance_punches', [
+            'liveness_passed' => $this->liveness === null ? null : (int) $this->liveness,
+            'liveness_challenge' => $this->challenge,
             'employee_id' => $employeeId,
             'punch_type' => $type,
             'punched_at' => $now->format('Y-m-d H:i:s'),
@@ -296,6 +321,24 @@ class WebAttendanceService
             }
         }
         return $count;
+    }
+
+    /** Deletes sign-in selfies older than the retention period (minimum 180 days). Records stay. */
+    public function pruneSelfies(?DateTimeImmutable $now = null): int
+    {
+        $now ??= new DateTimeImmutable();
+        $days = max(180, $this->settings()->int('selfie_retention_days', 180));
+        $cutoff = $now->modify("-$days days")->format('Y-m-d H:i:s');
+        $rows = App::db()->fetchAll('SELECT id, selfie_path FROM attendance_punches WHERE selfie_path IS NOT NULL AND punched_at < :c LIMIT 2000', ['c' => $cutoff]);
+        $storage = App::get(SelfieStorage::class);
+        foreach ($rows as $row) {
+            $path = $storage->path($row['selfie_path']);
+            if ($path) {
+                @unlink($path);
+            }
+            App::db()->update('attendance_punches', ['selfie_path' => null], ['id' => $row['id']]);
+        }
+        return count($rows);
     }
 
     /** @return list<array<string,mixed>> */

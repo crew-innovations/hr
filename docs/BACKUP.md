@@ -11,6 +11,29 @@ The database holds salary records, so back it up in at least two places.
   Only Super Admins have access.
 * It is pure PHP, so no `mysqldump` or shell access is needed on shared hosting.
 
+## Full backup: database + files (1.2)
+
+**Settings → Backups → Create full backup** writes `storage/backups/full-YYYYMMDD-HHMMSS.zip` containing:
+
+* `database/backup-….sql.gz`: a fresh database dump,
+* `storage/uploads/…`: employee documents, profile photos, allowance receipts, company logo, and (optionally) sign-in selfies,
+* `storage/payslips/…`: generated payslip PDFs,
+* `README.txt`: restore steps.
+
+The newest 3 full backups are kept. **`.env` is not included** because it holds the database password. Keep a copy of it
+separately: `APP_KEY` is needed to read encrypted settings (SMTP password, Slack token).
+
+To restore files, unzip the archive and copy `storage/` over the app's `storage/` folder. Then restore the database as described below.
+
+## What is kept, and for how long
+
+| Data | Kept |
+|---|---|
+| Attendance, leave, payroll, payslips, advances, allowances, audit log | forever (never deleted automatically) |
+| Sign-in selfies | at least 180 days (Settings → Attendance sign-in), then removed; the sign-in record stays |
+| Daily database backups | newest `BACKUP_KEEP` (default 14) |
+| Full backups | newest 3 |
+
 ## Hostinger backups
 
 hPanel → **Files → Backups** keeps daily and weekly account backups, covering both
@@ -20,7 +43,7 @@ files and databases (retention depends on your plan). Use it to restore the whol
 
 * **phpMyAdmin:** hPanel → Databases → phpMyAdmin → select the database → *Export* → *Quick*, SQL.
 * **SSH:** `mysqldump -u USER -p DBNAME | gzip > crewhr-$(date +%F).sql.gz`
-* **Files:** also download `storage/payslips`, `storage/uploads` and `.env`. Without
+* **Files:** use *Create full backup*, or download `storage/payslips`, `storage/uploads` and `.env`. Without
   `APP_KEY` the encrypted SMTP password cannot be read; everything else still works.
 
 Keep at least one copy **off the server**, such as an encrypted drive or company cloud storage, and download one monthly after payroll is finalized.

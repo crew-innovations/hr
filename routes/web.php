@@ -105,6 +105,15 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/advances/{id}/cancel', [C\AdvanceController::class, 'cancel'], ['can:advances.manage']);
         $r->post('/advances/{id}/settle', [C\AdvanceController::class, 'settle'], ['can:advances.manage']);
 
+        // Allowances (health, travel, …)
+        $r->get('/allowances', [C\AllowanceController::class, 'index'], ['can:allowances.manage']);
+        $r->post('/allowances/claims/{id}/approve', [C\AllowanceController::class, 'approve'], ['can:allowances.manage']);
+        $r->post('/allowances/claims/{id}/reject', [C\AllowanceController::class, 'reject'], ['can:allowances.manage']);
+        $r->get('/allowances/claims/{id}/receipts/{receipt}', [C\AllowanceController::class, 'receipt'], ['can:allowances.manage']);
+        $r->post('/allowances/types', [C\AllowanceController::class, 'storeType'], ['can:allowances.manage']);
+        $r->post('/allowances/types/{id}', [C\AllowanceController::class, 'updateType'], ['can:allowances.manage']);
+        $r->post('/employees/{id}/allowances', [C\AllowanceController::class, 'assign'], ['can:allowances.manage']);
+
         // Payslips & email
         $r->get('/payslips', [C\PayslipController::class, 'index'], ['can:payslips.view']);
         $r->post('/payslips/generate', [C\PayslipController::class, 'generate'], ['can:payslips.generate']);
@@ -129,6 +138,8 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/settings/test-email', [C\SettingsController::class, 'testEmail'], ['can:settings.manage', 'throttle:5,1']);
         $r->get('/settings/backups', [C\SettingsController::class, 'backups'], ['can:settings.manage']);
         $r->post('/settings/backups', [C\SettingsController::class, 'createBackup'], ['can:settings.manage']);
+        $r->post('/settings/backups/full', [C\SettingsController::class, 'createFullBackup'], ['can:settings.manage', 'throttle:5,10']);
+        $r->post('/settings/test-slack', [C\SettingsController::class, 'testSlack'], ['can:settings.manage', 'throttle:5,1']);
         $r->get('/settings/backups/{name}', [C\SettingsController::class, 'downloadBackup'], ['can:settings.manage']);
         $r->get('/settings/system', [C\SettingsController::class, 'system'], ['can:settings.manage']);
         $r->post('/settings/system/update', [C\SettingsController::class, 'runUpdate'], ['can:settings.manage']);
@@ -164,6 +175,10 @@ $router->group('', ['csrf'], function ($r): void {
             $r->get('/payslips', [C\PortalController::class, 'payslips']);
             $r->get('/payslips/{id}/download', [C\PortalController::class, 'download']);
             $r->get('/advances', [C\PortalController::class, 'advances']);
+            $r->get('/allowances', [C\PortalController::class, 'allowances']);
+            $r->post('/allowances', [C\PortalController::class, 'submitClaim'], ['throttle:20,10']);
+            $r->post('/allowances/{id}/cancel', [C\PortalController::class, 'cancelClaim']);
+            $r->get('/allowances/{id}/receipts/{receipt}', [C\PortalController::class, 'receipt']);
             $r->get('/profile', [C\PortalController::class, 'profile']);
             $r->post('/profile', [C\PortalController::class, 'submitProfile'], ['throttle:20,10']);
             $r->post('/documents', [C\PortalController::class, 'uploadDocument'], ['throttle:30,10']);

@@ -18,6 +18,11 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
                 <div class="alert alert-info"><?= icon('info') ?><div style="flex:1"><b>Your current IP address is <code><?= e($currentIp) ?></code>.</b> Open this page on a device connected to the <b>office Wi-Fi</b> and add the IP shown here. Home and mobile-data connections will then be refused.
                     <?php if (!App\Support\IpMatcher::matches($currentIp, App\Support\IpMatcher::parseList((string) setting('office_ips')))): ?><br><button class="btn btn-xs mt-1" type="button" data-append-ip="<?= e($currentIp) ?>">Add <?= e($currentIp) ?> to the list</button><?php endif; ?></div></div>
             <?php endif; ?>
+            <?php if ($group === 'integrations'): ?>
+                <div class="alert alert-info"><?= icon('info') ?><div><b>Connect Slack in 2 minutes:</b> in Slack open <b>Apps → Incoming Webhooks</b> (or create an app at api.slack.com/apps → Incoming Webhooks), choose a channel such as <b>#attendance</b> and paste the webhook URL below.
+                    For direct messages to employees (“You are late today”), add a <b>bot token</b> with the <code>chat:write</code> scope and enter each employee's <b>Slack member ID</b> on their profile (Slack → profile → ⋮ → Copy member ID).
+                    Messages are sent in the background every minute, so Slack never slows down sign-in.</div></div>
+            <?php endif; ?>
             <?php if ($group === 'email'): ?>
                 <div class="alert alert-info"><?= icon('info') ?><div><b>Hostinger Email:</b> host <code>smtp.hostinger.com</code>, port <code>465</code>, encryption <code>SSL/TLS</code>, username = the full mailbox address (e.g. hr@crewinnovations.tech) and its password.</div></div>
             <?php endif; ?>
@@ -45,7 +50,9 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
                                 <input type="file" id="<?= e($key) ?>" name="<?= e($key) ?>" accept="image/png,image/jpeg,image/webp"></div>
                             <?php if ($values[$key]): ?><label class="check mt-1"><input type="checkbox" name="remove_<?= e($key) ?>" value="1"> Use the default logo</label><?php endif; ?>
                         <?php elseif ($def['type'] === 'password'): ?>
-                            <input type="password" id="<?= e($key) ?>" name="<?= e($key) ?>" autocomplete="new-password" placeholder="<?= $passwordSet ? '•••••••• (unchanged — type to replace)' : 'Not set' ?>">
+                            <?php $isSet = $key === 'smtp_password' ? $passwordSet : !empty($secretSet[$key]); ?>
+                            <input type="password" id="<?= e($key) ?>" name="<?= e($key) ?>" autocomplete="new-password" class="<?= has_error($key) ?>" placeholder="<?= $isSet ? '•••••••• (saved — type to replace)' : 'Not set' ?>">
+                            <?php if ($isSet && $key !== 'smtp_password'): ?><label class="check mt-1 small"><input type="checkbox" name="clear_<?= e($key) ?>" value="1"> Remove</label><?php endif; ?>
                         <?php else: ?>
                             <input type="<?= $def['type'] === 'int' || $def['type'] === 'days' ? 'number' : ($def['type'] === 'time' ? 'time' : ($def['type'] === 'email' ? 'email' : 'text')) ?>"
                                 <?= $def['type'] === 'days' ? 'step="0.5" min="0" max="31"' : '' ?> <?= $def['type'] === 'int' ? 'step="1" min="0"' : '' ?>
@@ -61,6 +68,13 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
         <div class="form-actions"><button class="btn btn-primary" type="submit">Save settings</button></div>
     </form>
 </div>
+<?php if ($group === 'integrations'): ?>
+<form class="card mt-3" method="post" action="<?= e(url('/settings/test-slack')) ?>">
+    <?= csrf_field() ?>
+    <div class="card-head"><div><h2>Send a test message</h2><p>Save the settings first. The test goes to the channel, and to you by DM if your employee profile has a Slack member ID.</p></div>
+        <button class="btn" type="submit"><?= icon('send', 'icon icon-sm') ?> Send test</button></div>
+</form>
+<?php endif; ?>
 <?php if ($group === 'email'): ?>
 <form class="card mt-3" method="post" action="<?= e(url('/settings/test-email')) ?>">
     <?= csrf_field() ?>

@@ -152,6 +152,15 @@ final class EmployeeController extends Controller
                 $data['login'] = $this->db()->fetch('SELECT id, email, status, last_login_at FROM users WHERE employee_id = :e AND deleted_at IS NULL', ['e' => $employeeId]);
                 $data['punches'] = App::get(\App\Services\WebAttendanceService::class)->log(['employee_id' => $employeeId], 10);
                 break;
+            case 'allowances':
+                if (!App::auth()->can('allowances.manage')) {
+                    $data['tab'] = 'overview';
+                    break;
+                }
+                $data['allowances'] = App::get(\App\Services\AllowanceService::class)->forEmployee($employeeId);
+                $data['allowanceTypes'] = App::get(\App\Services\AllowanceService::class)->types(true);
+                $data['claims'] = App::get(\App\Services\AllowanceService::class)->claims(['employee_id' => $employeeId], 50);
+                break;
             case 'advances':
                 $data['advances'] = App::auth()->can('advances.view') ? App::get(AdvanceService::class)->list(['employee_id' => $employeeId]) : [];
                 break;

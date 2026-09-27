@@ -100,6 +100,7 @@ final class Kernel
         $status = $e instanceof HttpException ? $e->status : 500;
         if ($status === 500) {
             Logger::exception($e, ['url' => $request->path(), 'method' => $request->method()]);
+            App::get(\App\Services\SlackService::class)->systemError(get_class($e) . ' at ' . $request->method() . ' ' . $request->path());
         }
         $message = $e instanceof HttpException ? $e->getMessage() : HttpException::defaultMessage(500);
         if ($request->wantsJson()) {

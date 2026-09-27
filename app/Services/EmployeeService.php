@@ -15,7 +15,7 @@ class EmployeeService
         'emergency_contact_name', 'emergency_contact_phone', 'emergency_contact_relation',
         'joining_date', 'exit_date', 'department_id', 'designation', 'employment_type', 'status',
         'payment_method', 'bank_name', 'account_title', 'account_number', 'iban',
-        'biometric_id', 'biometric_device_id', 'attendance_provider', 'notes', 'photo_path',
+        'biometric_id', 'biometric_device_id', 'slack_user_id', 'attendance_provider', 'notes', 'photo_path',
     ];
 
     public const RULES = [
@@ -43,6 +43,7 @@ class EmployeeService
         'account_number' => 'nullable|max:60',
         'iban' => 'nullable|max:40',
         'biometric_id' => 'nullable|max:50',
+        'slack_user_id' => 'nullable|max:40',
         'biometric_device_id' => 'nullable|int',
         'attendance_provider' => 'required|in:manual,csv,biometric,web',
         'notes' => 'nullable|max:5000',
@@ -56,6 +57,15 @@ class EmployeeService
             $max = max($max, (int) substr((string) $code, 3));
         }
         return sprintf('CI-%04d', $max + 1);
+    }
+
+    /** @param array<string,mixed> $data */
+    private function normalise(array $data): array
+    {
+        if (!empty($data['slack_user_id'])) {
+            $data['slack_user_id'] = strtoupper(trim((string) $data['slack_user_id']));
+        }
+        return $data;
     }
 
     /** @param array<string,mixed> $data */
@@ -74,6 +84,11 @@ class EmployeeService
             );
             if ($exists) {
                 $errors[$field] = "$label is already used by another employee.";
+            }
+        }
+        if (!empty($data['slack_user_id'])) {
+            if (!preg_match('/^[UW][A-Z0-9]{5,}$/', (string) $data['slack_user_id'])) {
+                $errors['slack_user_id'] = 'A Slack member ID looks like U04ABC123 (Slack → profile → ⋮ → Copy member ID).';
             }
         }
         if (!empty($data['biometric_id'])) {
@@ -100,6 +115,7 @@ class EmployeeService
     public function create(array $data, ?array $salary, ?int $userId): int
     {
         $data['employee_code'] = $data['employee_code'] ?: $this->nextCode();
+        $data = $this->normalise($data);
         $this->assertUnique($data);
         return App::db()->transaction(function (Database $db) use ($data, $salary, $userId) {
             $id = $db->insert('employees', array_intersect_key($data, array_flip(self::FIELDS)) + ['created_by' => $userId, 'updated_by' => $userId]);
@@ -119,6 +135,7 @@ class EmployeeService
             throw new ValidationException(['id' => 'Employee not found.']);
         }
         $data['employee_code'] = $data['employee_code'] ?: $existing['employee_code'];
+        $data = $this->normalise($data);
         $this->assertUnique($data, $id);
         $fields = array_intersect_key($data, array_flip(self::FIELDS));
         App::db()->update('employees', $fields + ['updated_by' => $userId], ['id' => $id]);

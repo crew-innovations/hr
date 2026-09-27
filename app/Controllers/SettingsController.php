@@ -25,7 +25,8 @@ final class SettingsController extends Controller
         'leave' => ['Leave', 'Monthly paid leave and carry forward', 'leave'],
         'email' => ['Email', 'SMTP server and payslip email template', 'mail'],
         'portal' => ['Employee portal', 'Self-service access, invitations and leave requests', 'user'],
-        'sign_in' => ['Attendance sign-in', 'Office Wi-Fi IP, live selfie face check, auto absent', 'fingerprint'],
+        'sign_in' => ['Attendance sign-in', 'Office Wi-Fi IP, opening time, live selfie face check, auto absent', 'fingerprint'],
+        'integrations' => ['Slack', 'Late sign-in alerts, leave requests and error alerts in Slack', 'send'],
     ];
 
     public function index(Request $request): Response
@@ -55,6 +56,7 @@ final class SettingsController extends Controller
             'definitions' => $definitions,
             'values' => $values,
             'passwordSet' => $settings->isStored('smtp_password') || (string) \App\Core\Env::get('MAIL_PASSWORD', '') !== '',
+            'secretSet' => array_map(fn ($k) => $settings->isStored($k), array_combine(array_keys($definitions), array_keys($definitions))),
             'currentIp' => $request->ip(),
             'behindProxy' => !\App\Core\Env::get('TRUST_PROXY', false) && ($request->header('X-Forwarded-For') || $request->header('CF-Connecting-IP') || $request->header('X-Real-IP')),
         ]);
@@ -97,6 +99,19 @@ final class SettingsController extends Controller
                 throw new ValidationException(['late_notice_leave_type' => 'Unknown leave type code (see Leaves → Leave types).']);
             }
             $data['late_notice_leave_type'] = strtoupper((string) $data['late_notice_leave_type']);
+        }
+        if ($group === 'integrations') {
+            if (($data['slack_webhook_url'] ?? '') !== '' && !preg_match('#^https://hooks\.slack\.com/services/[A-Za-z0-9/_-]+$#', (string) $data['slack_webhook_url'])) {
+                throw new ValidationException(['slack_webhook_url' => 'Paste the full webhook URL from Slack (https://hooks.slack.com/services/…).']);
+            }
+            if (($data['slack_bot_token'] ?? '') !== '' && !preg_match('/^xoxb-[A-Za-z0-9-]+$/', (string) $data['slack_bot_token'])) {
+                throw new ValidationException(['slack_bot_token' => 'A bot token starts with xoxb-.']);
+            }
+            foreach (['slack_webhook_url', 'slack_bot_token'] as $secret) {
+                if ($request->input('clear_' . $secret)) {
+                    $settings->set($secret, '', $this->userId());
+                }
+            }
         }
         if ($group === 'payroll' && (float) $data['working_days'] <= 0) {
             throw new ValidationException(['working_days' => 'Working days must be greater than zero.']);
@@ -188,6 +203,31 @@ final class SettingsController extends Controller
         return $this->redirect('/settings/email', 'Test email sent to ' . $data['to'] . (App::settings()->get('mail_driver') === 'log' ? ' (log driver: written to the log, not delivered)' : '') . '.');
     }
 
+    public function testSlack(Request $request): Response
+    {
+        $slack = App::get(\App\Services\SlackService::class);
+        $sent = [];
+        try {
+            if ($slack->channelConfigured()) {
+                $slack->deliver('channel', null, ':white_check_mark: Test message from ' . App::settings()->get('company_name') . ' HR — Slack alerts are working.');
+                $sent[] = 'the HR channel';
+            }
+            $member = App::auth()->employeeId() ? (string) $this->db()->fetchValue('SELECT slack_user_id FROM employees WHERE id = :id', ['id' => App::auth()->employeeId()]) : '';
+            if ($slack->dmConfigured() && $member !== '') {
+                $slack->deliver('dm', $member, ':wave: Test direct message from the HR system.');
+                $sent[] = 'you (direct message)';
+            }
+        } catch (\Throwable $e) {
+            App::audit()->log('slack.test_failed', 'settings', 'integrations', 'Slack test failed: ' . $e->getMessage());
+            throw new \App\Exceptions\BusinessRuleException('Slack test failed: ' . $e->getMessage());
+        }
+        if (!$sent) {
+            throw new \App\Exceptions\BusinessRuleException('Add the Slack webhook URL (and save) before testing.');
+        }
+        App::audit()->log('slack.test', 'settings', 'integrations', 'Slack test sent to ' . implode(' and ', $sent));
+        return $this->redirect('/settings/integrations', 'Test message sent to ' . implode(' and ', $sent) . '.');
+    }
+
     public function backups(Request $request): Response
     {
         return $this->view('settings/backups', ['title' => 'Backups', 'backups' => App::get(BackupService::class)->list()]);
@@ -199,6 +239,12 @@ final class SettingsController extends Controller
         return $this->redirect('/settings/backups', 'Backup created: ' . basename($file));
     }
 
+    public function createFullBackup(Request $request): Response
+    {
+        $file = App::get(BackupService::class)->runFull((bool) $request->input('include_selfies'));
+        return $this->redirect('/settings/backups', 'Full backup created: ' . basename($file) . ' (' . number_format(filesize($file) / 1048576, 1) . ' MB). Download it and keep it off the server.');
+    }
+
     public function downloadBackup(Request $request, string $name): Response
     {
         $path = App::get(BackupService::class)->path($name);
@@ -206,6 +252,6 @@ final class SettingsController extends Controller
             throw new HttpException(404);
         }
         App::audit()->log('backup.downloaded', 'backup', $name, 'Backup downloaded');
-        return Response::download($path, $name, 'application/gzip');
+        return Response::download($path, $name, str_ends_with($name, '.zip') ? 'application/zip' : 'application/gzip');
     }
 }

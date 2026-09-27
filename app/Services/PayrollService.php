@@ -174,6 +174,8 @@ class PayrollService
             'SELECT * FROM payroll_adjustments WHERE employee_id = :e AND period = :p AND deleted_at IS NULL ORDER BY id',
             ['e' => $employeeId, 'p' => $period->key()]
         ));
+        $allowances = App::get(AllowanceService::class)->forPayroll($employeeId, $period);
+        $adjustments = array_merge($adjustments, $allowances['adjustments']);
 
         $input = new PayrollInput(
             basic: Money::toMinor($structure['basic_salary']),
@@ -197,6 +199,7 @@ class PayrollService
             roundNetToMinor: (int) $settings['round_net_to_minor'],
         );
         $result = $this->calculator->calculate($input);
+        array_push($result->warnings, ...$allowances['warnings']);
 
         $itemId = $db->insert('payroll_items', $result->toColumns() + [
             'payroll_run_id' => $runId,
@@ -222,6 +225,7 @@ class PayrollService
                 'attendance' => $attendance,
                 'leave' => $leaveSummary,
                 'late_halves' => $lateHalves,
+                'allowances' => $allowances['snapshot'],
                 'deduction_base_amount' => Money::fromMinor($result->deductionBaseAmount),
                 'advances_planned' => $result->advanceSettlements,
                 'calculated_at' => date('c'),

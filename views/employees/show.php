@@ -5,6 +5,7 @@ $tabs = ['overview' => 'Overview', 'onboarding' => 'Profile & documents', 'atten
 if ($canSalary) { $tabs['salary'] = 'Salary'; }
 if (can('payroll.view')) { $tabs['payroll'] = 'Payroll history'; }
 if (can('advances.view')) { $tabs['advances'] = 'Advances'; }
+if (can('allowances.manage')) { $tabs['allowances'] = 'Allowances'; }
 $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other'];
 ?>
 <div class="page-head">
@@ -63,6 +64,7 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
                     <dt>Employment type</dt><dd><?= e(human_label($e['employment_type'])) ?></dd>
                     <dt>Joining date</dt><dd><?= format_date($e['joining_date']) ?></dd>
                     <dt>Exit date</dt><dd><?= format_date($e['exit_date']) ?></dd>
+                    <dt>Slack</dt><dd><?= e($e['slack_user_id'] ?? '' ?: '—') ?></dd>
                     <dt>Biometric</dt><dd><?= e($e['biometric_id'] ?: '—') ?><?= $e['device_name'] ? ' on ' . e($e['device_name']) : '' ?></dd>
                 </dl>
                 <?php if ($canSalary): ?>
@@ -229,8 +231,62 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
             <?php endforeach; ?></tbody>
         </table></div>
         <?php endif; ?>
+    <?php elseif ($tab === 'allowances'): ?>
+        <div class="card-head"><div><h2>Allowances</h2><p class="small muted">Only employees you add an allowance for get it. Tick <b>Receipts required</b> if they must submit receipts before it is paid.</p></div>
+            <button class="btn btn-primary btn-sm" type="button" data-open-dialog="allowance-dialog" data-fill-allowance-type-id="" data-fill-monthly-amount="" data-fill-effective-from="<?= e(\App\Support\Period::current()->key()) ?>" data-fill-notes="" data-checks='{"requires_receipt":true,"is_active":true}'><?= icon('plus', 'icon icon-sm') ?> Add allowance</button></div>
+        <?php if (!$allowances): ?>
+            <?= \App\Core\View::partial('partials/empty', ['icon' => 'receipt', 'title' => 'No allowances', 'text' => 'This employee does not receive a health, travel or other allowance.']) ?>
+        <?php else: ?>
+        <div class="table-wrap"><table class="table">
+            <thead><tr><th>Allowance</th><th class="num">Amount / limit</th><th>Receipts</th><th>From</th><th>Status</th><th></th></tr></thead>
+            <tbody><?php foreach ($allowances as $a): ?>
+                <tr><td class="strong"><?= e($a['type_name']) ?><?php if ($a['notes']): ?><div class="small muted"><?= e($a['notes']) ?></div><?php endif; ?></td>
+                    <td class="num"><?= (float) $a['monthly_amount'] > 0 ? e(money($a['monthly_amount'])) . ' / month' : '<span class="muted">No limit</span>' ?></td>
+                    <td><?= $a['requires_receipt'] ? '<span class="badge badge-amber">Required — paid per approved claim</span>' : '<span class="badge badge-green">Not required — paid every month</span>' ?></td>
+                    <td><?= e(period_label($a['effective_from'])) ?></td>
+                    <td><?= $a['is_active'] ? status_badge('active') : status_badge('inactive', 'Stopped') ?></td>
+                    <td class="actions"><button class="btn btn-xs" type="button" data-open-dialog="allowance-dialog" data-fill-allowance-type-id="<?= (int) $a['allowance_type_id'] ?>" data-fill-monthly-amount="<?= e($a['monthly_amount']) ?>"
+                        data-fill-effective-from="<?= e($a['effective_from']) ?>" data-fill-notes="<?= e((string) $a['notes']) ?>" data-checks='<?= e(json_encode(['requires_receipt' => (bool) $a['requires_receipt'], 'is_active' => (bool) $a['is_active']])) ?>'>Edit</button></td></tr>
+            <?php endforeach; ?></tbody>
+        </table></div>
+        <?php endif; ?>
+        <?php if ($claims): ?>
+        <div class="card-head" style="border-top:1px solid var(--border)"><h2>Claims</h2></div>
+        <div class="table-wrap"><table class="table table-compact">
+            <thead><tr><th>Date</th><th>Allowance</th><th>Details</th><th class="num">Claimed</th><th class="num">Approved</th><th>Status</th></tr></thead>
+            <tbody><?php foreach ($claims as $c): ?>
+                <tr><td class="nowrap"><?= e(format_date($c['expense_date'])) ?></td><td><?= e($c['type_name']) ?></td><td class="small"><?= e($c['description']) ?></td>
+                    <td class="num"><?= e(money($c['amount'])) ?></td><td class="num"><?= $c['approved_amount'] !== null ? e(money($c['approved_amount'])) . '<div class="small muted">' . e(period_label($c['pay_period'])) . '</div>' : '—' ?></td>
+                    <td><?= status_badge($c['status'] === 'approved' ? 'completed' : ($c['status'] === 'rejected' ? 'failed' : $c['status']), ucfirst($c['status'])) ?></td></tr>
+            <?php endforeach; ?></tbody>
+        </table></div>
+        <p class="small" style="padding:10px 20px;margin:0"><a href="<?= e(url('/allowances')) ?>">Review claims and receipts →</a></p>
+        <?php endif; ?>
     <?php endif; ?>
 </div>
+
+<?php if (can('allowances.manage') && $tab === 'allowances'): ?>
+<dialog class="modal" id="allowance-dialog">
+    <form method="post" action="<?= e(url($base . '/allowances')) ?>">
+        <?= csrf_field() ?>
+        <div class="modal-head"><h2>Allowance for <?= e($e['full_name']) ?></h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
+        <div class="modal-body">
+            <div class="field"><label for="al_type">Allowance</label><select id="al_type" name="allowance_type_id" required><option value="">Choose…</option>
+                <?php foreach ($allowanceTypes as $t): ?><option value="<?= (int) $t['id'] ?>"><?= e($t['name']) ?></option><?php endforeach; ?></select></div>
+            <input type="hidden" name="requires_receipt" value="0">
+            <label class="check"><input type="checkbox" name="requires_receipt" value="1" checked> <span><b>Receipts required</b> — the employee submits receipts in the app; only approved claims are paid</span></label>
+            <div class="form-grid mt-2">
+                <div class="field"><label for="al_amount">Monthly amount / limit (<?= e(setting('currency_symbol', 'Rs.')) ?>)</label><input id="al_amount" name="monthly_amount" inputmode="decimal" required placeholder="e.g. 5000"><div class="help">Receipts required: the most that can be paid per month (0 = no limit). Otherwise: the fixed amount paid every month.</div></div>
+                <div class="field"><label for="al_from">Starts from (payroll month)</label><input id="al_from" name="effective_from" type="month" required></div>
+            </div>
+            <div class="field"><label for="al_notes">Notes (optional)</label><input id="al_notes" name="notes" maxlength="255"></div>
+            <input type="hidden" name="is_active" value="0">
+            <label class="check"><input type="checkbox" name="is_active" value="1" checked> Active (untick to stop this allowance)</label>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Save</button></div>
+    </form>
+</dialog>
+<?php endif; ?>
 
 <?php if (can('employees.review')): ?>
 <dialog class="modal" id="changes-dialog">

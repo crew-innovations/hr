@@ -31,6 +31,13 @@ month. A `*` on a leave badge in the attendance sheet means part of that leave w
 unpaid because the balance ran out. Use **Adjust** for compensatory leave
 (always with a reason).
 
+### Allowance claims (before payroll)
+
+Open **Allowances** (the red number shows pending claims). For each claim open the receipts, then **Approve**
+(amount and salary month) or **Reject** with a reason. Approve everything for the month **before** calculating payroll.
+Claims still pending show up as a payroll warning. Fixed monthly allowances (no receipts) need no action.
+To give someone an allowance: Employees → employee → **Allowances** tab.
+
 ## 3–5. Calculate and review payroll
 
 **Payroll** → pick the month → **Calculate Payroll**. For each employee check:

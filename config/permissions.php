@@ -42,6 +42,9 @@ return [
         'payroll.mark_paid' => 'Mark payroll as paid',
         'payroll.reopen' => 'Reopen finalized payroll (unlock)',
     ],
+    'Allowances' => [
+        'allowances.manage' => 'Manage allowances & approve receipt claims',
+    ],
     'Salary Advances' => [
         'advances.view' => 'View salary advances',
         'advances.manage' => 'Create & manage salary advances',
