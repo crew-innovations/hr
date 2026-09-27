@@ -123,8 +123,8 @@ class OnboardingService
         if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
             throw ValidationException::withMessage('document', 'The upload failed. Please try again.');
         }
-        if ((int) $file['size'] > 5 * 1024 * 1024) {
-            throw ValidationException::withMessage('document', 'Documents may not be larger than 5 MB.');
+        if ((int) $file['size'] > 10 * 1024 * 1024) {
+            throw ValidationException::withMessage('document', 'Documents may not be larger than 10 MB.');
         }
         if (PHP_SAPI !== 'cli' && !is_uploaded_file($file['tmp_name'])) {
             throw ValidationException::withMessage('document', 'Invalid upload.');
@@ -226,7 +226,7 @@ class OnboardingService
 
         $update = $data + ['profile_status' => 'submitted', 'profile_submitted_at' => date('Y-m-d H:i:s'), 'updated_by' => $userId];
         if ($photo !== null) {
-            $update['photo_path'] = App::get(UploadService::class)->storeImage($photo, 'photos', 'photo');
+            $update['photo_path'] = App::get(UploadService::class)->storeImage($photo, 'photos', 'photo', 10240, 1024);
             App::get(UploadService::class)->delete('photos', $employee['photo_path']);
         }
         if ($selfieDataUrl && $faceVector !== null) {

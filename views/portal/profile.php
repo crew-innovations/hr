@@ -58,7 +58,7 @@ $field = function (string $name, string $label, string $type = 'text', bool $req
             <div class="field"><label for="doc_type">Document type</label><select id="doc_type" name="doc_type"><?php foreach ($docTypes as $k => $l): ?><option value="<?= $k ?>"<?= selected($k, !$hasCnic ? 'cnic' : ($hasEdu ? 'other' : 'transcript')) ?>><?= e($l) ?></option><?php endforeach; ?></select></div>
             <div class="field"><label for="title">Title <span class="label-hint">(optional)</span></label><input id="title" name="title" maxlength="150" placeholder="e.g. BS Computer Science"></div>
         </div>
-        <div class="field"><label for="document">File <span class="label-hint">(PDF, JPG or PNG, max 5 MB)</span></label><input type="file" id="document" name="document" accept="application/pdf,image/jpeg,image/png,image/webp" required class="<?= has_error('document') ?>"><?= error_for('document') ?></div>
+        <div class="field"><label for="document">File <span class="label-hint">(PDF, JPG or PNG, max 10 MB — photos are resized automatically)</span></label><input type="file" id="document" name="document" accept="application/pdf,image/jpeg,image/png,image/webp" data-resize="2000" required class="<?= has_error('document') ?>"><?= error_for('document') ?></div>
         <button class="btn btn-block" type="submit"><?= icon('upload', 'icon icon-sm') ?> Upload document</button>
     </form>
 </div>
@@ -66,20 +66,22 @@ $field = function (string $name, string $label, string $type = 'text', bool $req
 
 <form method="post" action="<?= e(url('/portal/profile')) ?>" enctype="multipart/form-data" novalidate>
     <?= csrf_field() ?>
-    <input type="hidden" name="selfie" value="">
-    <input type="hidden" name="face_descriptor" value="">
+<?php $oldSelfie = (string) old('selfie', ''); $oldSelfie = str_starts_with($oldSelfie, 'data:image/') ? $oldSelfie : ''; ?>
+    <input type="hidden" name="selfie" value="<?= e($oldSelfie) ?>">
+    <input type="hidden" name="face_descriptor" value="<?= $oldSelfie ? e((string) old('face_descriptor', '')) : '' ?>">
 
     <h2 class="section">Photos</h2>
     <div class="card card-body">
         <div class="grid grid-2">
             <div>
                 <label>Profile picture *</label>
-                <?php if ($editable): ?><input type="file" name="photo" accept="image/jpeg,image/png,image/webp" class="<?= has_error('photo') ?>"><div class="help">A clear, recent photo. JPG/PNG, max 2 MB.</div><?= error_for('photo') ?>
+                <?php if ($editable): ?><input type="file" name="photo" accept="image/jpeg,image/png,image/webp" data-resize="1280" class="<?= has_error('photo') ?>"><div class="help">A clear, recent photo from your gallery or camera. Large photos are resized automatically.</div><?= error_for('photo') ?>
                 <?php else: ?><div class="muted"><?= $e['photo_path'] ? 'Uploaded' : 'Not uploaded' ?></div><?php endif; ?>
             </div>
             <div style="text-align:center">
                 <label>Live selfie *</label>
-                <img id="selfie-preview" class="selfie-preview" alt="" hidden>
+                <img id="selfie-preview" class="selfie-preview" alt=""<?= $oldSelfie ? ' src="' . e($oldSelfie) . '"' : ' hidden' ?>>
+                <?php if ($oldSelfie): ?><div class="small" style="color:var(--green);margin:6px 0"><?= icon('check-circle', 'icon icon-sm') ?> Selfie kept — fix the highlighted fields and submit again</div><?php endif; ?>
                 <?php if ($hasSelfie): ?><div class="small" style="color:var(--green);margin:6px 0"><?= icon('check-circle', 'icon icon-sm') ?> Selfie <?= $e['face_descriptor'] ? 'enrolled' : 'taken (awaiting approval)' ?></div><?php endif; ?>
                 <?php if ($editable): ?><button class="btn btn-sm mt-1" type="button" data-enroll-selfie="selfie-preview"><?= icon('eye', 'icon icon-sm') ?> <?= $hasSelfie ? 'Retake selfie' : 'Take live selfie' ?></button>
                     <div class="help">Uses your camera. Only you, good light, no mask or sunglasses.</div><?= error_for('selfie') ?><?php endif; ?>

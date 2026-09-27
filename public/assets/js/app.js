@@ -357,3 +357,62 @@ document.addEventListener('click', function (e) {
     ta.value = (ta.value.trim() ? ta.value.trim() + '\n' : '') + b.dataset.appendIp;
     b.remove();
 });
+
+// ---- Shrink large phone photos before upload ---------------------------------
+// <input type="file" data-resize="1280">: images larger than ~1 MB or wider than the
+// limit are re-encoded as JPEG in the browser (EXIF rotation applied). PDFs and small
+// images are left alone; on any failure the original file is kept.
+(function () {
+    'use strict';
+    if (typeof DataTransfer === 'undefined' || !HTMLCanvasElement.prototype.toBlob) return;
+
+    function loadImage(file) {
+        if (window.createImageBitmap) {
+            return createImageBitmap(file, { imageOrientation: 'from-image' }).catch(() => createImageBitmap(file));
+        }
+        return new Promise((resolve, reject) => {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+            img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('decode')); };
+            img.src = url;
+        });
+    }
+
+    async function shrink(file, max) {
+        if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return file;
+        const img = await loadImage(file);
+        const w = img.width, h = img.height;
+        if (file.size < 1024 * 1024 && Math.max(w, h) <= max) return file;
+        const scale = Math.min(1, max / Math.max(w, h));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(w * scale);
+        canvas.height = Math.round(h * scale);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.85));
+        if (!blob || blob.size >= file.size) return file;
+        return new File([blob], file.name.replace(/\.(png|webp|jpe?g)$/i, '') + '.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+    }
+
+    document.addEventListener('change', async (e) => {
+        const input = e.target;
+        if (!(input instanceof HTMLInputElement) || input.type !== 'file' || !input.dataset.resize || !input.files || !input.files.length) return;
+        const form = input.form;
+        const buttons = form ? Array.from(form.querySelectorAll('button[type=submit]')) : [];
+        buttons.forEach((b) => { b.disabled = true; });
+        try {
+            const max = parseInt(input.dataset.resize, 10) || 1600;
+            const dt = new DataTransfer();
+            for (const f of Array.from(input.files)) {
+                let out = f;
+                try { out = await shrink(f, max); } catch (err) { out = f; }
+                dt.items.add(out);
+            }
+            input.files = dt.files;
+        } catch (err) { /* keep the original files */ }
+        buttons.forEach((b) => { b.disabled = false; });
+    });
+})();

@@ -34,8 +34,8 @@ $fixed = array_values(array_filter($allowances, fn ($a) => (int) $a['requires_re
         </div>
         <div class="field"><label for="description">What was it for?</label><textarea id="description" name="description" rows="2" required maxlength="500" class="<?= has_error('description') ?>" placeholder="e.g. Doctor visit and medicines / Fuel for client visit to Lahore"><?= e(old('description')) ?></textarea><?= error_for('description') ?></div>
         <div class="field"><label for="receipts">Receipts</label>
-            <input type="file" id="receipts" name="receipts[]" multiple required accept="image/jpeg,image/png,image/webp,application/pdf" class="<?= has_error('receipts') ?>">
-            <div class="help">Take a clear photo of each receipt or attach PDFs — up to <?= \App\Services\AllowanceService::MAX_RECEIPTS ?> files, 5 MB each.</div><?= error_for('receipts') ?></div>
+            <input type="file" id="receipts" name="receipts[]" multiple required data-resize="2000" accept="image/jpeg,image/png,image/webp,application/pdf" class="<?= has_error('receipts') ?>">
+            <div class="help">Take a clear photo of each receipt or attach PDFs — up to <?= \App\Services\AllowanceService::MAX_RECEIPTS ?> files, 10 MB each (photos are resized automatically).</div><?= error_for('receipts') ?></div>
         <button class="btn btn-primary btn-block" type="submit"><?= icon('send', 'icon icon-sm') ?> Submit for approval</button>
     </form>
 </div>

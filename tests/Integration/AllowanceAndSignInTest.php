@@ -242,6 +242,20 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->assertSame('absent', $absent['status']);
     }
 
+    public function testLargeProfilePhotoIsAcceptedAndDownscaled(): void
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'rcpt');
+        $img = imagecreatetruecolor(4000, 3000);
+        for ($i = 0; $i < 4000; $i += 7) {
+            imageline($img, $i, 0, 4000 - $i, 3000, imagecolorallocate($img, $i % 255, ($i * 3) % 255, ($i * 7) % 255));
+        }
+        imagejpeg($img, $tmp, 95);
+        $file = ['name' => 'IMG_2031.jpg', 'type' => 'image/jpeg', 'tmp_name' => $tmp, 'error' => UPLOAD_ERR_OK, 'size' => filesize($tmp)];
+        $name = App::get(\App\Services\UploadService::class)->storeImage($file, 'photos', 'photo', 10240, 1024);
+        [$w, $h] = getimagesize(storage_path('uploads/photos/' . $name));
+        $this->assertSame([1024, 768], [$w, $h]);
+    }
+
     // ------------------------------------------------------------------ allowances
     public function testOnlyAssignedEmployeesCanClaim(): void
     {

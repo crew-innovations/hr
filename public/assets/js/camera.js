@@ -117,6 +117,7 @@
             let state = 'find';          // find -> turn -> straight -> capturing -> done
             let passed = false;          // liveness passed
             let straightFrames = 0;
+            let missed = 0;              // frames without a face (for coaching tips)
 
             const cleanup = () => {
                 closed = true;
@@ -148,15 +149,26 @@
                     return fail('Camera permission was denied. Allow camera access for this site and try again.');
                 }
                 video.srcObject = stream;
-                await new Promise((r) => { if (video.readyState >= 2) r(); else video.onloadeddata = () => r(); });
+                // some phones (iPhone) only deliver frames after an explicit play()
+                try { await video.play(); } catch (e) { /* autoplay attribute still applies */ }
+                const started = await Promise.race([
+                    new Promise((r) => { if (video.readyState >= 2 && video.videoWidth) r(true); else { video.onloadeddata = () => r(true); video.onplaying = () => r(true); } }),
+                    new Promise((r) => setTimeout(() => r(false), 10000)),
+                ]);
+                if (closed) return;
+                if (!started || !video.videoWidth) {
+                    return fail('The camera did not start. Close other apps using the camera, then reload this page and try again. On iPhone use Safari; on Android use Chrome.');
+                }
                 if (!needFace) {
                     setStatus('Look at the camera and take the photo');
                     takeBtn.hidden = false;
                     takeBtn.disabled = false;
                     return;
                 }
-                setStatus('Loading face recognition…');
-                try { await loadModels(); } catch (e) { return fail(e.message); }
+                setStatus('Loading face recognition… (first time can take up to a minute on mobile data)');
+                try {
+                    await Promise.race([loadModels(), new Promise((_, rej) => setTimeout(() => rej(new Error('Face recognition is taking too long to load. Check your internet connection (Wi-Fi is faster) and try again.')), 90000))]);
+                } catch (e) { return fail(e.message); }
                 if (closed) return;
                 modal.querySelector('.cam-steps').hidden = false;
                 step(0);
@@ -214,8 +226,14 @@
                     if (!det) {
                         ring.dataset.ok = '0';
                         straightFrames = 0;
-                        if (state !== 'turn') setStatus('No face found — look at the camera in good light', 'warn');
+                        missed++;
+                        if (state !== 'turn') {
+                            setStatus(missed > 60
+                                ? 'Still no face found. Wipe the camera lens, face a window or light, hold the phone at eye level, remove mask/sunglasses.'
+                                : 'No face found — look at the camera in good light', 'warn');
+                        }
                     } else {
+                        missed = 0;
                         armFallback();
                         const problem = framingProblem(det);
                         const yaw = yawOf(det.landmarks);

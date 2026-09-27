@@ -20,10 +20,14 @@ class UploadService
         'application/octet-stream' => null,
     ];
 
-    /** @param array<string,mixed> $file entry from $_FILES */
-    public function storeImage(array $file, string $directory, string $field = 'photo'): string
+    /**
+     * @param array<string,mixed> $file entry from $_FILES
+     * @param int|null $maxKb size limit (default: app.upload_max_kb)
+     * @param int|null $maxDimension downscale (and fix phone rotation) so the longest side is at most this many pixels
+     */
+    public function storeImage(array $file, string $directory, string $field = 'photo', ?int $maxKb = null, ?int $maxDimension = null): string
     {
-        $this->assertUploaded($file, $field, (int) Config::get('app.upload_max_kb', 2048));
+        $this->assertUploaded($file, $field, $maxKb ?? (int) Config::get('app.upload_max_kb', 2048));
         $mime = $this->mime($file['tmp_name']);
         $ext = strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION));
         if (!isset(self::IMAGE_TYPES[$mime]) || !in_array($ext, ['jpg', 'jpeg', 'png', 'webp'], true)) {
@@ -32,7 +36,51 @@ class UploadService
         if (@getimagesize($file['tmp_name']) === false) {
             throw ValidationException::withMessage($field, 'The file is not a valid image.');
         }
-        return $this->move($file, $directory, self::IMAGE_TYPES[$mime]);
+        if ($maxDimension !== null) {
+            $this->downscale($file['tmp_name'], $mime, $maxDimension);
+            $mime = $this->mime($file['tmp_name']);
+        }
+        return $this->move($file, $directory, self::IMAGE_TYPES[$mime] ?? 'jpg');
+    }
+
+    /** Rewrites a large or rotated phone photo in place as a JPEG no larger than $max px. Leaves the file alone on failure. */
+    private function downscale(string $path, string $mime, int $max): void
+    {
+        if (!function_exists('imagecreatefromstring') || !function_exists('imagejpeg')) {
+            return;
+        }
+        $info = @getimagesize($path);
+        if ($info === false || $info[0] * $info[1] > 50_000_000) {
+            return;
+        }
+        $orientation = 1;
+        if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
+            $exif = @exif_read_data($path);
+            $orientation = (int) ($exif['Orientation'] ?? 1);
+        }
+        if (max($info[0], $info[1]) <= $max && $orientation === 1) {
+            return;
+        }
+        $src = @imagecreatefromstring((string) file_get_contents($path));
+        if ($src === false) {
+            return;
+        }
+        $src = match ($orientation) {
+            3 => imagerotate($src, 180, 0) ?: $src,
+            6 => imagerotate($src, -90, 0) ?: $src,
+            8 => imagerotate($src, 90, 0) ?: $src,
+            default => $src,
+        };
+        $w = imagesx($src);
+        $h = imagesy($src);
+        $scale = min(1, $max / max($w, $h));
+        $dst = imagecreatetruecolor(max(1, (int) round($w * $scale)), max(1, (int) round($h * $scale)));
+        imagefill($dst, 0, 0, imagecolorallocate($dst, 255, 255, 255));
+        imagecopyresampled($dst, $src, 0, 0, 0, 0, imagesx($dst), imagesy($dst), $w, $h);
+        imagejpeg($dst, $path, 85);
+        imagedestroy($src);
+        imagedestroy($dst);
+        clearstatcache(true, $path);
     }
 
     /** @return array{path:string,name:string} */

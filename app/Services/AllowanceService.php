@@ -25,7 +25,7 @@ use App\Support\Period;
 class AllowanceService
 {
     public const RECEIPT_MIMES = ['application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
-    public const MAX_RECEIPT_BYTES = 5 * 1024 * 1024;
+    public const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
     public const MAX_RECEIPTS = 5;
     public const MAX_CLAIM_AGE_DAYS = 90;
 
@@ -203,10 +203,10 @@ class AllowanceService
     private function checkReceipt(array $file): string
     {
         if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
-            throw ValidationException::withMessage('receipts', ($file['error'] ?? null) === UPLOAD_ERR_INI_SIZE ? 'A receipt file is too large (max 5 MB).' : 'A receipt upload failed. Please try again.');
+            throw ValidationException::withMessage('receipts', ($file['error'] ?? null) === UPLOAD_ERR_INI_SIZE ? 'A receipt file is too large (max 10 MB).' : 'A receipt upload failed. Please try again.');
         }
         if ((int) $file['size'] > self::MAX_RECEIPT_BYTES) {
-            throw ValidationException::withMessage('receipts', 'Each receipt may be at most 5 MB.');
+            throw ValidationException::withMessage('receipts', 'Each receipt may be at most 10 MB.');
         }
         if (PHP_SAPI !== 'cli' && !is_uploaded_file($file['tmp_name'])) {
             throw ValidationException::withMessage('receipts', 'Invalid upload.');
