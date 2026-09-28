@@ -51,6 +51,20 @@ month. A `*` on a leave badge in the attendance sheet means part of that leave w
 unpaid because the balance ran out. Use **Adjust** for compensatory leave
 (always with a reason).
 
+### Exception leave (bad weather, personal matters, more than 2 leaves)
+
+* **One person:** Attendance → click the day → **L** (or **HDL** for a half day) → leave type **Exception Leave** →
+  write the reason (e.g. *Bad weather*) → Save.
+* **Everyone, e.g. a bad-weather day:** Attendance → **Bulk update** → Leave → Exception Leave → reason → apply.
+* **Leave request:** Leave Requests → **Approve as exception** → reason.
+
+It is paid and does not reduce the employee's 2-day monthly balance.
+
+### Clearing test data
+
+Settings → **Clear data** (Super Admin): choose *Activity only* (keeps employees) or *Everything* (fresh start),
+type CLEAR and your password. A full backup is saved first (Settings → Backups).
+
 ### Allowance claims (before payroll)
 
 Open **Allowances** (the red number shows pending claims). For each claim open the receipts, then **Approve**

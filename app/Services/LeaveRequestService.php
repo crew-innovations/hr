@@ -201,16 +201,34 @@ class LeaveRequestService
         return $r;
     }
 
-    public function approve(int $requestId, ?int $reviewerId, ?string $note = null): void
+    /**
+     * @param string|null $exceptionReason approve as Exception Leave: paid, NOT taken from the monthly balance
+     *                                      (bad weather, personal matter, extra leave beyond the balance, ...)
+     */
+    public function approve(int $requestId, ?int $reviewerId, ?string $note = null, ?string $exceptionReason = null): void
     {
         $attendance = App::get(AttendanceService::class);
-        App::db()->transaction(function (Database $db) use ($requestId, $reviewerId, $note, $attendance): void {
+        $exceptionTypeId = null;
+        if ($exceptionReason !== null) {
+            $exceptionReason = trim($exceptionReason);
+            if ($exceptionReason === '') {
+                throw ValidationException::withMessage('exception_reason', 'Give the reason for the exception (e.g. bad weather, personal matter).');
+            }
+            $exceptionTypeId = (int) App::db()->fetchValue('SELECT id FROM leave_types WHERE always_paid = 1 AND is_active = 1 ORDER BY sort_order, id LIMIT 1')
+                ?: throw new BusinessRuleException('No active exception leave type exists (Leaves → Leave types).');
+        }
+        App::db()->transaction(function (Database $db) use ($requestId, $reviewerId, $note, $attendance, $exceptionTypeId, $exceptionReason): void {
             $r = $this->load($requestId);
             $employee = $this->employee((int) $r['employee_id']);
             if ($r['kind'] === 'leave') {
                 $status = $r['day_part'] === 'half' ? AttendanceStatus::HALF_DAY_LEAVE : AttendanceStatus::LEAVE;
+                $typeId = $exceptionTypeId ?? (int) $r['leave_type_id'];
+                $remarks = 'Leave request #' . $r['id'] . ' approved' . ($exceptionTypeId ? ' as exception — ' . mb_substr((string) $exceptionReason, 0, 150) : '');
                 foreach ($this->workingDates($employee, $r['start_date'], $r['end_date']) as $date) {
-                    $attendance->mark((int) $r['employee_id'], $date, $status, (int) $r['leave_type_id'], ['remarks' => 'Leave request #' . $r['id'] . ' approved'], 'request', $reviewerId);
+                    $attendance->mark((int) $r['employee_id'], $date, $status, $typeId, ['remarks' => $remarks], 'request', $reviewerId);
+                }
+                if ($exceptionTypeId) {
+                    $note = trim('Approved as exception leave (paid, not from your balance): ' . $exceptionReason . '. ' . (string) $note);
                 }
             }
             // late notice: nothing to write — the sign-in already used (or will use) the notice

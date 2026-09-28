@@ -22,6 +22,7 @@
                 <td class="actions">
                     <?php if ($r['status'] === 'pending' && can('leave_requests.manage')): ?>
                         <form class="inline-form" method="post" action="<?= e(url('/leave-requests/' . $r['id'] . '/approve')) ?>"><?= csrf_field() ?><button class="btn btn-xs btn-success" type="submit"><?= icon('check', 'icon icon-sm') ?> Approve</button></form>
+                        <?php if ($r['kind'] === 'leave'): ?><button class="btn btn-xs" type="button" title="Paid, and does not use the 2-day monthly balance" data-open-dialog="exception-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/approve')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>" data-fill-exception-reason="">Approve as exception</button><?php endif; ?>
                         <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>">Reject</button>
                     <?php endif; ?>
                 </td>
@@ -30,7 +31,21 @@
     </table></div>
     <?php endif; ?>
 </div>
-<div class="alert alert-info mt-3"><?= icon('info') ?><div><b>Approve</b> writes Leave / Half Day Leave into attendance (paid from the balance, remainder unpaid). <b>Reject</b> marks past days without a sign-in as Absent; future days become Absent automatically if the employee doesn't sign in. A rejected late notice turns that day's late sign-in into Half Day Absent.</div></div>
+<div class="alert alert-info mt-3"><?= icon('info') ?><div><b>Approve</b> writes Leave / Half Day Leave into attendance (paid from the balance, remainder unpaid). <b>Reject</b> marks past days without a sign-in as Absent; future days become Absent automatically if the employee doesn't sign in. A rejected late notice turns that day's late sign-in into Half Day Absent. <b>Approve as exception</b> makes the leave paid <i>without</i> using the monthly balance (bad weather, personal matter, extra leave), with a reason.</div></div>
+<dialog class="modal" id="exception-dialog">
+    <form method="post" action="">
+        <?= csrf_field() ?>
+        <input type="hidden" name="as_exception" value="1">
+        <div class="modal-head"><h2>Approve as exception — <span data-text="employee_name"></span></h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
+        <div class="modal-body">
+            <p class="small muted" style="margin-top:0">The leave is <b>paid</b> and does <b>not</b> use the employee's monthly paid-leave balance. Use it for exceptional cases, such as more than 2 leaves needed this month, bad weather or a personal matter.</p>
+            <div class="field"><label for="exception_reason">Reason (shown to the employee and on the attendance record)</label>
+                <input id="exception_reason" name="exception_reason" required maxlength="200" list="exception-reasons-req" placeholder="e.g. Bad weather">
+                <datalist id="exception-reasons-req"><option value="Bad weather"><option value="Personal matter"><option value="Family emergency"><option value="Extra leave approved by management"><option value="Medical — beyond monthly balance"></datalist></div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-success" type="submit">Approve as exception</button></div>
+    </form>
+</dialog>
 <dialog class="modal" id="reject-dialog">
     <form method="post" action="">
         <?= csrf_field() ?>

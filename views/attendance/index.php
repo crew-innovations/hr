@@ -8,7 +8,7 @@ $defaultDate = $period->contains($today) ? $today : $period->start()->format('Y-
 $query = array_filter(['department_id' => $filters['department_id'], 'employee_id' => $filters['employee_id'], 'search' => $filters['search'], 'status' => $filters['status']]);
 $config = [
     'markUrl' => url('/attendance/mark'),
-    'leaveTypes' => array_map(fn ($l) => ['id' => (int) $l['id'], 'name' => $l['name'], 'uses_balance' => (bool) $l['uses_balance']], $leaveTypes),
+    'leaveTypes' => array_map(fn ($l) => ['id' => (int) $l['id'], 'name' => $l['name'], 'uses_balance' => (bool) $l['uses_balance'], 'always_paid' => (bool) $l['always_paid']], $leaveTypes),
     'statuses' => [],
 ];
 foreach (AttendanceStatus::ALL as $st => $m) {
@@ -117,7 +117,7 @@ foreach (AttendanceStatus::ALL as $st => $m) {
                 <?php foreach (AttendanceStatus::ALL as $st => $m): ?><option value="<?= $st ?>"><?= e($m['label']) ?></option><?php endforeach; ?></select>
                 <div class="help">Half Day Absent deducts 0.5 day; Half Day Leave uses 0.5 paid leave. Weekends and holidays are skipped automatically.</div></div>
             <div class="field" data-show-when="status=leave,half_day_leave"><label for="b_lt">Leave type</label><select id="b_lt" name="leave_type_id">
-                <?php foreach ($leaveTypes as $lt): ?><option value="<?= (int) $lt['id'] ?>"><?= e($lt['name']) ?><?= $lt['uses_balance'] ? '' : ' (unpaid)' ?></option><?php endforeach; ?></select></div>
+                <?php foreach ($leaveTypes as $lt): ?><option value="<?= (int) $lt['id'] ?>"><?= e($lt['name']) ?><?= $lt['uses_balance'] || $lt['always_paid'] ? '' : ' (unpaid)' ?></option><?php endforeach; ?></select></div>
             <div class="field"><label>Apply to</label>
                 <label class="check"><input type="radio" name="scope" value="all" checked> All active employees</label>
                 <label class="check mt-1"><input type="radio" name="scope" value="department"> A department</label>
@@ -129,7 +129,7 @@ foreach (AttendanceStatus::ALL as $st => $m) {
                     <?php foreach ($employeeOptions as $o): ?><label class="check" style="margin:4px 0"><input type="checkbox" name="employee_ids[]" value="<?= (int) $o['id'] ?>"> <?= e($o['full_name']) ?> <span class="muted small"><?= e($o['employee_code']) ?></span></label><?php endforeach; ?>
                 </div>
             </div>
-            <div class="field"><label for="b_remarks">Remarks</label><input id="b_remarks" name="remarks" maxlength="255"></div>
+            <div class="field"><label for="b_remarks">Remarks / reason</label><input id="b_remarks" name="remarks" maxlength="255" list="exception-reasons-bulk" placeholder="Required for Exception Leave, e.g. Bad weather"><datalist id="exception-reasons-bulk"><option value="Bad weather"><option value="Personal matter"><option value="Office closed"><option value="Extra leave approved by management"></datalist><div class="help"><b>Exception Leave</b> is paid and does not use the monthly balance — e.g. a bad-weather day for everyone.</div></div>
             <label class="check"><input type="checkbox" name="overwrite" value="1"> Overwrite days that are already marked</label>
         </div>
         <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Apply</button></div>

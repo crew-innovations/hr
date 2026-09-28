@@ -44,6 +44,11 @@ on the payslip and in reports, and separate tests.
 * **Carry forward** (setting, default off): unused balance is added to next month,
   optionally capped. When it is disabled, each month gets exactly the allocation.
 * HR can make a ±0.5-step **adjustment** for a month, with a reason. It is audited.
+* **Exception leave (1.4):** the leave type *Exception Leave (EX)* is **paid** and does **not** use the monthly
+  balance. It is for bad weather, personal matters, or extra leave approved beyond the 2 days. It works for full and half
+  days, from the attendance sheets (also in bulk, e.g. a bad-weather day for everyone) or with *Approve as exception* on a
+  leave request. A reason is always required and is stored in the remarks. HR only; employees cannot request it directly.
+  Example: balance 2.0, two casual leaves plus one exception day → used 2.0, remaining 0, unpaid 0.
 * History is never deleted. The used balance is always derived from attendance records.
 
 ## Salary calculation

@@ -227,13 +227,33 @@
         const sel = pop.querySelector('select');
         cfg.leaveTypes.forEach((lt) => {
             const o = document.createElement('option');
-            o.value = lt.id; o.textContent = lt.name + (lt.uses_balance ? '' : ' (unpaid)');
+            o.value = lt.id; o.textContent = lt.name + (lt.always_paid ? '' : (lt.uses_balance ? '' : ' (unpaid)'));
+            o.dataset.exception = lt.always_paid ? '1' : '';
             if (String(lt.id) === cell.dataset.leaveType) o.selected = true;
             sel.appendChild(o);
         });
+        // exception leave (paid, not from the balance) needs a reason
+        const remarks = pop.querySelector('input');
+        remarks.setAttribute('list', 'exception-reasons');
+        const syncReason = () => {
+            const ex = !pop.querySelector('.lt').classList.contains('hidden') && sel.selectedOptions[0] && sel.selectedOptions[0].dataset.exception === '1';
+            remarks.placeholder = ex ? 'Reason (required) — e.g. Bad weather' : 'Remarks (optional)';
+            remarks.classList.toggle('is-invalid', ex && !remarks.value.trim());
+        };
+        sel.addEventListener('change', syncReason);
+        remarks.addEventListener('input', syncReason);
+        opts.addEventListener('click', () => setTimeout(syncReason));
+        if (!document.getElementById('exception-reasons')) {
+            const dl = document.createElement('datalist');
+            dl.id = 'exception-reasons';
+            ['Bad weather', 'Personal matter', 'Family emergency', 'Extra leave approved by management', 'Medical — beyond monthly balance']
+                .forEach((r) => { const o = document.createElement('option'); o.value = r; dl.appendChild(o); });
+            document.body.appendChild(dl);
+        }
         if (current && cfg.statuses[current] && cfg.statuses[current].leave) pop.querySelector('.lt').classList.remove('hidden');
         if (current) pop.querySelector('.hint').textContent = cfg.statuses[current].hint;
         pop.querySelector('input').value = cell.dataset.remarks || '';
+        syncReason();
 
         const save = async (status) => {
             try {

@@ -18,7 +18,8 @@ final class LeaveBalanceResolver
 {
     /**
      * @param int $availableHalves paid leave available for the month (allocation + carry + adjustment)
-     * @param list<array{id:int|string,date:string,status:string,uses_balance?:bool|int|null}> $records
+     * @param list<array{id:int|string,date:string,status:string,uses_balance?:bool|int|null,always_paid?:bool|int|null}> $records
+     *        always_paid = exception leave: paid in full and not counted against the balance
      * @return array{records:array<int|string,array{paid:int,unpaid:int}>,used:int,remaining:int,unpaid:int}
      */
     public static function resolve(int $availableHalves, array $records): array
@@ -32,6 +33,12 @@ final class LeaveBalanceResolver
             $meta = AttendanceStatus::meta($record['status']);
             $paid = 0;
             $unpaid = $meta['unpaidHalves'];
+            if ($meta['leaveHalves'] > 0 && !empty($record['always_paid'])) {
+                // exception leave: fully paid, never touches the monthly balance
+                $out[$record['id']] = ['paid' => $meta['leaveHalves'], 'unpaid' => $unpaid];
+                $unpaidTotal += $unpaid;
+                continue;
+            }
             if ($meta['leaveHalves'] > 0) {
                 $usesBalance = !array_key_exists('uses_balance', $record) || $record['uses_balance'] === null || (bool) $record['uses_balance'];
                 if ($usesBalance) {

@@ -74,8 +74,10 @@ class LeaveService
     public function usedHalves(int $employeeId, Period $period): int
     {
         $sum = App::db()->fetchValue(
-            'SELECT COALESCE(SUM(paid_leave_days), 0) FROM attendance_records
-             WHERE employee_id = :e AND attendance_date BETWEEN :s AND :t',
+            // exception leave (always_paid) is paid but never counts against the balance
+            'SELECT COALESCE(SUM(CASE WHEN COALESCE(lt.always_paid, 0) = 1 THEN 0 ELSE a.paid_leave_days END), 0)
+             FROM attendance_records a LEFT JOIN leave_types lt ON lt.id = a.leave_type_id
+             WHERE a.employee_id = :e AND a.attendance_date BETWEEN :s AND :t',
             ['e' => $employeeId, 's' => $period->start()->format('Y-m-d'), 't' => $period->end()->format('Y-m-d')]
         );
         return Days::toHalves((string) $sum);
@@ -89,7 +91,7 @@ class LeaveService
         $db = App::db();
         $available = $this->availableHalves($employeeId, $period);
         $records = $db->fetchAll(
-            'SELECT a.id, a.attendance_date AS date, a.status, a.paid_leave_days, a.unpaid_days, lt.uses_balance
+            'SELECT a.id, a.attendance_date AS date, a.status, a.paid_leave_days, a.unpaid_days, lt.uses_balance, lt.always_paid
              FROM attendance_records a LEFT JOIN leave_types lt ON lt.id = a.leave_type_id
              WHERE a.employee_id = :e AND a.attendance_date BETWEEN :s AND :t',
             ['e' => $employeeId, 's' => $period->start()->format('Y-m-d'), 't' => $period->end()->format('Y-m-d')]
@@ -176,9 +178,10 @@ class LeaveService
         }
         $usage = [];
         foreach ($db->fetchAll(
-            "SELECT employee_id, SUM(paid_leave_days) AS paid,
-                    SUM(CASE WHEN status IN ('leave','half_day_leave','unpaid_leave') THEN unpaid_days ELSE 0 END) AS unpaid
-             FROM attendance_records WHERE attendance_date BETWEEN :s AND :t AND employee_id IN $in GROUP BY employee_id",
+            "SELECT a.employee_id, SUM(CASE WHEN COALESCE(lt.always_paid, 0) = 1 THEN 0 ELSE a.paid_leave_days END) AS paid,
+                    SUM(CASE WHEN a.status IN ('leave','half_day_leave','unpaid_leave') THEN a.unpaid_days ELSE 0 END) AS unpaid
+             FROM attendance_records a LEFT JOIN leave_types lt ON lt.id = a.leave_type_id
+             WHERE a.attendance_date BETWEEN :s AND :t AND a.employee_id IN $in GROUP BY a.employee_id",
             $params + ['s' => $period->start()->format('Y-m-d'), 't' => $period->end()->format('Y-m-d')]
         ) as $row) {
             $usage[(int) $row['employee_id']] = $row;

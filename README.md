@@ -55,6 +55,7 @@ built as a standalone **PHP + MySQL** application for ordinary shared hosting
 | [docs/BUSINESS_RULES.md](docs/BUSINESS_RULES.md) | Exact payroll, leave, half-day and advance rules with worked examples |
 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Monthly workflow for the HR team |
 | [docs/UPGRADE_1.1.md](docs/UPGRADE_1.1.md) | Upgrading the live site to 1.1 (sign-in, employee app, leave requests) |
+| [docs/UPGRADE_1.4.md](docs/UPGRADE_1.4.md) | 1.4: exception leave (paid, not from balance) and Clear data |
 | [docs/UPGRADE_1.3.md](docs/UPGRADE_1.3.md) | Upgrading to 1.3 (simple add-employee, locked step-by-step onboarding, compressed files, faster face sign-in) |
 | [docs/UPGRADE_1.2.md](docs/UPGRADE_1.2.md) | Upgrading to 1.2 (sign-out, 08:50 opening, liveness, allowances, Slack, full backups) |
 | [docs/API.md](docs/API.md) | Attendance / biometric API |

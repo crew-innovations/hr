@@ -77,6 +77,12 @@ class AttendanceService
         }
 
         $existing = $db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employeeId, 'd' => $date]);
+        if ($leaveTypeId !== null && (int) $db->fetchValue('SELECT always_paid FROM leave_types WHERE id = :id', ['id' => $leaveTypeId]) === 1) {
+            $reason = trim((string) (array_key_exists('remarks', $extra) ? $extra['remarks'] : ($existing['remarks'] ?? '')));
+            if ($reason === '') {
+                throw new BusinessRuleException("Exception leave for {$employee['full_name']} on " . format_date($date) . ' needs a reason in the remarks (e.g. bad weather, personal matter).');
+            }
+        }
         $data = [
             'status' => $status,
             'leave_type_id' => $leaveTypeId,
@@ -238,7 +244,7 @@ class AttendanceService
 
     public function unpaidLeaveTypeId(): ?int
     {
-        $id = App::db()->fetchValue('SELECT id FROM leave_types WHERE is_active = 1 AND uses_balance = 0 ORDER BY sort_order, id LIMIT 1');
+        $id = App::db()->fetchValue('SELECT id FROM leave_types WHERE is_active = 1 AND uses_balance = 0 AND always_paid = 0 ORDER BY sort_order, id LIMIT 1');
         return $id ? (int) $id : null;
     }
 

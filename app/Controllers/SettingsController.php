@@ -228,6 +228,35 @@ final class SettingsController extends Controller
         return $this->redirect('/settings/integrations', 'Test message sent to ' . implode(' and ', $sent) . '.');
     }
 
+    private function assertSuperAdmin(): void
+    {
+        if (!App::auth()->isSuperAdmin()) {
+            throw new HttpException(403, 'Only a Super Admin can clear data.');
+        }
+    }
+
+    public function data(Request $request): Response
+    {
+        $this->assertSuperAdmin();
+        return $this->view('settings/data', ['title' => 'Clear data', 'counts' => App::get(\App\Services\DataResetService::class)->counts()]);
+    }
+
+    public function clearData(Request $request): Response
+    {
+        $this->assertSuperAdmin();
+        $data = $this->validate($request, ['mode' => 'required|in:activity,everything', 'confirm' => 'required', 'password' => 'required']);
+        if (trim((string) $data['confirm']) !== 'CLEAR') {
+            throw new ValidationException(['confirm' => 'Type CLEAR in capital letters to confirm.']);
+        }
+        $hash = (string) $this->db()->fetchValue('SELECT password_hash FROM users WHERE id = :id', ['id' => $this->userId()]);
+        if (!password_verify((string) $data['password'], $hash)) {
+            App::audit()->log('system.data_clear_denied', 'system', null, 'Clear data refused: wrong password');
+            throw new ValidationException(['password' => 'Your password is not correct.']);
+        }
+        $result = App::get(\App\Services\DataResetService::class)->clear((string) $data['mode'], (bool) $request->input('clear_audit'), (int) $this->userId());
+        return $this->redirect('/settings/data', 'Data cleared. A full backup was saved first (' . $result['backup'] . ' in Settings → Backups) in case you need anything back.');
+    }
+
     public function backups(Request $request): Response
     {
         return $this->view('settings/backups', ['title' => 'Backups', 'backups' => App::get(BackupService::class)->list()]);

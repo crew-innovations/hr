@@ -61,7 +61,7 @@ final class AttendanceController extends Controller
 
     private function leaveTypes(): array
     {
-        return $this->db()->fetchAll('SELECT id, name, code, uses_balance FROM leave_types WHERE is_active = 1 ORDER BY sort_order, name');
+        return $this->db()->fetchAll('SELECT id, name, code, uses_balance, always_paid FROM leave_types WHERE is_active = 1 ORDER BY sort_order, name');
     }
 
     /** AJAX: mark or clear one cell. */

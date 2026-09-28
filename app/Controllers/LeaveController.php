@@ -70,6 +70,10 @@ final class LeaveController extends Controller
         $data = $this->validate($request, ['name' => 'required|max:100', 'code' => 'required|max:20|alpha_dash', 'uses_balance' => 'boolean', 'is_active' => 'boolean', 'sort_order' => 'nullable|int',
             'requestable' => 'boolean', 'min_notice_hours' => 'nullable|int|min_value:0|max_value:720', 'backdate_days' => 'nullable|int|min_value:0|max_value:60']);
         $data['backdate_days'] = (int) ($data['backdate_days'] ?? 0);
+        // pay: balance (paid from the monthly balance) | exception (always paid, balance untouched) | unpaid
+        $pay = in_array($request->input('pay'), ['balance', 'exception', 'unpaid'], true) ? $request->input('pay') : ($data['uses_balance'] ? 'balance' : 'unpaid');
+        $data['uses_balance'] = $pay === 'balance' ? 1 : 0;
+        $data['always_paid'] = $pay === 'exception' ? 1 : 0;
         $data['code'] = strtoupper($data['code']);
         $data['sort_order'] = (int) ($data['sort_order'] ?? 0);
         if ($this->db()->fetchValue('SELECT id FROM leave_types WHERE code = :c' . ($ignoreId ? ' AND id <> :id' : ''), ['c' => $data['code']] + ($ignoreId ? ['id' => $ignoreId] : []))) {
@@ -90,7 +94,7 @@ final class LeaveController extends Controller
     {
         $type = $this->findOrFail('SELECT * FROM leave_types WHERE id = :id', ['id' => $this->intParam($id)]);
         $data = $this->typeData($request, (int) $type['id']);
-        if ((int) $type['uses_balance'] !== (int) $data['uses_balance'] && (int) $this->db()->fetchValue('SELECT COUNT(*) FROM attendance_records WHERE leave_type_id = :id', ['id' => $type['id']]) > 0) {
+        if (((int) $type['uses_balance'] !== (int) $data['uses_balance'] || (int) $type['always_paid'] !== (int) $data['always_paid']) && (int) $this->db()->fetchValue('SELECT COUNT(*) FROM attendance_records WHERE leave_type_id = :id', ['id' => $type['id']]) > 0) {
             throw new ValidationException(['uses_balance' => 'This leave type is already used in attendance; create a new type instead of changing whether it is paid.']);
         }
         $this->db()->update('leave_types', $data, ['id' => $type['id']]);
