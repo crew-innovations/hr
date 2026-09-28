@@ -47,6 +47,7 @@ chmod -R u+rwX,go-rwx "$APP/storage"
 rm -rf "$TMP" ~/crew-hr-release.zip
 cd "$APP"
 if [ -f .env ] && [ -f storage/installed.lock ]; then
+    php bin/console backup     # safety copy before any database change
     php bin/console migrate
 else
     echo "First deployment: open https://<your-subdomain>/install to finish setup."
