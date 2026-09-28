@@ -169,19 +169,67 @@ final class Request
         return $this->cookies[$name] ?? null;
     }
 
-    public function ip(): string
+    private static function isPublicIp(string $ip): bool
     {
-        // Only trust proxy headers when explicitly configured (shared hosts behind a known proxy/CDN)
-        if (Env::get('TRUST_PROXY', false)) {
-            $forwarded = $this->server['HTTP_X_FORWARDED_FOR'] ?? '';
-            if ($forwarded !== '') {
-                $first = trim(explode(',', $forwarded)[0]);
-                if (filter_var($first, FILTER_VALIDATE_IP)) {
-                    return $first;
-                }
+        return (bool) filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
+    }
+
+    /**
+     * Forwarding headers are only believed when the request reaches PHP through a proxy we trust:
+     * TRUST_PROXY=true in .env, or the direct peer is a private/loopback address (the host's own
+     * internal front server, as on many shared hosts). A visitor on the internet can never be a
+     * private address, so they cannot use this to fake their IP.
+     */
+    public function viaTrustedProxy(): bool
+    {
+        $remote = (string) ($this->server['REMOTE_ADDR'] ?? '');
+        return (bool) Env::get('TRUST_PROXY', false) || ($remote !== '' && filter_var($remote, FILTER_VALIDATE_IP) && !self::isPublicIp($remote));
+    }
+
+    /** Right-most public address in X-Forwarded-For (the one written by the proxy itself; left entries can be forged). */
+    public function forwardedClientIp(): ?string
+    {
+        $list = array_reverse(array_map('trim', explode(',', (string) ($this->server['HTTP_X_FORWARDED_FOR'] ?? ''))));
+        foreach ($list as $candidate) {
+            if (self::isPublicIp($candidate)) {
+                return $candidate;
             }
         }
-        return (string) ($this->server['REMOTE_ADDR'] ?? '0.0.0.0');
+        $real = trim((string) ($this->server['HTTP_X_REAL_IP'] ?? ''));
+        return self::isPublicIp($real) ? $real : null;
+    }
+
+    public function ip(): string
+    {
+        $remote = (string) ($this->server['REMOTE_ADDR'] ?? '0.0.0.0');
+        if ($this->viaTrustedProxy()) {
+            return $this->forwardedClientIp() ?? $remote;
+        }
+        return $remote;
+    }
+
+    /**
+     * True when the site appears to sit behind a CDN/proxy we do not trust: the direct peer is a
+     * public address but the forwarding headers name a different client. Hostinger's own servers
+     * add X-Forwarded-For / X-Real-IP with the same address, which is not a problem.
+     *
+     * @return array{warning:bool,remote:string,forwarded_for:string,real_ip:string,cf_ip:string,detected:string}
+     */
+    public function proxyDiagnostics(): array
+    {
+        $remote = (string) ($this->server['REMOTE_ADDR'] ?? '');
+        $cf = trim((string) ($this->server['HTTP_CF_CONNECTING_IP'] ?? ''));
+        $other = $this->forwardedClientIp();
+        $warning = !$this->viaTrustedProxy() && self::isPublicIp($remote)
+            && (($cf !== '' && $cf !== $remote) || ($other !== null && $other !== $remote));
+        return [
+            'warning' => $warning,
+            'remote' => $remote,
+            'forwarded_for' => (string) ($this->server['HTTP_X_FORWARDED_FOR'] ?? ''),
+            'real_ip' => (string) ($this->server['HTTP_X_REAL_IP'] ?? ''),
+            'cf_ip' => $cf,
+            'detected' => $this->ip(),
+        ];
     }
 
     public function userAgent(): string
@@ -206,7 +254,7 @@ final class Request
         if (!empty($this->server['HTTPS']) && $this->server['HTTPS'] !== 'off') {
             return true;
         }
-        return Env::get('TRUST_PROXY', false) && ($this->server['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+        return $this->viaTrustedProxy() && ($this->server['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
     }
 
     public function rawBody(): string

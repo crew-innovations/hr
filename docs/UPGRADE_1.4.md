@@ -26,3 +26,10 @@ The official CREW INNOVATIONS logo replaces the placeholder "C" mark everywhere:
 app header, home-screen app icon, sign-in page, installer and payslips.
 If an older logo was uploaded under **Settings → Company**, remove it there (or upload the new one), because an
 uploaded logo takes priority on the sign-in page and payslips.
+
+## 1.4.3 — office Wi-Fi IP detection
+* The *"This site is behind a CDN / proxy"* warning on Settings → Attendance sign-in no longer appears just because
+  Hostinger adds forwarding headers. It only appears when a proxy really reports a different visitor address.
+* When the host's own internal front server relays requests, the employee's real address is taken from the address
+  that server adds (which a phone cannot fake). Forged headers from a phone are ignored.
+* A **Connection details** section on that page shows what the server sees, for troubleshooting.

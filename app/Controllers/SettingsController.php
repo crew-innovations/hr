@@ -58,7 +58,8 @@ final class SettingsController extends Controller
             'passwordSet' => $settings->isStored('smtp_password') || (string) \App\Core\Env::get('MAIL_PASSWORD', '') !== '',
             'secretSet' => array_map(fn ($k) => $settings->isStored($k), array_combine(array_keys($definitions), array_keys($definitions))),
             'currentIp' => $request->ip(),
-            'behindProxy' => !\App\Core\Env::get('TRUST_PROXY', false) && ($request->header('X-Forwarded-For') || $request->header('CF-Connecting-IP') || $request->header('X-Real-IP')),
+            'proxy' => $request->proxyDiagnostics(),
+            'behindProxy' => $request->proxyDiagnostics()['warning'],
         ]);
     }
 

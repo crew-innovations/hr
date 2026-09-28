@@ -11,12 +11,15 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
                 <div class="alert alert-info"><?= icon('info') ?><div>Changes apply to payrolls calculated from now on. Finalized payrolls keep the settings they were calculated with; open payrolls are flagged for recalculation.</div></div>
             <?php endif; ?>
             <?php if ($group === 'sign_in' && $behindProxy): ?>
-                <div class="alert alert-error"><?= icon('alert') ?><div><b>This site is behind a CDN / proxy</b>, so the address above is the CDN's, not your office's. The office Wi-Fi check will not work reliably.
-                    In Hostinger go to <b>Performance → CDN</b> for hr.crewinnovations.tech and turn the CDN <b>off</b>, then reload this page.</div></div>
+                <div class="alert alert-error"><?= icon('alert') ?><div><b>A CDN or proxy seems to be in front of this site</b>: it reports a different visitor address (<code><?= e($proxy['forwarded_for'] ?: $proxy['cf_ip']) ?></code>) from the one the server sees (<code><?= e($proxy['remote']) ?></code>).
+                    In Hostinger go to <b>Performance → CDN</b> for hr.crewinnovations.tech, make sure it is <b>off</b>, wait 10 minutes and reload this page. If you just turned it off, it can take a few minutes to take effect.</div></div>
             <?php endif; ?>
             <?php if ($group === 'sign_in'): ?>
                 <div class="alert alert-info"><?= icon('info') ?><div style="flex:1"><b>Your current IP address is <code><?= e($currentIp) ?></code>.</b> Open this page on a device connected to the <b>office Wi-Fi</b> and add the IP shown here. Home and mobile-data connections will then be refused.
-                    <?php if (!App\Support\IpMatcher::matches($currentIp, App\Support\IpMatcher::parseList((string) setting('office_ips')))): ?><br><button class="btn btn-xs mt-1" type="button" data-append-ip="<?= e($currentIp) ?>">Add <?= e($currentIp) ?> to the list</button><?php endif; ?></div></div>
+                    <?php if (!App\Support\IpMatcher::matches($currentIp, App\Support\IpMatcher::parseList((string) setting('office_ips')))): ?><br><button class="btn btn-xs mt-1" type="button" data-append-ip="<?= e($currentIp) ?>">Add <?= e($currentIp) ?> to the list</button><?php else: ?><br><span class="badge badge-green mt-1">✓ This network is already in the list</span><?php endif; ?>
+                    <details class="small mt-1"><summary>Connection details (for troubleshooting)</summary>
+                        Server sees: <code><?= e($proxy['remote']) ?></code> · X-Forwarded-For: <code><?= e($proxy['forwarded_for'] ?: '—') ?></code> · X-Real-IP: <code><?= e($proxy['real_ip'] ?: '—') ?></code><?= $proxy['cf_ip'] ? ' · CF: <code>' . e($proxy['cf_ip']) . '</code>' : '' ?> · Used for sign-in: <b><code><?= e($proxy['detected']) ?></code></b>
+                    </details></div></div>
             <?php endif; ?>
             <?php if ($group === 'integrations'): ?>
                 <div class="alert alert-info"><?= icon('info') ?><div><b>Connect Slack in 2 minutes:</b> in Slack open <b>Apps → Incoming Webhooks</b> (or create an app at api.slack.com/apps → Incoming Webhooks), choose a channel such as <b>#attendance</b> and paste the webhook URL below.
