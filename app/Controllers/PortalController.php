@@ -114,6 +114,9 @@ final class PortalController extends Controller
         if (!is_string($expected) || $given === '' || !hash_equals($expected, $given)) {
             return $this->json(['ok' => false, 'message' => 'This screen has expired. Please try again.', 'nonce' => $next, 'reload' => true], 409);
         }
+        if (!\App\Services\PortalAppGate::allows($request->input('app_mode'))) {
+            return $this->json(['ok' => false, 'message' => 'Please open the installed Crew app to sign in. Signing in from a browser tab is not allowed.', 'nonce' => $next], 409);
+        }
         $liveness = $request->input('liveness');
         try {
             $result = App::get(WebAttendanceService::class)->punch(

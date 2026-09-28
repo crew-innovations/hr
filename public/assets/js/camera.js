@@ -451,6 +451,7 @@
             if (r.liveness !== null && r.liveness !== undefined) body.append('liveness', r.liveness ? '1' : '0');
             if (r.challenge) body.append('challenge', r.challenge);
             body.append('punch_nonce', btn.dataset.nonce || '');
+            body.append('app_mode', window.crewIsInstalledApp && window.crewIsInstalledApp() ? '1' : '0');
             body.append('_token', (document.querySelector('meta[name="csrf-token"]') || {}).content || '');
             const res = await fetch(btn.dataset.url, { method: 'POST', body, credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
             const json = await res.json().catch(() => ({}));

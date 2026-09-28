@@ -412,17 +412,42 @@ class WebAttendanceService
     }
 
     /** Deletes sign-in selfies older than the retention period (minimum 180 days). Records stay. */
+    /**
+     * Permanently deletes sign-in / sign-out photos to save storage (no trash: the files are unlinked).
+     * The sign-in log rows (who, when, IP, face-match score, liveness) and attendance records are kept,
+     * and so are the employees' enrolled face photos.
+     *  - selfie_retention_days = 0 (default): photos of earlier days are removed straight away, and today's
+     *    once everyone who signed in has signed out after office hours (or 3 hours after office end at the latest).
+     *  - N > 0: photos older than N days are removed.
+     */
     public function pruneSelfies(?DateTimeImmutable $now = null): int
     {
         $now ??= new DateTimeImmutable();
-        $days = max(180, $this->settings()->int('selfie_retention_days', 180));
-        $cutoff = $now->modify("-$days days")->format('Y-m-d H:i:s');
-        $rows = App::db()->fetchAll('SELECT id, selfie_path FROM attendance_punches WHERE selfie_path IS NOT NULL AND punched_at < :c LIMIT 2000', ['c' => $cutoff]);
+        $days = max(0, $this->settings()->int('selfie_retention_days', 0));
+        if ($days > 0) {
+            $cutoff = $now->modify("-$days days");
+        } else {
+            $today = $now->format('Y-m-d');
+            $cutoff = new DateTimeImmutable($today . ' 00:00:00');
+            $end = $this->time($today, 'work_end_time', '18:00');
+            if ($now >= $end) {
+                $stillIn = (int) App::db()->fetchValue(
+                    'SELECT COUNT(*) FROM attendance_records WHERE attendance_date = :d AND check_in IS NOT NULL AND check_out IS NULL', ['d' => $today]);
+                if ($stillIn === 0 || $now >= $end->modify('+3 hours')) {
+                    $cutoff = $now;
+                }
+            }
+        }
+        $rows = App::db()->fetchAll(
+            'SELECT id, selfie_path FROM attendance_punches WHERE selfie_path IS NOT NULL AND punched_at < :c ORDER BY id LIMIT 5000',
+            ['c' => $cutoff->format('Y-m-d H:i:s')]
+        );
         $storage = App::get(SelfieStorage::class);
+        $keep = array_flip(array_filter(array_merge(...array_map('array_values', App::db()->fetchAll('SELECT face_selfie_path, pending_face_selfie_path FROM employees')) ?: [[]])));
         foreach ($rows as $row) {
-            $path = $storage->path($row['selfie_path']);
-            if ($path) {
-                @unlink($path);
+            $path = isset($keep[$row['selfie_path']]) ? null : $storage->path($row['selfie_path']);
+            if ($path !== null) {
+                @unlink($path); // permanent delete
             }
             App::db()->update('attendance_punches', ['selfie_path' => null], ['id' => $row['id']]);
         }

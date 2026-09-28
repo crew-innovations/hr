@@ -177,17 +177,74 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->assertSame('U04ABC123', $rows[1]['recipient']);
     }
 
-    public function testSelfiesAreKeptAtLeast180DaysAndRecordsForever(): void
+    private function selfieFile(int $punchId): ?string
     {
-        $id = $this->enrolled();
-        $this->punch($id, '2026-03-02 08:55:00');
-        $this->punch($id, '2026-09-28 08:55:00');
-        App::settings()->set('selfie_retention_days', '30'); // below the minimum: 180 applies
+        $rel = $this->db->fetchValue('SELECT selfie_path FROM attendance_punches WHERE id = :id', ['id' => $punchId]);
+        return $rel ? App::get(\App\Services\SelfieStorage::class)->path((string) $rel) : null;
+    }
+
+    private function lastPunchId(): int
+    {
+        return (int) $this->db->fetchValue('SELECT MAX(id) FROM attendance_punches');
+    }
+
+    public function testSignInPhotosAreDeletedPermanentlyOnceEveryoneHasSignedOut(): void
+    {
+        $a = $this->enrolled('Ali Raza');
+        $b = $this->enrolled('Bilal Khan');
+        $this->punch($a, '2026-09-25 08:55:00');
+        $old = $this->selfieFile($this->lastPunchId());
+        $this->punch($a, '2026-09-28 08:55:00');
+        $aIn = $this->lastPunchId();
+        $this->punch($b, '2026-09-28 08:58:00');
+        $bIn = $this->lastPunchId();
+        // b's sign-in photo is also b's enrolled face photo: the file must survive
+        $this->db->update('employees', ['face_selfie_path' => $this->db->fetchValue('SELECT selfie_path FROM attendance_punches WHERE id = :id', ['id' => $bIn])], ['id' => $b]);
+        $aFile = $this->selfieFile($aIn);
+        $bFile = $this->selfieFile($bIn);
+        $this->assertFileExists($old);
+        $this->assertFileExists($aFile);
+
+        $this->assertSame('0', (string) App::settings()->get('selfie_retention_days'));
         $service = App::get(WebAttendanceService::class);
-        $this->assertSame(0, $service->pruneSelfies(new DateTimeImmutable('2026-08-20 00:00:00')));
-        $this->assertSame(1, $service->pruneSelfies(new DateTimeImmutable('2026-10-01 00:00:00')));
-        $this->assertSame(1, (int) $this->db->fetchValue('SELECT COUNT(*) FROM attendance_punches WHERE selfie_path IS NULL'));
-        $this->assertSame(2, (int) $this->db->fetchValue('SELECT COUNT(*) FROM attendance_records WHERE employee_id = :e', ['e' => $id]));
+        // during the day only earlier days' photos go
+        $this->assertSame(1, $service->pruneSelfies(new DateTimeImmutable('2026-09-28 12:00:00')));
+        $this->assertFileDoesNotExist($old);
+        $this->assertFileExists($aFile);
+
+        $this->punch($a, '2026-09-28 18:05:00', 'out');
+        // b has not signed out yet: nothing from today is deleted
+        $this->assertSame(0, $service->pruneSelfies(new DateTimeImmutable('2026-09-28 18:10:00')));
+
+        $this->punch($b, '2026-09-28 18:20:00', 'out');
+        $this->assertSame(4, $service->pruneSelfies(new DateTimeImmutable('2026-09-28 18:25:00')));
+        $this->assertFileDoesNotExist($aFile);
+        $this->assertFileExists($bFile, 'an enrolled face photo is never deleted');
+
+        // the sign-in log and attendance stay
+        $this->assertSame(5, (int) $this->db->fetchValue('SELECT COUNT(*) FROM attendance_punches'));
+        $this->assertSame(0, (int) $this->db->fetchValue('SELECT COUNT(*) FROM attendance_punches WHERE selfie_path IS NOT NULL'));
+        $this->assertSame(3, (int) $this->db->fetchValue('SELECT COUNT(*) FROM attendance_records WHERE employee_id IN (:a, :b)', ['a' => $a, 'b' => $b]));
+        $this->assertSame(0, (int) $this->db->fetchValue("SELECT COUNT(*) FROM attendance_punches WHERE face_distance IS NULL AND ip_address <> 'manual'"));
+    }
+
+    public function testTodaysPhotosGoThreeHoursAfterOfficeEndEvenIfSomeoneForgotToSignOut(): void
+    {
+        $a = $this->enrolled();
+        $this->punch($a, '2026-09-28 08:55:00');
+        $service = App::get(WebAttendanceService::class);
+        $this->assertSame(0, $service->pruneSelfies(new DateTimeImmutable('2026-09-28 20:00:00')));
+        $this->assertSame(1, $service->pruneSelfies(new DateTimeImmutable('2026-09-28 21:05:00')));
+    }
+
+    public function testRetentionDaysKeepPhotosForThatLong(): void
+    {
+        $a = $this->enrolled();
+        $this->punch($a, '2026-09-25 08:55:00');
+        App::settings()->set('selfie_retention_days', '7');
+        $service = App::get(WebAttendanceService::class);
+        $this->assertSame(0, $service->pruneSelfies(new DateTimeImmutable('2026-09-30 23:00:00')));
+        $this->assertSame(1, $service->pruneSelfies(new DateTimeImmutable('2026-10-03 09:00:00')));
     }
 
     // ------------------------------------------------------------------ manual entry by HR

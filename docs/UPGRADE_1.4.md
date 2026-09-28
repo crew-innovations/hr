@@ -10,7 +10,7 @@
   (keeps employees) or everything (fresh start). Settings, admin logins, departments, leave types and holidays are kept.
   A full backup is taken first.
 
-Upgrade the same way as before: upload `crew-hr-1.4.2.zip` to `public_html`, extract and overwrite, then open the site.
+Upgrade the same way as before: upload `crew-hr-1.4.4.zip` to `public_html`, extract and overwrite, then open the site.
 The database update runs automatically. If automatic deployment from GitHub is set up, nothing needs to be uploaded.
 
 ## Fixed in 1.4.1
@@ -33,3 +33,16 @@ uploaded logo takes priority on the sign-in page and payslips.
 * When the host's own internal front server relays requests, the employee's real address is taken from the address
   that server adds (which a phone cannot fake). Forged headers from a phone are ignored.
 * A **Connection details** section on that page shows what the server sees, for troubleshooting.
+
+## 1.4.4 — storage clean-up, employee app, new sign-in page
+* **Sign-in photos are deleted automatically.** The live selfie photos taken at sign-in and sign-out are deleted
+  permanently (not moved to a trash) once everyone has signed out for the day, or 3 hours after office end if someone
+  forgot. Earlier days' photos are removed too. The sign-in log (who, time, IP address, face match) and attendance are
+  always kept; the log shows *Photo deleted* instead of the picture. Each employee's enrolled profile face photo is kept.
+  To keep photos for a while instead, set **Settings → Attendance sign-in → Delete sign-in photos after (days)**.
+* **Employees must use the installed app.** An employee who opens the portal in a normal browser tab sees an
+  *Install the Crew app* screen with steps for their phone (Android, iPhone, or a link opened inside WhatsApp and
+  similar apps) and cannot continue there. Sign-in for attendance is only accepted from the installed app. HR and admin
+  accounts are not affected. Turn it off under **Settings → Employee portal** if ever needed.
+* **New sign-in page.** A neutral team-workspace page that no longer describes the system (no mention of HR,
+  attendance or payroll), with a hidden trap that blocks automated sign-in bots. The app is now named **Crew**.

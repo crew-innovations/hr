@@ -1,6 +1,6 @@
 <div class="page-head">
     <div><div class="breadcrumb"><a href="<?= e(url('/attendance')) ?>">Attendance</a> / Sign-in log</div><h1>Sign-in log</h1>
-        <p>Every portal sign-in and sign-out attempt, with the live selfie, IP address and face-match score. Entries made by HR are marked <b>Manual (HR)</b>.</p></div>
+        <p>Every portal sign-in and sign-out attempt, with the IP address and face-match score. Live selfie photos are deleted automatically once everyone has signed out (see Settings); the records stay. Entries made by HR are marked <b>Manual (HR)</b>.</p></div>
     <?php if (can('attendance.edit')): ?><div class="page-actions"><button class="btn btn-primary" type="button" data-open-dialog="manual-dialog"><?= icon('plus', 'icon icon-sm') ?> Add attendance manually</button></div><?php endif; ?>
 </div>
 <?php if (!$officeIps): ?><div class="alert alert-warning"><?= icon('alert') ?><div>No office network IP is configured, so employees can sign in from any network. <?php if (can('settings.manage')): ?><a href="<?= e(url('/settings/sign_in')) ?>">Add the office Wi-Fi IP</a>.<?php endif; ?></div></div><?php endif; ?>
@@ -17,7 +17,7 @@
         <thead><tr><th>Selfie</th><th>Employee</th><th>Type</th><th>Time</th><th>IP address</th><th class="num">Face distance</th><th>Liveness</th><th>Result</th></tr></thead>
         <tbody><?php foreach ($rows as $p): ?>
             <tr>
-                <td><?php if ($p['selfie_path']): ?><a href="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" target="_blank" rel="noopener"><img class="thumb" src="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" alt="Selfie" loading="lazy"></a><?php else: ?><span class="thumb" style="display:inline-block"></span><?php endif; ?></td>
+                <td><?php if ($p['selfie_path']): ?><a href="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" target="_blank" rel="noopener"><img class="thumb" src="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" alt="Selfie" loading="lazy"></a><?php elseif (($p['ip_address'] ?? '') === 'manual'): ?><span class="muted small">—</span><?php else: ?><span class="muted small" title="Photos are deleted automatically to save storage. The record itself is kept.">Photo deleted</span><?php endif; ?></td>
                 <td><a class="strong" href="<?= e(url('/employees/' . $p['employee_id'], ['tab' => 'onboarding'])) ?>"><?= e($p['full_name']) ?></a><div class="small muted"><?= e($p['employee_code']) ?></div></td>
                 <td><?= $p['punch_type'] === 'in' ? 'Sign in' : 'Sign out' ?></td>
                 <td class="nowrap"><?= e(format_datetime($p['punched_at'])) ?></td>

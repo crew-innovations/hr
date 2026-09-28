@@ -16,6 +16,7 @@ $employeeId = App\Core\App::auth()->employeeId();
 $me = $employeeId ? App\Core\App::db()->fetch('SELECT photo_path, profile_status, joining_date FROM employees WHERE id = :id', ['id' => $employeeId]) : null;
 $hasPhoto = !empty($me['photo_path']);
 $locked = $me !== null && App\Services\OnboardingService::stage($me) !== 'active';
+$requireApp = App\Services\PortalAppGate::required();
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -28,14 +29,14 @@ $locked = $me !== null && App\Services\OnboardingService::stage($me) !== 'active
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="Crew HR">
+    <meta name="apple-mobile-web-app-title" content="Crew">
     <link rel="manifest" href="<?= e(url('manifest.webmanifest')) ?>">
     <link rel="apple-touch-icon" href="<?= e(asset('img/app-icon-192.png')) ?>">
     <link rel="icon" href="<?= e(asset('img/favicon.png')) ?>" type="image/png">
-    <title><?= e(($title ?? 'Home') . ' · Crew HR') ?></title>
+    <title><?= e(($title ?? 'Home') . ' · ' . setting('company_name', 'Crew Innovations')) ?></title>
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 </head>
-<body class="app">
+<body class="app"<?= $requireApp ? ' data-require-app="1"' : '' ?>>
 <?= \App\Core\View::partial('partials/icons') ?>
 <header class="appbar">
     <?php if ($path !== '/portal'): ?>
@@ -75,6 +76,39 @@ $locked = $me !== null && App\Services\OnboardingService::stage($me) !== 'active
         <a href="<?= e(url($url)) ?>" class="<?= $active ? 'active' : '' ?><?= $locked && $url !== '/portal/profile' ? ' locked' : '' ?>"<?= $locked && $url !== '/portal/profile' ? ' aria-disabled="true" tabindex="-1"' : '' ?>><?= icon($ic) ?><span><?= e($label) ?></span></a>
     <?php endforeach; ?>
 </nav>
+<?php if ($requireApp): ?>
+<div class="app-gate" id="app-gate" hidden role="dialog" aria-modal="true" aria-labelledby="app-gate-title">
+    <div class="app-gate-card">
+        <img class="app-gate-icon" src="<?= e(asset('img/app-icon-192.png')) ?>" alt="">
+        <h1 id="app-gate-title">Install the Crew app to continue</h1>
+        <p class="app-gate-lead">For your security, check-in, leave and your personal records are only available in the installed app. It takes less than a minute and doesn&rsquo;t use the app store.</p>
+        <button type="button" class="btn btn-primary btn-block app-gate-install" data-install-app hidden><?= icon('download') ?> Install app</button>
+        <div class="app-gate-steps" data-platform="android">
+            <h2>On Android (Chrome)</h2>
+            <ol><li>Tap the <strong>&#8942;</strong> menu at the top right.</li><li>Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li><li>Open <strong>Crew</strong> from your home screen and sign in.</li></ol>
+        </div>
+        <div class="app-gate-steps" data-platform="ios-safari">
+            <h2>On iPhone (Safari)</h2>
+            <ol><li>Tap the <strong>Share</strong> button <span class="kbd">&#x2191;</span> at the bottom of the screen.</li><li>Scroll down and tap <strong>Add to Home Screen</strong>, then <strong>Add</strong>.</li><li>Open <strong>Crew</strong> from your home screen and sign in.</li></ol>
+        </div>
+        <div class="app-gate-steps" data-platform="ios-other">
+            <h2>On iPhone</h2>
+            <ol><li>Copy this page&rsquo;s address and open it in <strong>Safari</strong> (apps can only be installed from Safari on iPhone).</li><li>Tap <strong>Share</strong> &rarr; <strong>Add to Home Screen</strong>.</li><li>Open <strong>Crew</strong> from your home screen.</li></ol>
+        </div>
+        <div class="app-gate-steps" data-platform="inapp">
+            <h2>You opened this link inside another app</h2>
+            <ol><li>Tap the <strong>&#8942;</strong> or <strong>&hellip;</strong> menu of this screen.</li><li>Choose <strong>Open in Chrome</strong> (Android) or <strong>Open in Safari</strong> (iPhone).</li><li>Then follow the install steps shown there.</li></ol>
+        </div>
+        <div class="app-gate-steps" data-platform="desktop">
+            <h2>On a computer (Chrome or Edge)</h2>
+            <ol><li>Click the install icon <span class="kbd">&#8862;</span> at the right end of the address bar, or open the browser menu &rarr; <strong>Install Crew</strong>.</li><li>Confirm with <strong>Install</strong>; the app opens in its own window.</li></ol>
+        </div>
+        <button type="button" class="btn btn-block app-gate-copy" data-copy-link><?= icon('link') ?> Copy link</button>
+        <p class="app-gate-note">Already installed? Open <strong>Crew</strong> from your home screen or app list.</p>
+        <form method="post" action="<?= e(url('/logout')) ?>"><?= csrf_field() ?><button type="submit" class="btn-link app-gate-signout">Sign out</button></form>
+    </div>
+</div>
+<?php endif; ?>
 <script src="<?= e(asset('js/app.js')) ?>"></script>
 <script src="<?= e(asset('js/camera.js')) ?>"></script>
 <script src="<?= e(asset('js/pwa.js')) ?>"></script>

@@ -1,7 +1,7 @@
 {
-  "name": "Crew Innovations HR",
-  "short_name": "Crew HR",
-  "description": "Attendance sign-in, leave, payslips and profile for Crew Innovations employees.",
+  "name": "Crew Innovations",
+  "short_name": "Crew",
+  "description": "Your Crew Innovations team workspace.",
   "start_url": "/portal",
   "scope": "/",
   "display": "standalone",

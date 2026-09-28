@@ -22,6 +22,13 @@ final class AuthController extends Controller
     public function login(Request $request): Response
     {
         $data = $this->validate($request, ['email' => 'required|email|max:190', 'password' => 'required|max:200']);
+        if (trim((string) $request->input('website', '')) !== '') {
+            // Hidden bot-trap field was filled in: answer exactly like a wrong password, never sign in.
+            App::audit()->log('auth.bot_blocked', 'user', null, 'Automated sign-in attempt blocked for ' . $data['email']);
+            Session::flashInput(['email' => $data['email']]);
+            Session::flash('error', 'These credentials do not match our records.');
+            return Response::redirect('/login');
+        }
         $result = App::auth()->attempt($data['email'], (string) $request->input('password'), (bool) $request->input('remember'), $request);
         if (!$result['ok']) {
             Session::flashInput(['email' => $data['email']]);
@@ -62,7 +69,7 @@ final class AuthController extends Controller
             $link = rtrim((string) \App\Core\Config::get('app.url'), '/') . url('/reset-password/' . $token);
             try {
                 App::get(MailService::class)->send($user['email'], $user['name'], 'Reset your password',
-                    "Hello {$user['name']},\n\nA password reset was requested for your HR account. Open the link below within 60 minutes to choose a new password:\n\n$link\n\nIf you did not request this, you can ignore this email.");
+                    "Hello {$user['name']},\n\nA password reset was requested for your account. Open the link below within 60 minutes to choose a new password:\n\n$link\n\nIf you did not request this, you can ignore this email.");
             } catch (\Throwable $e) {
                 \App\Core\Logger::exception($e, ['context' => 'password reset']);
             }

@@ -29,6 +29,10 @@ class Scheduler
                 $r = App::get(SlackService::class)->process();
                 return "sent {$r['sent']}, failed {$r['failed']}";
             }],
+            // sign-in photos are deleted permanently once everyone has signed out (storage)
+            'selfie_cleanup' => ['interval' => 900, 'web' => true, 'run' => function (): string {
+                return App::get(WebAttendanceService::class)->pruneSelfies() . ' photo(s) deleted';
+            }],
             'auto_absent' => ['interval' => 900, 'web' => true, 'run' => function (): string {
                 $n = App::get(WebAttendanceService::class)->markAbsentees();
                 return "$n absence(s) marked";

@@ -3,7 +3,7 @@
  * models) for speed. Pages and payslips are NEVER cached — they are private
  * and must always come from the server.
  */
-const CACHE = 'crew-hr-static-v3';
+const CACHE = 'crew-hr-static-v4';
 // face recognition files, fetched in the background once so sign-in is fast even the first time
 const MODELS = ['face-api.js', 'model/tiny_face_detector_model-weights_manifest.json', 'model/tiny_face_detector_model.bin',
     'model/face_landmark_68_tiny_model-weights_manifest.json', 'model/face_landmark_68_tiny_model.bin',
