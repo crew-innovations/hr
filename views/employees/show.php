@@ -14,7 +14,7 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
         <div>
             <div class="breadcrumb"><a href="<?= e(url('/employees')) ?>">Employees</a> / <?= e($e['employee_code']) ?></div>
             <h1><?= e($e['full_name']) ?> <?= status_badge($e['status']) ?></h1>
-            <p><?= e($e['designation'] ?: 'No designation') ?> · <?= e($e['department'] ?? 'No department') ?> · Joined <?= format_date($e['joining_date']) ?></p>
+            <p><?= e($e['designation'] ?: 'No designation') ?> · <?= e($e['department'] ?? 'No department') ?> · <?= $e['joining_date'] ? 'Joined ' . format_date($e['joining_date']) : '<span class="badge badge-amber">Onboarding</span>' ?></p>
         </div>
     </div>
     <div class="page-actions">
@@ -26,7 +26,12 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
 <?php if ($e['profile_status'] === 'submitted' && can('employees.review')): ?>
     <div class="alert alert-info"><?= icon('info') ?><div style="flex:1"><strong><?= e($e['full_name']) ?> submitted their profile.</strong> Review the details, documents and live selfie. <a href="<?= e(url($base, ['tab' => 'onboarding'])) ?>">Review now →</a></div></div>
 <?php elseif (in_array($e['profile_status'], ['pending', 'changes_requested'], true)): ?>
-    <div class="alert alert-warning"><?= icon('clock') ?><div>Waiting for the employee to <?= $e['profile_status'] === 'pending' ? 'complete' : 'update' ?> their profile in the portal.</div></div>
+    <?php $prog = App\Core\App::get(App\Services\OnboardingService::class)->progress($e); ?>
+    <div class="alert alert-warning"><?= icon('clock') ?><div>Waiting for the employee to <?= $e['profile_status'] === 'pending' ? 'complete' : 'update' ?> their profile:
+        <?= $prog['photo'] ? '✓' : '○' ?> picture · <?= $prog['selfie'] ? '✓' : '○' ?> live selfie · <?= $prog['documents'] ? '✓' : '○' ?> documents · ○ details &amp; submit.</div></div>
+<?php elseif ($e['profile_status'] === 'approved' && empty($e['joining_date'])): ?>
+    <div class="alert alert-info"><?= icon('info') ?><div style="flex:1"><strong>Profile approved — add the employment details.</strong> Joining date, department, designation<?= can('employees.salary') ? ' and salary' : '' ?>. The employee's app stays locked until the joining date is saved.
+        <?php if (can('employees.edit')): ?><a class="btn btn-sm btn-primary" style="margin-left:8px" href="<?= e(url($base . '/edit')) ?>">Add employment details</a><?php endif; ?></div></div>
 <?php endif; ?>
 
 <div class="grid grid-4 mb-3">
@@ -95,7 +100,7 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
                     <?php if ($e['profile_review_note']): ?><dt>Last note</dt><dd><?= e($e['profile_review_note']) ?></dd><?php endif; ?>
                 </dl>
                 <?php if (can('employees.edit')): ?>
-                    <form class="inline-form" method="post" action="<?= e(url($base . '/invite')) ?>"><?= csrf_field() ?><button class="btn btn-sm mt-2" type="submit"><?= icon('send', 'icon icon-sm') ?> <?= $login ? 'Re-send invitation' : 'Create login & send invitation' ?></button></form>
+                    <form class="inline-form" method="post" action="<?= e(url($base . '/invite')) ?>"><?= csrf_field() ?><button class="btn btn-sm mt-2" type="submit"><?= icon('send', 'icon icon-sm') ?> <?= $login ? 'Reset &amp; re-send login details' : 'Create login &amp; send login details' ?></button></form>
                 <?php endif; ?>
             </div>
             <div>

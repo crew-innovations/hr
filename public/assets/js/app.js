@@ -416,3 +416,15 @@ document.addEventListener('click', function (e) {
         buttons.forEach((b) => { b.disabled = false; });
     });
 })();
+
+// ---- Temporary password generator (Add employee / Users) ----------------------
+document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-new-password]');
+    if (!b) return;
+    const letters = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ', digits = '23456789';
+    const pick = (set, n) => Array.from(crypto.getRandomValues(new Uint32Array(n)), (x) => set[x % set.length]).join('');
+    const p = pick(letters, 8) + pick(digits, 4);
+    const input = b.closest('.field').querySelector('input');
+    input.value = p.slice(0, 4) + '-' + p.slice(4);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+});

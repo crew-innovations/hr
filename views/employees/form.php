@@ -23,9 +23,12 @@ $select = function (string $name, string $label, array $options, bool $blank = f
 <div class="page-head">
     <div>
         <div class="breadcrumb"><a href="<?= e(url('/employees')) ?>">Employees</a> / <?= $isNew ? 'New' : e($employee['full_name']) ?></div>
-        <h1><?= $isNew ? 'Add employee' : 'Edit ' . e($employee['full_name']) ?></h1>
+        <h1><?= $isNew ? 'Add employee' : (empty($employee['joining_date']) ? 'Employment details — ' : 'Edit ') . e($employee['full_name']) ?></h1>
     </div>
 </div>
+<?php if (!$isNew && empty($employee['joining_date'])): ?>
+    <div class="alert alert-info"><?= icon('info') ?><div><b>Last step of onboarding.</b> Fill in the <b>joining date</b>, department, designation, employment type<?= can('employees.salary') ? ' and <b>salary</b>' : '' ?>, then save. The employee's app unlocks as soon as the joining date is saved.</div></div>
+<?php endif; ?>
 
 <form class="card" method="post" action="<?= e($action) ?>" enctype="multipart/form-data" novalidate>
     <?= csrf_field() ?>
@@ -41,7 +44,7 @@ $select = function (string $name, string $label, array $options, bool $blank = f
             <?= $select('gender', 'Gender', ['male' => 'Male', 'female' => 'Female', 'other' => 'Other'], true) ?>
             <?= $field('phone', 'Phone', 'tel') ?>
             <?= $field('email', 'Email (payslips are sent here)', 'email') ?>
-            <div class="field"><label for="photo">Profile photo <span class="label-hint">(JPG/PNG/WEBP, max 2 MB)</span></label><input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" class="<?= has_error('photo') ?>"><?= error_for('photo') ?></div>
+            <div class="field"><label for="photo">Profile photo <span class="label-hint">(JPG/PNG/WEBP)</span></label><input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" data-resize="1024" class="<?= has_error('photo') ?>"><?= error_for('photo') ?></div>
             <div class="field span-3"><label for="address">Address</label><input type="text" id="address" name="address" value="<?= e($v('address')) ?>" maxlength="500"></div>
             <?= $field('emergency_contact_name', 'Emergency contact name') ?>
             <?= $field('emergency_contact_phone', 'Emergency contact phone', 'tel') ?>
@@ -62,7 +65,7 @@ $select = function (string $name, string $label, array $options, bool $blank = f
         </div>
     </div>
 
-    <?php if ($isNew && can('employees.salary')): ?>
+    <?php if (($isNew || !empty($needsSalary)) && can('employees.salary')): ?>
     <div class="form-section">
         <div class="form-section-title">Salary</div>
         <div class="form-section-desc">Monthly amounts in <?= e(setting('currency', 'PKR')) ?>. Later changes are kept as salary history.</div>
@@ -101,8 +104,7 @@ $select = function (string $name, string $label, array $options, bool $blank = f
 
     <?php if ($isNew && can('employees.edit')): ?>
     <div class="form-section">
-        <label class="check"><input type="checkbox" name="send_invite" value="1"<?= checked(old('send_invite', setting('invite_new_employees', '1'))) ?>> <span><b>Create a portal login and email an invitation</b> — the employee sets a password, then completes their profile (documents, photo, live selfie).</span></label>
-        <div class="help" style="margin-left:25px">Requires an email address. You only need to fill in name, email, joining date, role and salary — the employee adds the rest.</div>
+        <label class="check"><input type="checkbox" name="send_invite" value="1"<?= checked(old('send_invite')) ?>> <span><b>Also create an employee login</b> and email a temporary password (the employee then completes their profile).</span></label>
     </div>
     <?php endif; ?>
     <div class="form-actions">

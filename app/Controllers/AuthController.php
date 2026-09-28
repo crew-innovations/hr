@@ -103,11 +103,38 @@ final class AuthController extends Controller
             throw new ValidationException(['password' => 'The passwords do not match.']);
         }
         $this->db()->transaction(function ($db) use ($reset, $data): void {
-            $db->update('users', ['password_hash' => password_hash($data['password'], PASSWORD_DEFAULT), 'password_changed_at' => date('Y-m-d H:i:s')], ['id' => $reset['user_id']]);
+            $db->update('users', ['password_hash' => password_hash($data['password'], PASSWORD_DEFAULT), 'password_changed_at' => date('Y-m-d H:i:s'), 'must_change_password' => 0], ['id' => $reset['user_id']]);
             $db->update('password_resets', ['used_at' => date('Y-m-d H:i:s')], ['id' => $reset['id']]);
             $db->delete('remember_tokens', ['user_id' => $reset['user_id']]);
         });
         App::audit()->log('auth.password_reset', 'user', $reset['user_id'], 'Password reset completed', null, null, (int) $reset['user_id']);
         return $this->redirect('/login', 'Your password has been updated. Please sign in.');
+    }
+
+    /** First sign-in with a temporary password: the user must choose their own. */
+    public function showChangePassword(Request $request): Response
+    {
+        return $this->view('auth/change_password', ['title' => 'Choose your password', 'auth' => true], 'layouts/minimal');
+    }
+
+    public function changePassword(Request $request): Response
+    {
+        $user = App::auth()->user();
+        $data = Validator::validate($request->all(), ['current_password' => 'required', 'password' => 'required|password'], ['current_password' => 'Temporary password', 'password' => 'New password']);
+        $hash = (string) $this->db()->fetchValue('SELECT password_hash FROM users WHERE id = :id', ['id' => $user['id']]);
+        if (!password_verify((string) $data['current_password'], $hash)) {
+            throw new ValidationException(['current_password' => 'The temporary password is not correct.']);
+        }
+        if ($data['password'] !== $request->input('password_confirmation')) {
+            throw new ValidationException(['password' => 'The passwords do not match.']);
+        }
+        if (password_verify((string) $data['password'], $hash)) {
+            throw new ValidationException(['password' => 'Choose a password different from the temporary one.']);
+        }
+        $this->db()->update('users', ['password_hash' => password_hash($data['password'], PASSWORD_DEFAULT), 'password_changed_at' => date('Y-m-d H:i:s'), 'must_change_password' => 0], ['id' => $user['id']]);
+        $this->db()->delete('remember_tokens', ['user_id' => $user['id']]);
+        Session::regenerate();
+        App::audit()->log('auth.password_changed', 'user', $user['id'], 'Temporary password replaced at first sign-in', null, null, (int) $user['id']);
+        return $this->redirect(!empty($user['employee_id']) && App::settings()->bool('employee_portal_enabled') ? '/portal/profile' : '/', 'Password saved. Welcome!');
     }
 }

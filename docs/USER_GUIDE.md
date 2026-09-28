@@ -1,5 +1,16 @@
 # Monthly workflow — HR / Payroll team
 
+## Adding a new employee (1.3)
+
+1. **Employees → Add employee**: enter name and email, keep or change the temporary password, choose the role
+   (normally *Employee*), and click **Create & email login details**.
+2. The employee signs in, chooses their own password and completes the profile in order: picture → live selfie →
+   documents → details → submit. You get a notification, and a red count appears on **Employees**.
+3. Open the employee → **Profile & documents**. Check that the selfie matches the picture and that the documents are
+   correct, then click **Approve** (or **Request changes** with a note).
+4. You are taken to **Employment details**. Fill in the joining date, department, designation and salary, then save.
+   The employee's app unlocks and they are notified.
+
 ```
 1. Attendance → 2. Review leave → 3. Calculate payroll → 4. Review salary
 → 5. Review deductions → 6. Advances → 7. Approve → 8. Finalize

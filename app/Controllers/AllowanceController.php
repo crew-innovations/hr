@@ -67,7 +67,7 @@ final class AllowanceController extends Controller
         if ($path === null) {
             throw new HttpException(404);
         }
-        return Response::download($path, $row['original_name'], $row['mime_type'], true);
+        return Response::storedFile($path, (int) $row['stored_gzip'] === 1, $row['original_name'], $row['mime_type']);
     }
 
     public function storeType(Request $request): Response

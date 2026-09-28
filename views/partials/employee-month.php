@@ -13,7 +13,7 @@ $first = (int) $period->start()->format('N');
     <?php foreach ($period->dates() as $date):
         $dow = (int) date('N', strtotime($date));
         $r = $records[$date] ?? null;
-        $inRange = $date >= $employee['joining_date'] && (empty($employee['exit_date']) || $date <= $employee['exit_date']);
+        $inRange = !empty($employee['joining_date']) && $date >= $employee['joining_date'] && (empty($employee['exit_date']) || $date <= $employee['exit_date']);
         ?>
         <td style="vertical-align:top;height:74px;<?= $calendar->isWeekend($date) ? 'background:#f8f9fb' : '' ?>">
             <div class="small <?= $date === date('Y-m-d') ? 'strong' : 'muted' ?>"><?= (int) substr($date, 8) ?></div>

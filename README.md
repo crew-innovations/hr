@@ -32,7 +32,9 @@ built as a standalone **PHP + MySQL** application for ordinary shared hosting
 * **Biometric-ready**: a provider interface plus a push/pull API with API keys that
   converts raw punches into attendance, without tying you to a manufacturer.
 * **Employee app** (installable PWA with an app-style bottom tab bar):
-  * invitation email, then the employee completes their profile (documents, profile picture, live selfie) and HR approves;
+  * HR adds name + email + temporary password + role; the login is emailed; the employee must change the password;
+  * the app stays locked until the profile is done in order (picture → live selfie → documents → details), HR approves,
+    and HR adds the joining date and salary;
   * **Sign in / Sign out** allowed only from the office Wi-Fi IP, from 08:50, with a live selfie,
     a head-turn liveness check and face verification;
   * automatic Present / late → Half Day Absent / late with notice → paid Half Day Leave;
@@ -53,6 +55,7 @@ built as a standalone **PHP + MySQL** application for ordinary shared hosting
 | [docs/BUSINESS_RULES.md](docs/BUSINESS_RULES.md) | Exact payroll, leave, half-day and advance rules with worked examples |
 | [docs/USER_GUIDE.md](docs/USER_GUIDE.md) | Monthly workflow for the HR team |
 | [docs/UPGRADE_1.1.md](docs/UPGRADE_1.1.md) | Upgrading the live site to 1.1 (sign-in, employee app, leave requests) |
+| [docs/UPGRADE_1.3.md](docs/UPGRADE_1.3.md) | Upgrading to 1.3 (simple add-employee, locked step-by-step onboarding, compressed files, faster face sign-in) |
 | [docs/UPGRADE_1.2.md](docs/UPGRADE_1.2.md) | Upgrading to 1.2 (sign-out, 08:50 opening, liveness, allowances, Slack, full backups) |
 | [docs/API.md](docs/API.md) | Attendance / biometric API |
 | [docs/BACKUP.md](docs/BACKUP.md) | Backup and restore |

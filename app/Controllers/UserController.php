@@ -67,9 +67,15 @@ final class UserController extends Controller
         $data = $this->data($request, null);
         $id = $this->db()->insert('users', [
             'name' => $data['name'], 'email' => $data['email'], 'role_id' => $data['role_id'], 'employee_id' => $data['employee_id'],
-            'status' => $data['status'], 'password_hash' => password_hash($data['password'], PASSWORD_DEFAULT), 'password_changed_at' => date('Y-m-d H:i:s'),
+            'status' => $data['status'], 'password_hash' => password_hash($data['password'], PASSWORD_DEFAULT),
+            'password_changed_at' => $request->input('email_login') ? null : date('Y-m-d H:i:s'),
+            'must_change_password' => $request->input('email_login') ? 1 : 0,
         ]);
         App::audit()->log('user.created', 'user', $id, "User {$data['email']} created", null, array_diff_key($data, ['password' => 1]));
+        if ($request->input('email_login')) {
+            App::get(\App\Services\OnboardingService::class)->sendCredentials($id, $data['password'], $this->userId());
+            return $this->redirect('/users', 'User created. The login details were emailed to ' . $data['email'] . '; they must choose a new password at first sign-in.');
+        }
         return $this->redirect('/users', 'User created.');
     }
 

@@ -49,6 +49,11 @@ class Scheduler
                 }
                 return basename(App::get(BackupService::class)->run());
             }],
+            // shrink documents / receipts uploaded before 1.3, a few per hour
+            'compress_files' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
+                $r = App::get(FileCompressor::class)->compressExisting(20);
+                return $r['files'] . ' file(s), ' . round($r['saved_bytes'] / 1024) . ' KB saved';
+            }],
             'cleanup' => ['interval' => 86400, 'web' => true, 'run' => function (): string {
                 $db = App::db();
                 $db->query('DELETE FROM login_attempts WHERE attempted_at < :d', ['d' => date('Y-m-d H:i:s', strtotime('-90 days'))]);

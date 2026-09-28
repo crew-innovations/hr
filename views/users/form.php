@@ -10,6 +10,7 @@
         <div class="field span-2"><label for="employee_id">Linked employee <span class="label-hint">(for the employee portal — they will only see their own records)</span></label><select id="employee_id" name="employee_id"><option value="">— None —</option><?php foreach ($employees as $e): ?><option value="<?= (int) $e['id'] ?>"<?= selected($e['id'], $v('employee_id')) ?>><?= e($e['full_name'] . ' (' . $e['employee_code'] . ')') ?></option><?php endforeach; ?></select></div>
         <div class="field"><label for="password"><?= $isNew ? 'Password' : 'New password' ?></label><input id="password" type="password" name="password" autocomplete="new-password" <?= $isNew ? 'required' : 'placeholder="Leave blank to keep"' ?> class="<?= has_error('password') ?>"><?= error_for('password') ?><div class="help">At least 10 characters with letters and numbers.</div></div>
         <div class="field"><label for="password_confirmation">Confirm password</label><input id="password_confirmation" type="password" name="password_confirmation" autocomplete="new-password"></div>
+        <?php if ($isNew): ?><label class="check span-2"><input type="checkbox" name="email_login" value="1"<?= checked(old('email_login', '1')) ?>> <span><b>Email the login details</b> (email + this password) to the user. They must choose a new password at first sign-in.</span></label><?php endif; ?>
     </div>
     <div class="form-actions"><a class="btn" href="<?= e(url('/users')) ?>">Cancel</a><button class="btn btn-primary" type="submit">Save user</button></div>
 </form>

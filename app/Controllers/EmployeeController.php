@@ -72,6 +72,14 @@ final class EmployeeController extends Controller
 
     public function create(Request $request): Response
     {
+        if (!$request->query('full')) {
+            return $this->view('employees/new', [
+                'title' => 'Add employee',
+                'roles' => $this->db()->fetchAll('SELECT id, name, slug FROM roles ORDER BY id'),
+                'defaultRole' => (int) $this->db()->fetchValue("SELECT id FROM roles WHERE slug = 'employee'"),
+                'password' => OnboardingService::temporaryPassword(),
+            ]);
+        }
         return $this->view('employees/form', [
             'title' => 'Add employee',
             'employee' => ['employee_code' => $this->employees->nextCode(), 'status' => 'active', 'employment_type' => 'full_time',
@@ -84,6 +92,16 @@ final class EmployeeController extends Controller
 
     public function store(Request $request): Response
     {
+        if ($request->input('quick')) {
+            if ($request->input('role_id') && !App::auth()->can('users.manage')
+                && $this->db()->fetchValue('SELECT slug FROM roles WHERE id = :id', ['id' => (int) $request->input('role_id')]) !== 'employee') {
+                throw new \App\Core\HttpException(403, 'Only users with "Users & Roles" access can give a role other than Employee.');
+            }
+            $account = App::get(OnboardingService::class)->createAccount($request->all(), $this->userId());
+            \App\Core\Session::flash('info', 'Login details were emailed to ' . $account['email'] . '. If the email does not arrive, share them directly — email: '
+                . $account['email'] . ' · temporary password: ' . $account['password'] . ' · sign in at ' . rtrim((string) \App\Core\Config::get('app.url'), '/') . '/login');
+            return $this->redirect('/employees/' . $account['employee_id'] . '?tab=onboarding', 'Employee created. They will complete their profile and send it to you for approval.');
+        }
         $data = $this->validate($request, EmployeeService::RULES);
         $salary = null;
         if (App::auth()->can('employees.salary')) {
@@ -100,7 +118,7 @@ final class EmployeeController extends Controller
         if ($request->input('send_invite') && $data['email']) {
             try {
                 $invite = App::get(OnboardingService::class)->invite($id, $this->userId());
-                \App\Core\Session::flash('info', 'Invitation queued to ' . $invite['email'] . '. If the email does not arrive, share this link (valid 72 hours): ' . $invite['link']);
+                \App\Core\Session::flash('info', 'Login details emailed to ' . $invite['email'] . '. If the email does not arrive, share them directly — temporary password: ' . $invite['password']);
             } catch (\App\Exceptions\BusinessRuleException $e) {
                 \App\Core\Session::flash('warning', 'Employee created, but the invitation was not sent: ' . $e->getMessage());
             }
@@ -172,10 +190,12 @@ final class EmployeeController extends Controller
 
     public function edit(Request $request, string $id): Response
     {
+        $employee = $this->load($id);
         return $this->view('employees/form', [
-            'title' => 'Edit employee',
-            'employee' => $this->load($id),
+            'title' => empty($employee['joining_date']) ? 'Employment details' : 'Edit employee',
+            'employee' => $employee,
             'salary' => null,
+            'needsSalary' => App::get(SalaryService::class)->current((int) $employee['id']) === null,
             'departments' => $this->departments(true),
             'devices' => $this->devices(),
         ]);
@@ -190,7 +210,22 @@ final class EmployeeController extends Controller
             $data['photo_path'] = $uploads->storeImage($file, 'photos');
             $uploads->delete('photos', $employee['photo_path']);
         }
+        $salary = null;
+        if (App::auth()->can('employees.salary') && App::get(SalaryService::class)->current((int) $employee['id']) === null && trim((string) $request->input('basic_salary', '')) !== '') {
+            $salary = Validator::validate($request->all(), [
+                'basic_salary' => 'required|money', 'allowances' => 'nullable|money', 'bonus' => 'nullable|money',
+                'commission' => 'nullable|money', 'other_earnings' => 'nullable|money', 'salary_effective_from' => 'nullable|date',
+            ]);
+        }
         $this->employees->update((int) $employee['id'], $data, $this->userId());
+        if ($salary !== null) {
+            App::get(SalaryService::class)->change((int) $employee['id'], $salary, $salary['salary_effective_from'] ?: $data['joining_date'], 'Initial salary', $this->userId());
+        }
+        if (empty($employee['joining_date']) && !empty($data['joining_date'])) {
+            App::get(\App\Services\NotifyService::class)->toEmployee((int) $employee['id'], 'Welcome aboard! Your account is fully active',
+                'HR has completed your employment details. Attendance sign-in, leave, payslips and the rest of the app are now available.', '/portal');
+            return $this->redirect('/employees/' . $employee['id'], 'Employment details saved. ' . $employee['full_name'] . "'s app is now fully unlocked.");
+        }
         return $this->redirect('/employees/' . $employee['id'], 'Employee updated.');
     }
 
@@ -217,14 +252,17 @@ final class EmployeeController extends Controller
     {
         $employee = $this->load($id);
         $invite = App::get(OnboardingService::class)->invite((int) $employee['id'], $this->userId());
-        \App\Core\Session::flash('info', 'If the email does not arrive, share this link with ' . $employee['full_name'] . ' (valid 72 hours): ' . $invite['link']);
-        return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'Invitation ' . ($invite['created'] ? 'sent' : 're-sent') . ' to ' . $invite['email'] . '.');
+        \App\Core\Session::flash('info', 'If the email does not arrive, share these details with ' . $employee['full_name'] . ' — email: ' . $invite['email'] . ' · temporary password: ' . $invite['password']);
+        return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'Login details ' . ($invite['created'] ? 'sent' : 're-sent with a new temporary password') . ' to ' . $invite['email'] . '.');
     }
 
     public function approveProfile(Request $request, string $id): Response
     {
         $employee = $this->load($id);
         App::get(OnboardingService::class)->approve((int) $employee['id'], $this->userId());
+        if (empty($employee['joining_date'])) {
+            return $this->redirect('/employees/' . $employee['id'] . '/edit', 'Profile approved. Now add the employment details — joining date, department, designation and salary — to activate the employee.');
+        }
         return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'Profile approved. The employee can now sign in for attendance.');
     }
 
@@ -262,7 +300,7 @@ final class EmployeeController extends Controller
             throw new \App\Core\HttpException(404);
         }
         App::audit()->log('employee.document_viewed', 'employee', $row['employee_id'], 'Viewed document ' . $row['original_name']);
-        return Response::download($path, $row['original_name'], $row['mime_type'], true);
+        return Response::storedFile($path, (int) $row['stored_gzip'] === 1, $row['original_name'], $row['mime_type']);
     }
 
     /** Enrolled (or pending) face reference selfie. */

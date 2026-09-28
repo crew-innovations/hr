@@ -57,6 +57,24 @@ class Response
         return $response;
     }
 
+    /** Streams a stored upload that may be gzip-compressed at rest (stored_gzip = 1), decompressed. */
+    public static function storedFile(string $path, bool $gzip, string $downloadName, string $contentType, bool $inline = true): self
+    {
+        $response = self::download($path, $downloadName, $contentType, $inline);
+        if ($gzip) {
+            $size = \App\Services\FileCompressor::gzipOriginalSize($path);
+            if ($size !== null) {
+                $response->headers['Content-Length'] = (string) $size;
+            } else {
+                unset($response->headers['Content-Length']);
+            }
+            $response->streamer = static function () use ($path): void {
+                readgzfile($path);
+            };
+        }
+        return $response;
+    }
+
     public static function file(string $content, string $downloadName, string $contentType): self
     {
         return new self($content, 200, [

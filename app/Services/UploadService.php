@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Core\App;
 use App\Core\Config;
 use App\Core\ValidationException;
 
@@ -37,53 +38,11 @@ class UploadService
             throw ValidationException::withMessage($field, 'The file is not a valid image.');
         }
         if ($maxDimension !== null) {
-            $this->downscale($file['tmp_name'], $mime, $maxDimension);
-            $mime = $this->mime($file['tmp_name']);
+            $mime = App::get(FileCompressor::class)->image($file['tmp_name'], $mime, $maxDimension, FileCompressor::PHOTO_QUALITY);
         }
         return $this->move($file, $directory, self::IMAGE_TYPES[$mime] ?? 'jpg');
     }
 
-    /** Rewrites a large or rotated phone photo in place as a JPEG no larger than $max px. Leaves the file alone on failure. */
-    private function downscale(string $path, string $mime, int $max): void
-    {
-        if (!function_exists('imagecreatefromstring') || !function_exists('imagejpeg')) {
-            return;
-        }
-        $info = @getimagesize($path);
-        if ($info === false || $info[0] * $info[1] > 50_000_000) {
-            return;
-        }
-        $orientation = 1;
-        if ($mime === 'image/jpeg' && function_exists('exif_read_data')) {
-            $exif = @exif_read_data($path);
-            $orientation = (int) ($exif['Orientation'] ?? 1);
-        }
-        if (max($info[0], $info[1]) <= $max && $orientation === 1) {
-            return;
-        }
-        $src = @imagecreatefromstring((string) file_get_contents($path));
-        if ($src === false) {
-            return;
-        }
-        $src = match ($orientation) {
-            3 => imagerotate($src, 180, 0) ?: $src,
-            6 => imagerotate($src, -90, 0) ?: $src,
-            8 => imagerotate($src, 90, 0) ?: $src,
-            default => $src,
-        };
-        $w = imagesx($src);
-        $h = imagesy($src);
-        $scale = min(1, $max / max($w, $h));
-        $dst = imagecreatetruecolor(max(1, (int) round($w * $scale)), max(1, (int) round($h * $scale)));
-        imagefill($dst, 0, 0, imagecolorallocate($dst, 255, 255, 255));
-        imagecopyresampled($dst, $src, 0, 0, 0, 0, imagesx($dst), imagesy($dst), $w, $h);
-        imagejpeg($dst, $path, 85);
-        imagedestroy($src);
-        imagedestroy($dst);
-        clearstatcache(true, $path);
-    }
-
-    /** @return array{path:string,name:string} */
     public function storeSpreadsheet(array $file, string $field = 'file'): array
     {
         $this->assertUploaded($file, $field, (int) Config::get('app.import_max_kb', 5120));

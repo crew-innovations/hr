@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Core\App;
 use App\Core\Config;
+use App\Core\Database;
 use App\Core\ValidationException;
 use App\Core\Validator;
 use App\Exceptions\BusinessRuleException;
@@ -13,12 +14,15 @@ use App\Support\FaceMatcher;
 
 /**
  * Employee onboarding:
- *  1. HR creates the employee (joining date, salary, department...).
- *  2. invite() creates a portal login, emails a set-password link and asks the
- *     employee to complete their profile.
- *  3. The employee fills personal details, uploads documents, a profile photo
- *     and takes a live selfie (face reference for attendance), then submits.
+ *  1. HR creates the account with only name, email, a temporary password and a role
+ *     (createAccount); the login details are emailed.
+ *  2. On first sign-in the employee must choose a new password. Everything else in the
+ *     app stays locked until onboarding is complete.
+ *  3. The employee completes the profile in order: profile picture, live selfie (face
+ *     reference for attendance), documents, personal details, then submits.
  *  4. HR approves (the selfie becomes the face reference) or requests changes.
+ *  5. HR fills in employment details (joining date, department, salary, ...); the
+ *     employee's app then unlocks fully.
  */
 class OnboardingService
 {
@@ -51,10 +55,118 @@ class OnboardingService
 
     private const DOC_MIMES = ['application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
 
+    /** A readable temporary password that satisfies the password rule (letters + digits, 12 chars). */
+    public static function temporaryPassword(): string
+    {
+        $letters = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ';
+        $digits = '23456789';
+        $out = '';
+        for ($i = 0; $i < 8; $i++) {
+            $out .= $letters[random_int(0, strlen($letters) - 1)];
+        }
+        for ($i = 0; $i < 4; $i++) {
+            $out .= $digits[random_int(0, strlen($digits) - 1)];
+        }
+        return substr($out, 0, 4) . '-' . substr($out, 4);
+    }
+
     /**
-     * Creates (or re-sends) the portal invitation.
+     * Step 1 of onboarding: HR creates the employee with only a name, email, temporary
+     * password and role. Joining date, salary and other employment details are added by
+     * HR after the profile is approved.
      *
-     * @return array{link:string,email:string,created:bool}
+     * @return array{employee_id:int,user_id:int,email:string,password:string}
+     */
+    public function createAccount(array $input, ?int $actorId): array
+    {
+        $data = Validator::validate($input, [
+            'full_name' => 'required|max:150', 'email' => 'required|email|max:190',
+            'password' => 'nullable|password', 'role_id' => 'nullable|int',
+        ], ['full_name' => 'Full name', 'password' => 'Temporary password']);
+        $db = App::db();
+        if ($db->fetchValue('SELECT id FROM users WHERE email = :e AND deleted_at IS NULL', ['e' => $data['email']])) {
+            throw ValidationException::withMessage('email', 'A login with this email already exists.');
+        }
+        if ($db->fetchValue('SELECT id FROM employees WHERE email = :e AND deleted_at IS NULL', ['e' => $data['email']])) {
+            throw ValidationException::withMessage('email', 'An employee with this email already exists.');
+        }
+        $roleId = $data['role_id'] ?: (int) $db->fetchValue("SELECT id FROM roles WHERE slug = 'employee'");
+        if (!$db->fetchValue('SELECT id FROM roles WHERE id = :id', ['id' => $roleId])) {
+            throw ValidationException::withMessage('role_id', 'Choose a role.');
+        }
+        $password = $data['password'] ?: self::temporaryPassword();
+        return $db->transaction(function (Database $db) use ($data, $roleId, $password, $actorId): array {
+            $employeeService = App::get(EmployeeService::class);
+            $employeeId = $db->insert('employees', [
+                'employee_code' => $employeeService->nextCode(),
+                'full_name' => $data['full_name'],
+                'email' => $data['email'],
+                'joining_date' => null,
+                'employment_type' => 'full_time',
+                'status' => 'active',
+                'payment_method' => 'bank_transfer',
+                'attendance_provider' => App::settings()->bool('web_attendance_enabled') ? 'web' : 'manual',
+                'profile_status' => 'pending',
+                'created_by' => $actorId,
+                'updated_by' => $actorId,
+            ]);
+            $userId = $db->insert('users', [
+                'role_id' => $roleId, 'employee_id' => $employeeId, 'name' => $data['full_name'], 'email' => $data['email'],
+                'password_hash' => password_hash($password, PASSWORD_DEFAULT), 'must_change_password' => 1,
+            ]);
+            App::audit()->log('employee.account_created', 'employee', $employeeId, 'Account created for ' . $data['full_name'] . ' (' . $data['email'] . ')', null, ['email' => $data['email'], 'role_id' => $roleId], $actorId);
+            $this->sendCredentials($userId, $password, $actorId);
+            return ['employee_id' => $employeeId, 'user_id' => $userId, 'email' => $data['email'], 'password' => $password];
+        });
+    }
+
+    /** Emails the login details (email + temporary password) and asks the employee to complete their profile. */
+    public function sendCredentials(int $userId, string $password, ?int $actorId): void
+    {
+        $user = App::db()->fetch('SELECT * FROM users WHERE id = :id AND deleted_at IS NULL', ['id' => $userId]) ?? throw new BusinessRuleException('User not found.');
+        $company = (string) App::settings()->get('company_name');
+        $login = rtrim((string) Config::get('app.url'), '/') . '/login';
+        $portal = $user['employee_id'] !== null;
+        App::get(NotifyService::class)->queueEmail($user['email'], $user['name'], "Your $company HR account",
+            "Dear {$user['name']},
+
+An HR account has been created for you at $company.
+
+"
+            . "Sign in here: $login
+Email: {$user['email']}
+Temporary password: $password
+
+"
+            . "You will be asked to choose your own password when you first sign in.
+
+"
+            . ($portal ? "Then complete your profile in this order:
+  1. Upload your profile picture
+  2. Take a live selfie with your phone camera
+  3. Upload your documents (CNIC, transcript / degree)
+  4. Fill in your personal details and submit to HR
+
+"
+                . "The rest of the app unlocks once HR approves your profile.
+
+" : '')
+            . "Please do not share these details with anyone.
+
+Regards,
+HR Department
+$company");
+        if ($portal) {
+            App::get(NotifyService::class)->toUser($userId, 'Kindly complete your profile', 'Upload your picture, take a live selfie, add your documents and details, then submit to HR.', '/portal/profile');
+        }
+        App::audit()->log('user.credentials_sent', 'user', $userId, 'Login details emailed to ' . $user['email'], null, null, $actorId);
+    }
+
+    /**
+     * Creates a login for an existing employee (or resets the password of their existing login)
+     * with a new temporary password and emails it.
+     *
+     * @return array{email:string,password:string,created:bool}
      */
     public function invite(int $employeeId, ?int $actorId): array
     {
@@ -64,44 +176,32 @@ class OnboardingService
             throw new BusinessRuleException('Employee not found.');
         }
         if (empty($employee['email'])) {
-            throw new BusinessRuleException('Add an email address to the employee first — the invitation is sent there and it becomes their sign-in.');
+            throw new BusinessRuleException('Add an email address to the employee first — the login details are sent there and it becomes their sign-in.');
         }
+        $password = self::temporaryPassword();
         $user = $db->fetch('SELECT * FROM users WHERE employee_id = :e AND deleted_at IS NULL', ['e' => $employeeId]);
         $created = false;
         if ($user === null) {
-            $other = $db->fetch('SELECT id FROM users WHERE email = :e AND deleted_at IS NULL', ['e' => $employee['email']]);
-            if ($other !== null) {
+            if ($db->fetch('SELECT id FROM users WHERE email = :e AND deleted_at IS NULL', ['e' => $employee['email']]) !== null) {
                 throw new BusinessRuleException('A login with ' . $employee['email'] . ' already exists (for example an admin account). Use a different email for the employee, or link that user under Users & Roles.');
             }
-            $roleId = $db->fetchValue("SELECT id FROM roles WHERE slug = 'employee'");
             $userId = $db->insert('users', [
-                'role_id' => $roleId,
-                'employee_id' => $employeeId,
-                'name' => $employee['full_name'],
-                'email' => $employee['email'],
-                'password_hash' => password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT),
+                'role_id' => $db->fetchValue("SELECT id FROM roles WHERE slug = 'employee'"), 'employee_id' => $employeeId,
+                'name' => $employee['full_name'], 'email' => $employee['email'],
+                'password_hash' => password_hash($password, PASSWORD_DEFAULT), 'must_change_password' => 1,
             ]);
             $created = true;
         } else {
             $userId = (int) $user['id'];
+            $db->update('users', ['password_hash' => password_hash($password, PASSWORD_DEFAULT), 'must_change_password' => 1], ['id' => $userId]);
+            $db->delete('remember_tokens', ['user_id' => $userId]);
         }
         if ($employee['profile_status'] === 'approved' && empty($employee['face_descriptor']) && $created) {
             $db->update('employees', ['profile_status' => 'pending'], ['id' => $employeeId]);
         }
-
-        $token = bin2hex(random_bytes(32));
-        $db->insert('password_resets', ['user_id' => $userId, 'token_hash' => hash('sha256', $token), 'expires_at' => date('Y-m-d H:i:s', time() + 72 * 3600)]);
-        $link = rtrim((string) Config::get('app.url'), '/') . '/reset-password/' . $token;
-        $company = (string) App::settings()->get('company_name');
-        $notify = App::get(NotifyService::class);
-        $notify->queueEmail($employee['email'], $employee['full_name'], "Welcome to $company — set up your HR account",
-            "Dear {$employee['full_name']},\n\nAn HR account has been created for you at $company.\n\n"
-            . "1. Open this link to choose your password (valid for 72 hours):\n$link\n\n"
-            . "2. Sign in and complete your profile: personal details, documents (CNIC, transcripts), profile picture and a live selfie.\n\n"
-            . "You will use the portal to sign in for attendance, request leave and download your payslips.\n\nRegards,\nHR Department\n$company");
-        $notify->toUser($userId, 'Kindly complete your profile', 'Add your personal details, documents, profile picture and a live selfie so HR can activate attendance sign-in.', '/portal/profile');
-        App::audit()->log('employee.invited', 'employee', $employeeId, 'Portal invitation sent to ' . $employee['email'], null, null, $actorId);
-        return ['link' => $link, 'email' => $employee['email'], 'created' => $created];
+        $this->sendCredentials($userId, $password, $actorId);
+        App::audit()->log('employee.invited', 'employee', $employeeId, 'Login details sent to ' . $employee['email'], null, null, $actorId);
+        return ['email' => $employee['email'], 'password' => $password, 'created' => $created];
     }
 
     /** @return list<array<string,mixed>> */
@@ -138,11 +238,18 @@ class OnboardingService
         if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
             throw new \RuntimeException('Document directory is not writable.');
         }
+        $compressor = App::get(FileCompressor::class);
+        if ($mime !== 'application/pdf') {
+            $mime = $compressor->image($file['tmp_name'], $mime, FileCompressor::DOCUMENT_MAX_PX, FileCompressor::DOCUMENT_QUALITY);
+        }
         $name = bin2hex(random_bytes(16)) . '.' . self::DOC_MIMES[$mime];
         $moved = PHP_SAPI === 'cli' ? rename($file['tmp_name'], "$dir/$name") : move_uploaded_file($file['tmp_name'], "$dir/$name");
         if (!$moved) {
             throw new \RuntimeException('Unable to store the document.');
         }
+        @chmod("$dir/$name", 0640);
+        $gzip = $mime === 'application/pdf' && $compressor->gzipInPlace("$dir/$name") ? FileCompressor::GZIP_YES : FileCompressor::GZIP_CHECKED;
+        clearstatcache(true, "$dir/$name");
         $id = App::db()->insert('employee_documents', [
             'employee_id' => $employeeId,
             'doc_type' => $type,
@@ -150,7 +257,8 @@ class OnboardingService
             'file_path' => $employeeId . '/' . $name,
             'original_name' => mb_substr(basename((string) $file['name']), 0, 255),
             'mime_type' => $mime,
-            'file_size' => (int) $file['size'],
+            'file_size' => (int) filesize("$dir/$name"),
+            'stored_gzip' => $gzip,
             'uploaded_by' => $userId,
         ]);
         App::audit()->log('employee.document_uploaded', 'employee', $employeeId, self::DOC_TYPES[$type] . ' uploaded: ' . $file['name'], null, null, $userId);
@@ -182,60 +290,119 @@ class OnboardingService
     }
 
     /**
-     * Employee submits the profile for review.
-     *
-     * @param array<string,mixed> $input
-     * @param array<string,mixed>|null $photo uploaded file
+     * Where the employee is in onboarding:
+     *  profile - completing the profile (everything else in the app is locked)
+     *  review  - submitted, waiting for HR approval (locked)
+     *  setup   - approved, HR is adding joining date / salary (locked)
+     *  active  - fully set up
      */
-    public function submitProfile(int $employeeId, array $input, ?array $photo, ?string $selfieDataUrl, mixed $descriptor, int $userId): void
+    public static function stage(array $employee): string
     {
-        $db = App::db();
-        $employee = $db->fetch('SELECT * FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $employeeId]);
+        return match (true) {
+            in_array($employee['profile_status'], ['pending', 'changes_requested'], true) => 'profile',
+            $employee['profile_status'] === 'submitted' => 'review',
+            empty($employee['joining_date']) => 'setup',
+            default => 'active',
+        };
+    }
+
+    /** @return array{photo:bool,selfie:bool,documents:bool,cnic:bool,education:bool} completed profile steps */
+    public function progress(array $employee): array
+    {
+        $types = App::db()->fetchColumn('SELECT DISTINCT doc_type FROM employee_documents WHERE employee_id = :e AND deleted_at IS NULL', ['e' => $employee['id']]);
+        $cnic = in_array('cnic', $types, true);
+        $education = (bool) array_intersect(['transcript', 'degree'], $types);
+        return [
+            'photo' => !empty($employee['photo_path']),
+            'selfie' => !empty($employee['pending_face_descriptor']) || !empty($employee['face_descriptor']),
+            'documents' => $cnic && $education,
+            'cnic' => $cnic,
+            'education' => $education,
+        ];
+    }
+
+    private function editableEmployee(int $employeeId): array
+    {
+        $employee = App::db()->fetch('SELECT * FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $employeeId]);
         if ($employee === null || !$this->canEditProfile($employee)) {
             throw new BusinessRuleException('Your profile is already submitted or approved. Contact HR to change it.');
         }
+        return $employee;
+    }
+
+    /** Step 1: profile picture (compressed to max 800 px). */
+    public function savePhoto(int $employeeId, ?array $photo, ?int $userId): void
+    {
+        $employee = $this->editableEmployee($employeeId);
+        if ($photo === null) {
+            throw ValidationException::withMessage('photo', 'Choose a picture to upload.');
+        }
+        $uploads = App::get(UploadService::class);
+        $name = $uploads->storeImage($photo, 'photos', 'photo', 15360, 800);
+        App::db()->update('employees', ['photo_path' => $name, 'updated_by' => $userId], ['id' => $employeeId]);
+        $uploads->delete('photos', $employee['photo_path']);
+        App::audit()->log('employee.photo_uploaded', 'employee', $employeeId, 'Profile picture uploaded', null, null, $userId);
+    }
+
+    /** Step 2: live selfie (the face reference for attendance, active after HR approval). */
+    public function saveSelfie(int $employeeId, ?string $selfieDataUrl, mixed $descriptor, ?int $userId): void
+    {
+        $employee = $this->editableEmployee($employeeId);
+        if (empty($employee['photo_path'])) {
+            throw ValidationException::withMessage('selfie', 'Upload your profile picture first (step 1).');
+        }
+        if (!$selfieDataUrl) {
+            throw ValidationException::withMessage('selfie', 'Please take a live selfie with the camera.');
+        }
+        try {
+            $vector = FaceMatcher::parse($descriptor);
+        } catch (\InvalidArgumentException) {
+            throw ValidationException::withMessage('selfie', 'No clear face was detected in the selfie. Please retake it in good light, looking at the camera.');
+        }
+        $path = App::get(SelfieStorage::class)->storeDataUrl($selfieDataUrl, $employeeId);
+        App::db()->update('employees', ['pending_face_selfie_path' => $path, 'pending_face_descriptor' => FaceMatcher::encode($vector), 'updated_by' => $userId], ['id' => $employeeId]);
+        App::audit()->log('employee.selfie_taken', 'employee', $employeeId, 'Live selfie taken for the profile', null, null, $userId);
+    }
+
+    /** Step 3 guard: documents come after the picture and the selfie. */
+    public function assertCanUploadDocuments(array $employee): void
+    {
+        if (!$this->canEditProfile($employee)) {
+            return; // approved profiles: extra documents are allowed at any time
+        }
+        $progress = $this->progress($employee);
+        if (!$progress['photo'] || !$progress['selfie']) {
+            throw ValidationException::withMessage('document', 'Please finish the earlier steps first: ' . (!$progress['photo'] ? 'upload your profile picture.' : 'take your live selfie.'));
+        }
+    }
+
+    /** Step 4: personal details + submit for HR review (requires steps 1-3). */
+    public function submitProfile(int $employeeId, array $input, int $userId): void
+    {
+        $employee = $this->editableEmployee($employeeId);
         $data = Validator::validate($input, self::EMPLOYEE_FIELDS, [
             'date_of_birth' => 'Date of birth', 'cnic' => 'CNIC', 'education' => 'Highest education',
             'emergency_contact_name' => 'Emergency contact name', 'emergency_contact_phone' => 'Emergency contact phone', 'emergency_contact_relation' => 'Relation',
         ]);
+        $progress = $this->progress($employee);
         $errors = [];
-        if ($photo === null && empty($employee['photo_path'])) {
-            $errors['photo'] = 'Please upload a profile picture.';
+        if (!$progress['photo']) {
+            $errors['photo'] = 'Please upload a profile picture (step 1).';
         }
-        $hasSelfie = !empty($employee['face_descriptor']) || !empty($employee['pending_face_descriptor']);
-        if (!$selfieDataUrl && !$hasSelfie) {
-            $errors['selfie'] = 'Please take a live selfie with the camera.';
+        if (!$progress['selfie']) {
+            $errors['selfie'] = 'Please take a live selfie (step 2).';
         }
-        $docTypes = $db->fetchColumn('SELECT DISTINCT doc_type FROM employee_documents WHERE employee_id = :e AND deleted_at IS NULL', ['e' => $employeeId]);
-        if (!in_array('cnic', $docTypes, true)) {
-            $errors['documents'] = 'Please upload a copy of your CNIC.';
-        } elseif (!array_intersect(['transcript', 'degree'], $docTypes)) {
-            $errors['documents'] = 'Please upload at least one transcript or degree.';
-        }
-        $faceVector = null;
-        if ($selfieDataUrl) {
-            try {
-                $faceVector = FaceMatcher::parse($descriptor);
-            } catch (\InvalidArgumentException) {
-                $errors['selfie'] = 'No clear face was detected in the selfie. Please retake it in good light, looking at the camera.';
-            }
+        if (!$progress['cnic']) {
+            $errors['documents'] = 'Please upload a copy of your CNIC (step 3).';
+        } elseif (!$progress['education']) {
+            $errors['documents'] = 'Please upload at least one transcript or degree (step 3).';
         }
         if ($errors) {
-            throw new ValidationException($errors);
+            throw new ValidationException($errors, reset($errors));
         }
-
-        $update = $data + ['profile_status' => 'submitted', 'profile_submitted_at' => date('Y-m-d H:i:s'), 'updated_by' => $userId];
-        if ($photo !== null) {
-            $update['photo_path'] = App::get(UploadService::class)->storeImage($photo, 'photos', 'photo', 10240, 1024);
-            App::get(UploadService::class)->delete('photos', $employee['photo_path']);
-        }
-        if ($selfieDataUrl && $faceVector !== null) {
-            $update['pending_face_selfie_path'] = App::get(SelfieStorage::class)->storeDataUrl($selfieDataUrl, $employeeId);
-            $update['pending_face_descriptor'] = FaceMatcher::encode($faceVector);
-        }
-        $db->update('employees', $update, ['id' => $employeeId]);
-        App::audit()->log('employee.profile_submitted', 'employee', $employeeId, $employee['full_name'] . ' submitted their profile', null, array_intersect_key($data, self::EMPLOYEE_FIELDS), $userId);
-        App::get(NotifyService::class)->toPermission('employees.review', $employee['full_name'] . ' submitted their profile', 'Review the details, documents and selfie, then approve.', '/employees/' . $employeeId . '?tab=onboarding');
+        App::db()->update('employees', $data + ['profile_status' => 'submitted', 'profile_submitted_at' => date('Y-m-d H:i:s'), 'updated_by' => $userId], ['id' => $employeeId]);
+        App::audit()->log('employee.profile_submitted', 'employee', $employeeId, $employee['full_name'] . ' submitted their profile', null, $data, $userId);
+        App::get(NotifyService::class)->toPermission('employees.review', $employee['full_name'] . ' submitted their profile', 'Review the picture, selfie and documents, then approve.', '/employees/' . $employeeId . '?tab=onboarding', true);
     }
 
     public function approve(int $employeeId, ?int $reviewerId): void
@@ -260,7 +427,12 @@ class OnboardingService
         }
         $db->update('employees', $update, ['id' => $employeeId]);
         App::audit()->log('employee.profile_approved', 'employee', $employeeId, 'Profile of ' . $employee['full_name'] . ' approved', null, null, $reviewerId);
-        App::get(NotifyService::class)->toEmployee($employeeId, 'Your profile has been approved', 'You can now sign in for attendance from the portal.', '/portal/attendance');
+        App::get(NotifyService::class)->toEmployee($employeeId, 'Your profile has been approved',
+            empty($employee['joining_date']) ? 'HR is now adding your employment details. The rest of the app unlocks as soon as that is done.' : 'You can now sign in for attendance from the portal.',
+            empty($employee['joining_date']) ? '/portal/profile' : '/portal/attendance');
+        if (empty($employee['joining_date'])) {
+            App::get(NotifyService::class)->toPermission('employees.edit', 'Add employment details for ' . $employee['full_name'], 'Profile approved — add joining date, department, designation and salary to activate the employee.', '/employees/' . $employeeId . '/edit');
+        }
     }
 
     public function requestChanges(int $employeeId, string $note, ?int $reviewerId): void

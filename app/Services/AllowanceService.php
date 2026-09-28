@@ -174,12 +174,12 @@ class AllowanceService
             return App::db()->transaction(function (Database $db) use ($employeeId, $data, $files, $checked, $userId, $assignment, &$stored): int {
                 $id = $db->insert('allowance_claims', $data + ['employee_id' => $employeeId, 'submitted_by' => $userId]);
                 foreach ($files as $i => $file) {
-                    $relative = $this->storeReceipt($employeeId, $file, $checked[$i]);
+                    [$relative, $mime, $size, $gzip] = $this->storeReceipt($employeeId, $file, $checked[$i]);
                     $stored[] = $relative;
                     $db->insert('allowance_claim_receipts', [
                         'claim_id' => $id, 'file_path' => $relative,
                         'original_name' => mb_substr(basename((string) $file['name']), 0, 255),
-                        'mime_type' => $checked[$i], 'file_size' => (int) $file['size'],
+                        'mime_type' => $mime, 'file_size' => $size, 'stored_gzip' => $gzip,
                     ]);
                 }
                 $name = (string) $db->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $employeeId]);
@@ -219,8 +219,13 @@ class AllowanceService
         return $mime;
     }
 
-    private function storeReceipt(int $employeeId, array $file, string $mime): string
+    /** @return array{0:string,1:string,2:int,3:int} [relative path, mime, stored size, stored_gzip] */
+    private function storeReceipt(int $employeeId, array $file, string $mime): array
     {
+        $compressor = App::get(FileCompressor::class);
+        if ($mime !== 'application/pdf') {
+            $mime = $compressor->image($file['tmp_name'], $mime, FileCompressor::DOCUMENT_MAX_PX, FileCompressor::DOCUMENT_QUALITY);
+        }
         $dir = storage_path('uploads/receipts/' . $employeeId);
         if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
             throw new \RuntimeException('Receipt directory is not writable.');
@@ -231,7 +236,9 @@ class AllowanceService
             throw new \RuntimeException('Unable to store the receipt.');
         }
         @chmod("$dir/$name", 0640);
-        return $employeeId . '/' . $name;
+        $gzip = $mime === 'application/pdf' && $compressor->gzipInPlace("$dir/$name") ? FileCompressor::GZIP_YES : FileCompressor::GZIP_CHECKED;
+        clearstatcache(true, "$dir/$name");
+        return [$employeeId . '/' . $name, $mime, (int) filesize("$dir/$name"), $gzip];
     }
 
     public function receiptPath(array $receipt): ?string

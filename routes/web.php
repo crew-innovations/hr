@@ -23,6 +23,8 @@ $router->group('', ['csrf'], function ($r): void {
     // ---- Authenticated ------------------------------------------------------
     $r->group('', ['auth'], function ($r): void {
         $r->post('/logout', [C\AuthController::class, 'logout']);
+        $r->get('/password/change', [C\AuthController::class, 'showChangePassword']);
+        $r->post('/password/change', [C\AuthController::class, 'changePassword'], ['throttle:10,10']);
         $r->get('/profile', [C\ProfileController::class, 'show']);
         $r->post('/profile/password', [C\ProfileController::class, 'password'], ['throttle:10,10']);
 
@@ -182,6 +184,9 @@ $router->group('', ['csrf'], function ($r): void {
             $r->get('/allowances/{id}/receipts/{receipt}', [C\PortalController::class, 'receipt']);
             $r->get('/profile', [C\PortalController::class, 'profile']);
             $r->post('/profile', [C\PortalController::class, 'submitProfile'], ['throttle:20,10']);
+            $r->post('/profile/photo', [C\PortalController::class, 'uploadPhoto'], ['throttle:20,10']);
+            $r->post('/profile/selfie', [C\PortalController::class, 'saveSelfie'], ['throttle:20,10']);
+            $r->get('/profile/selfie', [C\PortalController::class, 'selfieImage']);
             $r->post('/documents', [C\PortalController::class, 'uploadDocument'], ['throttle:30,10']);
             $r->post('/documents/{id}/delete', [C\PortalController::class, 'deleteDocument']);
             $r->get('/documents/{id}', [C\PortalController::class, 'document']);

@@ -51,14 +51,24 @@
                     fa.nets.faceLandmark68TinyNet.loadFromUri(url),
                     fa.nets.faceRecognitionNet.loadFromUri(url),
                 ]);
+                // warm-up: the first run compiles the GPU programs; do it now, not while the user waits
+                try {
+                    const c = document.createElement('canvas');
+                    c.width = 160; c.height = 160;
+                    c.getContext('2d').fillRect(0, 0, 160, 160);
+                    await fa.detectSingleFace(c, new fa.TinyFaceDetectorOptions({ inputSize: 224 }));
+                    await fa.nets.faceLandmark68TinyNet.detectLandmarks(c);
+                    await fa.nets.faceRecognitionNet.computeFaceDescriptor(c);
+                } catch (e) { /* warm-up is optional */ }
             })();
             modelsReady.catch(() => { modelsReady = null; });
         }
         return modelsReady;
     }
 
-    function detectorOptions() {
-        return new window.faceapi.TinyFaceDetectorOptions({ inputSize: 320, scoreThreshold: 0.5 });
+    /** fast: live preview loop (224 px); otherwise: the captured frames (416 px, more precise). */
+    function detectorOptions(fast) {
+        return new window.faceapi.TinyFaceDetectorOptions({ inputSize: fast ? 224 : 416, scoreThreshold: 0.5 });
     }
 
     function euclid(a, b) {
@@ -97,6 +107,7 @@
         const liveness = needFace && opts.liveness !== false;
         const confirm = !!opts.confirm;
         const challenge = Math.random() < 0.5 ? 'left' : 'right';
+        const frames = opts.frames || FRAMES;
 
         return new Promise((resolve, reject) => {
             const modal = buildModal(opts.title || 'Live selfie');
@@ -140,6 +151,8 @@
             };
 
             async function start() {
+                const modelsLoading = needFace ? loadModels() : null; // in parallel with the camera
+                if (modelsLoading) modelsLoading.catch(() => {});
                 if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
                     return fail('This browser cannot open the camera. Use Chrome or Safari on your phone or laptop (HTTPS required).');
                 }
@@ -165,9 +178,9 @@
                     takeBtn.disabled = false;
                     return;
                 }
-                setStatus('Loading face recognition… (first time can take up to a minute on mobile data)');
+                setStatus('Getting face recognition ready… (only slow the very first time)');
                 try {
-                    await Promise.race([loadModels(), new Promise((_, rej) => setTimeout(() => rej(new Error('Face recognition is taking too long to load. Check your internet connection (Wi-Fi is faster) and try again.')), 90000))]);
+                    await Promise.race([modelsLoading, new Promise((_, rej) => setTimeout(() => rej(new Error('Face recognition is taking too long to load. Check your internet connection (Wi-Fi is faster) and try again.')), 90000))]);
                 } catch (e) { return fail(e.message); }
                 if (closed) return;
                 modal.querySelector('.cam-steps').hidden = false;
@@ -221,7 +234,7 @@
             async function loop() {
                 if (closed || result || state === 'capturing') return;
                 try {
-                    const det = await window.faceapi.detectSingleFace(video, detectorOptions()).withFaceLandmarks(true);
+                    const det = await window.faceapi.detectSingleFace(video, detectorOptions(true)).withFaceLandmarks(true);
                     if (closed || result || state === 'capturing') return;
                     if (!det) {
                         ring.dataset.ok = '0';
@@ -273,7 +286,7 @@
                         }
                     }
                 } catch (e) { /* keep trying */ }
-                loopTimer = setTimeout(loop, 150);
+                loopTimer = setTimeout(loop, 60);
             }
 
             function snapshot() {
@@ -298,7 +311,7 @@
                 const canvases = [];
                 const descriptors = [];
                 let error = null;
-                for (let i = 0; i < FRAMES && !closed; i++) {
+                for (let i = 0; i < frames && !closed; i++) {
                     const canvas = snapshot();
                     const all = await window.faceapi.detectAllFaces(canvas, detectorOptions()).withFaceLandmarks(true).withFaceDescriptors();
                     if (all.length !== 1 || all[0].detection.score < 0.6) {
@@ -307,7 +320,7 @@
                     }
                     canvases.push(canvas);
                     descriptors.push(Array.from(all[0].descriptor));
-                    if (i < FRAMES - 1) await wait(180);
+                    if (i < frames - 1) await wait(120);
                 }
                 if (closed) return;
                 if (!error) {
@@ -396,13 +409,14 @@
         if (!btn) return;
         e.preventDefault();
         try {
-            const r = await capture({ needFace: true, liveness: true, confirm: true, title: 'Profile selfie' });
+            const r = await capture({ needFace: true, liveness: true, confirm: true, frames: 5, title: 'Profile selfie' });
             const form = btn.closest('form');
             form.querySelector('[name="selfie"]').value = r.dataUrl;
             form.querySelector('[name="face_descriptor"]').value = JSON.stringify(r.descriptor);
             const preview = document.getElementById(btn.dataset.enrollSelfie);
             if (preview) { preview.src = r.dataUrl; preview.hidden = false; }
             btn.textContent = 'Retake selfie';
+            if (btn.dataset.autosubmit) { btn.disabled = true; btn.textContent = 'Saving…'; form.submit(); }
         } catch (err) {
             if (err.message !== 'cancelled') alert(err.message);
         }
@@ -460,7 +474,8 @@
     }
 
     // warm up models on the sign-in screen so the camera is quick
-    if (document.querySelector('[data-punch][data-need-face="1"]') && 'requestIdleCallback' in window) {
-        requestIdleCallback(() => loadModels().catch(() => {}));
+    if (document.querySelector('[data-punch][data-need-face="1"]:not([disabled]), [data-enroll-selfie]')) {
+        const go = () => loadModels().catch(() => {});
+        if (document.readyState === 'complete') setTimeout(go, 300); else window.addEventListener('load', () => setTimeout(go, 300));
     }
 })();

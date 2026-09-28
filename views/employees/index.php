@@ -53,7 +53,7 @@
                     <td class="nowrap"><?= e($e['employee_code']) ?></td>
                     <td><?= e($e['department'] ?? '—') ?></td>
                     <td><?= e($e['designation'] ?: '—') ?></td>
-                    <td class="nowrap"><?= format_date($e['joining_date']) ?></td>
+                    <td class="nowrap"><?= $e['joining_date'] ? format_date($e['joining_date']) : '<span class="badge badge-amber">' . ($e['profile_status'] === 'approved' ? 'Setup pending' : ($e['profile_status'] === 'submitted' ? 'Review profile' : 'Onboarding')) . '</span>' ?></td>
                     <?php if (can('employees.salary')): ?><td class="num"><?= $e['basic_salary'] !== null ? e(money($e['basic_salary'])) : '<span class="muted">—</span>' ?></td><?php endif; ?>
                     <td><?= status_badge($e['status']) ?></td>
                     <td class="actions">

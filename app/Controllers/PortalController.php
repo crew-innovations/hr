@@ -249,7 +249,7 @@ final class PortalController extends Controller
         if ($path === null) {
             throw new HttpException(404);
         }
-        return Response::download($path, $row['original_name'], $row['mime_type'], true);
+        return Response::storedFile($path, (int) $row['stored_gzip'] === 1, $row['original_name'], $row['mime_type']);
     }
 
     // ------------------------------------------------------------------ profile & documents
@@ -261,23 +261,41 @@ final class PortalController extends Controller
             'title' => 'Profile',
             'employee' => $employee,
             'editable' => $onboarding->canEditProfile($employee),
+            'stage' => OnboardingService::stage($employee),
+            'progress' => $onboarding->progress($employee),
             'documents' => $onboarding->documents((int) $employee['id']),
             'docTypes' => OnboardingService::DOC_TYPES,
         ]);
     }
 
-    public function submitProfile(Request $request): Response
+    /** The employee's own selfie (pending or enrolled), for the profile wizard preview. */
+    public function selfieImage(Request $request): Response
+    {
+        $row = $this->db()->fetch('SELECT pending_face_selfie_path, face_selfie_path FROM employees WHERE id = :id', ['id' => $this->employeeId()]);
+        $path = App::get(\App\Services\SelfieStorage::class)->path((string) ($row['pending_face_selfie_path'] ?: $row['face_selfie_path']));
+        if ($path === null) {
+            throw new HttpException(404);
+        }
+        return Response::download($path, 'selfie.jpg', 'image/jpeg', true)->withHeader('Cache-Control', 'private, no-store');
+    }
+
+    public function uploadPhoto(Request $request): Response
+    {
+        App::get(OnboardingService::class)->savePhoto($this->employeeId(), $request->file('photo'), $this->userId());
+        return $this->redirect('/portal/profile#step-2', 'Picture uploaded. Next: take your live selfie.');
+    }
+
+    public function saveSelfie(Request $request): Response
     {
         $selfie = $request->input('selfie');
-        App::get(OnboardingService::class)->submitProfile(
-            $this->employeeId(),
-            $request->all(),
-            $request->file('photo'),
-            is_string($selfie) && $selfie !== '' ? $selfie : null,
-            $request->input('face_descriptor'),
-            (int) $this->userId()
-        );
-        return $this->redirect('/portal/profile', 'Profile submitted. HR will review it shortly.');
+        App::get(OnboardingService::class)->saveSelfie($this->employeeId(), is_string($selfie) && $selfie !== '' ? $selfie : null, $request->input('face_descriptor'), $this->userId());
+        return $this->redirect('/portal/profile#step-3', 'Selfie saved. Next: upload your documents.');
+    }
+
+    public function submitProfile(Request $request): Response
+    {
+        App::get(OnboardingService::class)->submitProfile($this->employeeId(), $request->all(), (int) $this->userId());
+        return $this->redirect('/portal/profile', 'Profile submitted. HR will review it and you will be notified.');
     }
 
     public function uploadDocument(Request $request): Response
@@ -287,11 +305,12 @@ final class PortalController extends Controller
             throw \App\Core\ValidationException::withMessage('document', 'Choose a file to upload.');
         }
         $employee = $this->employee();
+        App::get(OnboardingService::class)->assertCanUploadDocuments($employee);
         App::get(OnboardingService::class)->addDocument((int) $employee['id'], $file, (string) $request->input('doc_type'), $request->input('title'), $this->userId());
         if ($employee['profile_status'] === 'approved') {
             App::get(\App\Services\NotifyService::class)->toPermission('employees.review', $employee['full_name'] . ' uploaded a new document', null, '/employees/' . $employee['id'] . '?tab=onboarding');
         }
-        return $this->redirect('/portal/profile#documents', 'Document uploaded.');
+        return $this->redirect('/portal/profile#step-3', 'Document uploaded.');
     }
 
     public function deleteDocument(Request $request, string $id): Response
@@ -301,7 +320,7 @@ final class PortalController extends Controller
             throw new \App\Exceptions\BusinessRuleException('Documents of an approved profile can only be removed by HR.');
         }
         App::get(OnboardingService::class)->deleteDocument($this->intParam($id), (int) $employee['id'], $this->userId());
-        return $this->redirect('/portal/profile#documents', 'Document removed.');
+        return $this->redirect('/portal/profile#step-3', 'Document removed.');
     }
 
     public function document(Request $request, string $id): Response
@@ -311,7 +330,7 @@ final class PortalController extends Controller
         if ($path === null) {
             throw new HttpException(404);
         }
-        return Response::download($path, $doc['original_name'], $doc['mime_type'], true);
+        return Response::storedFile($path, (int) $doc['stored_gzip'] === 1, $doc['original_name'], $doc['mime_type']);
     }
 
     public function photo(Request $request): Response

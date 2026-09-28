@@ -1,96 +1,26 @@
 <?php
+/**
+ * Employee profile. While onboarding is open this is a 4-step wizard that must be done in order:
+ * 1 profile picture → 2 live selfie → 3 documents → 4 details & submit.
+ * @var array $employee @var bool $editable @var string $stage @var array $progress @var array $documents @var array $docTypes
+ */
 $e = $employee;
 $v = fn (string $k) => old($k, $e[$k] ?? '');
 $status = $e['profile_status'];
-$docTypesUploaded = array_unique(array_column($documents, 'doc_type'));
-$hasCnic = in_array('cnic', $docTypesUploaded, true);
-$hasEdu = (bool) array_intersect(['transcript', 'degree'], $docTypesUploaded);
-$hasSelfie = !empty($e['face_descriptor']) || !empty($e['pending_face_descriptor']);
 $field = function (string $name, string $label, string $type = 'text', bool $required = true) use ($v, $editable): string {
     return '<div class="field"><label for="' . $name . '">' . e($label) . ($required ? ' *' : '') . '</label><input type="' . $type . '" id="' . $name . '" name="' . $name . '" value="' . e($v($name)) . '"'
         . ($editable ? '' : ' disabled') . ' class="' . has_error($name) . '">' . error_for($name) . '</div>';
 };
-?>
-<div class="card" style="padding:18px;display:flex;gap:16px;align-items:center">
-    <?php if ($e['photo_path']): ?><img class="selfie-preview" src="<?= e(url('/portal/photo')) ?>" alt="" style="width:72px;height:72px"><?php else: ?><span class="avatar avatar-lg"><?= e(initials($e['full_name'])) ?></span><?php endif; ?>
-    <div style="flex:1;min-width:0">
-        <div class="strong" style="font-size:18px"><?= e($e['full_name']) ?></div>
-        <div class="muted small"><?= e($e['designation'] ?: '—') ?> · <?= e($e['department'] ?? '—') ?> · <?= e($e['employee_code']) ?></div>
-        <div class="mt-1"><?= match ($status) {
-            'approved' => '<span class="badge badge-green">Profile approved</span>',
-            'submitted' => '<span class="badge badge-blue">Under HR review</span>',
-            'changes_requested' => '<span class="badge badge-amber">Changes requested</span>',
-            default => '<span class="badge badge-amber">Incomplete</span>',
-        } ?></div>
-    </div>
-</div>
-
-<?php if ($status === 'changes_requested' && $e['profile_review_note']): ?>
-    <div class="alert alert-warning mt-2"><?= icon('alert') ?><div><strong>HR note:</strong> <?= e($e['profile_review_note']) ?></div></div>
-<?php endif; ?>
-
-<?php if ($editable): ?>
-<h2 class="section">Complete your profile</h2>
-<div class="card card-body">
-    <ol class="steps-v">
-        <li class="<?= $hasCnic && $hasEdu ? 'done' : '' ?>"><span class="n"><?= $hasCnic && $hasEdu ? '✓' : '1' ?></span><span>Upload your <b>CNIC</b> and <b>transcripts / degree</b></span></li>
-        <li class="<?= $e['photo_path'] ? 'done' : '' ?>"><span class="n"><?= $e['photo_path'] ? '✓' : '2' ?></span><span>Add a <b>profile picture</b></span></li>
-        <li class="<?= $hasSelfie ? 'done' : '' ?>"><span class="n"><?= $hasSelfie ? '✓' : '3' ?></span><span>Take a <b>live selfie</b> (used to verify you at sign-in)</span></li>
-        <li><span class="n">4</span><span>Fill in your details and <b>submit for review</b></span></li>
-    </ol>
-</div>
-<?php endif; ?>
-
-<h2 class="section" id="documents">Documents</h2>
-<div class="card">
-    <?php foreach ($documents as $d): ?>
-        <div class="list-item">
-            <span class="stat-icon tone-blue"><?= icon('file') ?></span>
-            <span class="li-main"><a class="li-title" href="<?= e(url('/portal/documents/' . $d['id'])) ?>" target="_blank" rel="noopener"><?= e($docTypes[$d['doc_type']] ?? $d['doc_type']) ?></a>
-                <span class="li-sub" style="display:block"><?= e($d['title'] ?: $d['original_name']) ?> · <?= e(number_format($d['file_size'] / 1024)) ?> KB</span></span>
-            <?php if ($editable): ?><form method="post" action="<?= e(url('/portal/documents/' . $d['id'] . '/delete')) ?>" data-confirm="Remove this document?"><?= csrf_field() ?><button class="btn btn-xs btn-danger" type="submit">Remove</button></form><?php endif; ?>
-        </div>
-    <?php endforeach; ?>
-    <?php if (!$documents): ?><div class="card-body muted">No documents uploaded yet.</div><?php endif; ?>
-    <form class="card-body" style="border-top:1px solid var(--border)" method="post" action="<?= e(url('/portal/documents')) ?>" enctype="multipart/form-data">
-        <?= csrf_field() ?>
-        <div class="form-grid">
-            <div class="field"><label for="doc_type">Document type</label><select id="doc_type" name="doc_type"><?php foreach ($docTypes as $k => $l): ?><option value="<?= $k ?>"<?= selected($k, !$hasCnic ? 'cnic' : ($hasEdu ? 'other' : 'transcript')) ?>><?= e($l) ?></option><?php endforeach; ?></select></div>
-            <div class="field"><label for="title">Title <span class="label-hint">(optional)</span></label><input id="title" name="title" maxlength="150" placeholder="e.g. BS Computer Science"></div>
-        </div>
-        <div class="field"><label for="document">File <span class="label-hint">(PDF, JPG or PNG, max 10 MB — photos are resized automatically)</span></label><input type="file" id="document" name="document" accept="application/pdf,image/jpeg,image/png,image/webp" data-resize="2000" required class="<?= has_error('document') ?>"><?= error_for('document') ?></div>
-        <button class="btn btn-block" type="submit"><?= icon('upload', 'icon icon-sm') ?> Upload document</button>
-    </form>
-</div>
-<?= error_for('documents') ?>
-
-<form method="post" action="<?= e(url('/portal/profile')) ?>" enctype="multipart/form-data" novalidate>
-    <?= csrf_field() ?>
-<?php $oldSelfie = (string) old('selfie', ''); $oldSelfie = str_starts_with($oldSelfie, 'data:image/') ? $oldSelfie : ''; ?>
-    <input type="hidden" name="selfie" value="<?= e($oldSelfie) ?>">
-    <input type="hidden" name="face_descriptor" value="<?= $oldSelfie ? e((string) old('face_descriptor', '')) : '' ?>">
-
-    <h2 class="section">Photos</h2>
-    <div class="card card-body">
-        <div class="grid grid-2">
-            <div>
-                <label>Profile picture *</label>
-                <?php if ($editable): ?><input type="file" name="photo" accept="image/jpeg,image/png,image/webp" data-resize="1280" class="<?= has_error('photo') ?>"><div class="help">A clear, recent photo from your gallery or camera. Large photos are resized automatically.</div><?= error_for('photo') ?>
-                <?php else: ?><div class="muted"><?= $e['photo_path'] ? 'Uploaded' : 'Not uploaded' ?></div><?php endif; ?>
-            </div>
-            <div style="text-align:center">
-                <label>Live selfie *</label>
-                <img id="selfie-preview" class="selfie-preview" alt=""<?= $oldSelfie ? ' src="' . e($oldSelfie) . '"' : ' hidden' ?>>
-                <?php if ($oldSelfie): ?><div class="small" style="color:var(--green);margin:6px 0"><?= icon('check-circle', 'icon icon-sm') ?> Selfie kept — fix the highlighted fields and submit again</div><?php endif; ?>
-                <?php if ($hasSelfie): ?><div class="small" style="color:var(--green);margin:6px 0"><?= icon('check-circle', 'icon icon-sm') ?> Selfie <?= $e['face_descriptor'] ? 'enrolled' : 'taken (awaiting approval)' ?></div><?php endif; ?>
-                <?php if ($editable): ?><button class="btn btn-sm mt-1" type="button" data-enroll-selfie="selfie-preview"><?= icon('eye', 'icon icon-sm') ?> <?= $hasSelfie ? 'Retake selfie' : 'Take live selfie' ?></button>
-                    <div class="help">Uses your camera. Only you, good light, no mask or sunglasses.</div><?= error_for('selfie') ?><?php endif; ?>
-            </div>
-        </div>
-    </div>
-
-    <h2 class="section">Personal details</h2>
-    <div class="card card-body">
+$p = $progress;
+$current = !$p['photo'] ? 1 : (!$p['selfie'] ? 2 : (!$p['documents'] ? 3 : 4));
+$stepState = fn (int $n, bool $done) => $done ? 'done' : ($n === $current ? 'current' : ($n > $current ? 'locked' : ''));
+$stepHead = function (int $n, string $title, bool $done, string $sub = '') use ($stepState): string {
+    $state = $stepState($n, $done);
+    return '<div class="wz-head"><span class="wz-n">' . ($done ? '✓' : $n) . '</span><span class="wz-t"><b>' . e($title) . '</b>'
+        . ($sub !== '' ? '<small>' . e($sub) . '</small>' : '') . '</span>'
+        . ($state === 'locked' ? '<span class="wz-lock">' . icon('lock', 'icon icon-sm') . '</span>' : '') . '</div>';
+};
+$detailsFields = function () use ($e, $v, $field, $editable): void { ?>
         <div class="form-grid">
             <div class="field"><label>Full name</label><input value="<?= e($e['full_name']) ?>" disabled></div>
             <div class="field"><label>Email</label><input value="<?= e($e['email'] ?? '') ?>" disabled></div>
@@ -102,32 +32,141 @@ $field = function (string $name, string $label, string $type = 'text', bool $req
             <?= $field('education', 'Highest education (e.g. BS Computer Science, UAF 2022)') ?>
             <div class="field span-2"><label for="address">Home address *</label><textarea id="address" name="address" rows="2" <?= $editable ? '' : 'disabled' ?> class="<?= has_error('address') ?>"><?= e($v('address')) ?></textarea><?= error_for('address') ?></div>
         </div>
+        <h3 class="wz-sub">Emergency contact</h3>
+        <div class="form-grid">
+            <?= $field('emergency_contact_name', 'Name') ?>
+            <?= $field('emergency_contact_relation', 'Relation') ?>
+            <?= $field('emergency_contact_phone', 'Phone', 'tel') ?>
+        </div>
+        <h3 class="wz-sub">Bank account (for salary)</h3>
+        <div class="form-grid">
+            <?= $field('bank_name', 'Bank name', 'text', false) ?>
+            <?= $field('account_title', 'Account title', 'text', false) ?>
+            <?= $field('account_number', 'Account number', 'text', false) ?>
+            <?= $field('iban', 'IBAN', 'text', false) ?>
+        </div>
+<?php };
+?>
+<div class="card" style="padding:18px;display:flex;gap:16px;align-items:center">
+    <?php if ($e['photo_path']): ?><img class="selfie-preview" src="<?= e(url('/portal/photo')) ?>" alt="" style="width:72px;height:72px"><?php else: ?><span class="avatar avatar-lg"><?= e(initials($e['full_name'])) ?></span><?php endif; ?>
+    <div style="flex:1;min-width:0">
+        <div class="strong" style="font-size:18px"><?= e($e['full_name']) ?></div>
+        <div class="muted small"><?= e($e['email'] ?? '') ?> · <?= e($e['employee_code']) ?></div>
+        <div class="mt-1"><?= match ($stage) {
+            'active' => '<span class="badge badge-green">Profile approved</span>',
+            'setup' => '<span class="badge badge-blue">Approved — HR is finishing your setup</span>',
+            'review' => '<span class="badge badge-blue">Waiting for HR approval</span>',
+            default => $status === 'changes_requested' ? '<span class="badge badge-amber">Changes requested</span>' : '<span class="badge badge-amber">Step ' . $current . ' of 4</span>',
+        } ?></div>
     </div>
+</div>
 
-    <h2 class="section">Emergency contact</h2>
-    <div class="card card-body"><div class="form-grid">
-        <?= $field('emergency_contact_name', 'Name') ?>
-        <?= $field('emergency_contact_relation', 'Relation') ?>
-        <?= $field('emergency_contact_phone', 'Phone', 'tel') ?>
-    </div></div>
+<?php if ($stage === 'review'): ?>
+    <div class="alert alert-info mt-2"><?= icon('clock') ?><div><strong>Thank you! Your profile was sent to HR.</strong> You will be notified when it is approved. The rest of the app (attendance, leave, payslips) unlocks after approval.</div></div>
+<?php elseif ($stage === 'setup'): ?>
+    <div class="alert alert-info mt-2"><?= icon('check-circle') ?><div><strong>Your profile is approved.</strong> HR is adding your joining date and other employment details. The rest of the app unlocks as soon as that is done.</div></div>
+<?php endif; ?>
+<?php if ($status === 'changes_requested' && $e['profile_review_note']): ?>
+    <div class="alert alert-warning mt-2"><?= icon('alert') ?><div><strong>HR asked for changes:</strong> <?= e($e['profile_review_note']) ?></div></div>
+<?php endif; ?>
 
-    <h2 class="section">Bank account (for salary)</h2>
-    <div class="card card-body"><div class="form-grid">
-        <?= $field('bank_name', 'Bank name', 'text', false) ?>
-        <?= $field('account_title', 'Account title', 'text', false) ?>
-        <?= $field('account_number', 'Account number', 'text', false) ?>
-        <?= $field('iban', 'IBAN', 'text', false) ?>
-    </div></div>
+<?php if ($editable): ?>
+<p class="small muted" style="margin:14px 4px 0">Complete the steps in order. Each step is saved as soon as you finish it. <b>The rest of the app stays locked until HR approves your profile.</b></p>
 
-    <h2 class="section">Set by HR</h2>
-    <div class="card card-body">
-        <dl class="dl" style="grid-template-columns:140px 1fr"><dt>Joining date</dt><dd><?= format_date($e['joining_date']) ?></dd><dt>Department</dt><dd><?= e($e['department'] ?? '—') ?></dd><dt>Designation</dt><dd><?= e($e['designation'] ?: '—') ?></dd><dt>Employment</dt><dd><?= e(human_label($e['employment_type'])) ?></dd></dl>
-        <p class="help">Salary, joining date and role are managed by HR.</p>
-    </div>
+<!-- Step 1: profile picture -->
+<div class="card wz <?= $stepState(1, $p['photo']) ?>" id="step-1">
+    <?= $stepHead(1, 'Profile picture', $p['photo'], 'A clear, recent photo of you') ?>
+    <form class="wz-body" method="post" action="<?= e(url('/portal/profile/photo')) ?>" enctype="multipart/form-data">
+        <?= csrf_field() ?>
+        <?php if ($p['photo']): ?><img class="selfie-preview" src="<?= e(url('/portal/photo')) ?>" alt="Your profile picture" style="width:96px;height:96px;margin-bottom:10px"><?php endif; ?>
+        <div class="field"><input type="file" name="photo" accept="image/jpeg,image/png,image/webp" data-resize="1024" required class="<?= has_error('photo') ?>"><?= error_for('photo') ?>
+            <div class="help">From your gallery or camera. Large photos are made smaller automatically.</div></div>
+        <button class="btn <?= $p['photo'] ? '' : 'btn-primary' ?> btn-block" type="submit"><?= icon('upload', 'icon icon-sm') ?> <?= $p['photo'] ? 'Change picture' : 'Upload picture' ?></button>
+    </form>
+</div>
 
-    <?php if ($editable): ?>
-        <button class="btn btn-primary btn-block mt-3" type="submit" style="height:52px"><?= icon('send', 'icon icon-sm') ?> Submit profile for review</button>
-    <?php else: ?>
-        <p class="help mt-3" style="text-align:center">Your profile is <?= $status === 'submitted' ? 'being reviewed by HR' : 'approved' ?>. To change details, contact HR.</p>
+<!-- Step 2: live selfie -->
+<div class="card wz <?= $stepState(2, $p['selfie']) ?>" id="step-2">
+    <?= $stepHead(2, 'Live selfie', $p['selfie'], 'Used to recognise you when you sign in for attendance') ?>
+    <?php if ($p['photo']): ?>
+    <form class="wz-body" method="post" action="<?= e(url('/portal/profile/selfie')) ?>">
+        <?= csrf_field() ?>
+        <input type="hidden" name="selfie" value=""><input type="hidden" name="face_descriptor" value="">
+        <?php if ($p['selfie']): ?><img class="selfie-preview" src="<?= e(url('/portal/profile/selfie')) ?>" alt="Your selfie" style="width:96px;height:96px;margin-bottom:10px"><?php endif; ?>
+        <?= error_for('selfie') ?>
+        <button class="btn <?= $p['selfie'] ? '' : 'btn-primary' ?> btn-block" type="button" data-enroll-selfie="" data-autosubmit="1"><?= icon('camera', 'icon icon-sm') ?> <?= $p['selfie'] ? 'Retake selfie' : 'Take live selfie' ?></button>
+        <div class="help">Good light, look at the camera, no mask or sunglasses. You will be asked to turn your head slightly.</div>
+    </form>
     <?php endif; ?>
-</form>
+</div>
+
+<!-- Step 3: documents -->
+<div class="card wz <?= $stepState(3, $p['documents']) ?>" id="step-3">
+    <?= $stepHead(3, 'Documents', $p['documents'], 'CNIC and at least one transcript or degree') ?>
+    <?php if ($p['photo'] && $p['selfie']): ?>
+    <div class="wz-body">
+        <div class="wz-req"><span class="<?= $p['cnic'] ? 'ok' : '' ?>"><?= icon($p['cnic'] ? 'check-circle' : 'file', 'icon icon-sm') ?> CNIC</span>
+            <span class="<?= $p['education'] ? 'ok' : '' ?>"><?= icon($p['education'] ? 'check-circle' : 'file', 'icon icon-sm') ?> Transcript / degree</span></div>
+        <?php foreach ($documents as $d): ?>
+            <div class="list-item" style="padding-left:0;padding-right:0">
+                <span class="stat-icon tone-blue"><?= icon('file') ?></span>
+                <span class="li-main"><a class="li-title" href="<?= e(url('/portal/documents/' . $d['id'])) ?>" target="_blank" rel="noopener"><?= e($docTypes[$d['doc_type']] ?? $d['doc_type']) ?></a>
+                    <span class="li-sub" style="display:block"><?= e($d['title'] ?: $d['original_name']) ?> · <?= e(number_format(max(1, $d['file_size'] / 1024))) ?> KB</span></span>
+                <form method="post" action="<?= e(url('/portal/documents/' . $d['id'] . '/delete')) ?>" data-confirm="Remove this document?"><?= csrf_field() ?><button class="btn btn-xs btn-danger" type="submit">Remove</button></form>
+            </div>
+        <?php endforeach; ?>
+        <form method="post" action="<?= e(url('/portal/documents')) ?>" enctype="multipart/form-data" style="margin-top:8px">
+            <?= csrf_field() ?>
+            <div class="form-grid">
+                <div class="field"><label for="doc_type">Document type</label><select id="doc_type" name="doc_type"><?php foreach ($docTypes as $k => $l): ?><option value="<?= $k ?>"<?= selected($k, !$p['cnic'] ? 'cnic' : ($p['education'] ? 'other' : 'transcript')) ?>><?= e($l) ?></option><?php endforeach; ?></select></div>
+                <div class="field"><label for="title">Title <span class="label-hint">(optional)</span></label><input id="title" name="title" maxlength="150" placeholder="e.g. CNIC front and back"></div>
+            </div>
+            <div class="field"><label for="document">File <span class="label-hint">(photo or PDF, up to 10 MB — made smaller automatically)</span></label><input type="file" id="document" name="document" accept="application/pdf,image/jpeg,image/png,image/webp" data-resize="1600" required class="<?= has_error('document') ?>"><?= error_for('document') ?></div>
+            <button class="btn <?= $p['documents'] ? '' : 'btn-primary' ?> btn-block" type="submit"><?= icon('upload', 'icon icon-sm') ?> Upload document</button>
+        </form>
+        <?= error_for('documents') ?>
+    </div>
+    <?php endif; ?>
+</div>
+
+<!-- Step 4: details & submit -->
+<div class="card wz <?= $stepState(4, false) ?>" id="step-4">
+    <?= $stepHead(4, 'Your details & submit', false, 'Personal details, emergency contact, bank account') ?>
+    <?php if ($p['photo'] && $p['selfie'] && $p['documents']): ?>
+    <form class="wz-body" method="post" action="<?= e(url('/portal/profile')) ?>" novalidate>
+        <?= csrf_field() ?>
+        <?php $detailsFields(); ?>
+        <button class="btn btn-primary btn-block mt-3" type="submit" style="height:52px"><?= icon('send', 'icon icon-sm') ?> Submit profile to HR</button>
+    </form>
+    <?php endif; ?>
+</div>
+<?php else: ?>
+<h2 class="section">Personal details</h2>
+<div class="card card-body"><?php $detailsFields(); ?></div>
+<?php endif; ?>
+
+<?php if (!$editable): ?>
+<h2 class="section">Documents</h2>
+<div class="card">
+    <?php foreach ($documents as $d): ?>
+        <a class="list-item" href="<?= e(url('/portal/documents/' . $d['id'])) ?>" target="_blank" rel="noopener"><span class="stat-icon tone-blue"><?= icon('file') ?></span>
+            <span class="li-main"><span class="li-title"><?= e($docTypes[$d['doc_type']] ?? $d['doc_type']) ?></span><span class="li-sub"><?= e($d['title'] ?: $d['original_name']) ?></span></span></a>
+    <?php endforeach; ?>
+    <?php if (!$documents): ?><div class="card-body muted">No documents.</div><?php endif; ?>
+    <form class="card-body" style="border-top:1px solid var(--border)" method="post" action="<?= e(url('/portal/documents')) ?>" enctype="multipart/form-data">
+        <?= csrf_field() ?>
+        <div class="form-grid">
+            <div class="field"><label for="doc_type">Add a document</label><select id="doc_type" name="doc_type"><?php foreach ($docTypes as $k => $l): ?><option value="<?= $k ?>"><?= e($l) ?></option><?php endforeach; ?></select></div>
+            <div class="field"><label for="document">File</label><input type="file" id="document" name="document" accept="application/pdf,image/jpeg,image/png,image/webp" data-resize="1600" required></div>
+        </div>
+        <button class="btn btn-block" type="submit"><?= icon('upload', 'icon icon-sm') ?> Upload</button>
+    </form>
+</div>
+<?php if ($stage === 'active'): ?>
+<h2 class="section">Set by HR</h2>
+<div class="card card-body">
+    <dl class="dl" style="grid-template-columns:140px 1fr"><dt>Joining date</dt><dd><?= format_date($e['joining_date']) ?></dd><dt>Department</dt><dd><?= e($e['department'] ?? '—') ?></dd><dt>Designation</dt><dd><?= e($e['designation'] ?: '—') ?></dd><dt>Employment</dt><dd><?= e(human_label($e['employment_type'])) ?></dd></dl>
+    <p class="help">To change your details, contact HR.</p>
+</div>
+<?php endif; ?>
+<?php endif; ?>

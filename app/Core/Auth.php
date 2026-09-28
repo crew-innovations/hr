@@ -69,7 +69,7 @@ class Auth
     private function loadUser(int $id): ?array
     {
         $user = App::db()->fetch(
-            'SELECT u.id, u.name, u.email, u.role_id, u.employee_id, u.status, u.last_login_at, r.slug AS role_slug, r.name AS role_name
+            'SELECT u.id, u.name, u.email, u.role_id, u.employee_id, u.status, u.last_login_at, u.must_change_password, r.slug AS role_slug, r.name AS role_name
              FROM users u JOIN roles r ON r.id = u.role_id
              WHERE u.id = :id AND u.deleted_at IS NULL AND u.status = \'active\'',
             ['id' => $id]

@@ -24,6 +24,13 @@ final class AuthMiddleware implements Middleware
             }
             return Response::redirect('/login');
         }
+        $user = App::auth()->user();
+        if (!empty($user['must_change_password']) && !in_array($request->path(), ['/password/change', '/logout'], true)) {
+            if ($request->wantsJson()) {
+                throw new HttpException(403, 'Choose a new password first.');
+            }
+            return Response::redirect('/password/change');
+        }
         return $next($request);
     }
 }

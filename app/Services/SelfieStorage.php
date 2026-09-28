@@ -32,9 +32,17 @@ class SelfieStorage
         }
         if (function_exists('imagecreatefromstring') && function_exists('imagejpeg')) {
             $img = @imagecreatefromstring($binary);
+            if ($img !== false && max(imagesx($img), imagesy($img)) > 480) {
+                // audit copy only (matching uses the face signature): 480 px is plenty and ~20 KB
+                $scale = 480 / max(imagesx($img), imagesy($img));
+                $small = imagecreatetruecolor((int) round(imagesx($img) * $scale), (int) round(imagesy($img) * $scale));
+                imagecopyresampled($small, $img, 0, 0, 0, 0, imagesx($small), imagesy($small), imagesx($img), imagesy($img));
+                imagedestroy($img);
+                $img = $small;
+            }
             if ($img !== false) {
                 ob_start();
-                imagejpeg($img, null, 82);
+                imagejpeg($img, null, 72);
                 $binary = (string) ob_get_clean();
                 imagedestroy($img);
             }

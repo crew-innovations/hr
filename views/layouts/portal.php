@@ -13,7 +13,9 @@ $notify = App\Core\App::get(App\Services\NotifyService::class);
 $unread = $notify->unreadCount((int) $user['id']);
 $flash = App\Core\Session::pullFlash();
 $employeeId = App\Core\App::auth()->employeeId();
-$hasPhoto = $employeeId ? (bool) App\Core\App::db()->fetchValue('SELECT photo_path FROM employees WHERE id = :id', ['id' => $employeeId]) : false;
+$me = $employeeId ? App\Core\App::db()->fetch('SELECT photo_path, profile_status, joining_date FROM employees WHERE id = :id', ['id' => $employeeId]) : null;
+$hasPhoto = !empty($me['photo_path']);
+$locked = $me !== null && App\Services\OnboardingService::stage($me) !== 'active';
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -70,7 +72,7 @@ $hasPhoto = $employeeId ? (bool) App\Core\App::db()->fetchValue('SELECT photo_pa
 <nav class="tabbar" aria-label="Portal">
     <?php foreach ($tabs as [$url, $ic, $label, $exact]):
         $active = $exact ? $path === $url : ($path === $url || str_starts_with($path, $url . '/')); ?>
-        <a href="<?= e(url($url)) ?>" class="<?= $active ? 'active' : '' ?>"><?= icon($ic) ?><span><?= e($label) ?></span></a>
+        <a href="<?= e(url($url)) ?>" class="<?= $active ? 'active' : '' ?><?= $locked && $url !== '/portal/profile' ? ' locked' : '' ?>"<?= $locked && $url !== '/portal/profile' ? ' aria-disabled="true" tabindex="-1"' : '' ?>><?= icon($ic) ?><span><?= e($label) ?></span></a>
     <?php endforeach; ?>
 </nav>
 <script src="<?= e(asset('js/app.js')) ?>"></script>
