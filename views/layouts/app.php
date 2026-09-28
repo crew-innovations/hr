@@ -81,17 +81,18 @@ foreach ($nav as $item) {
     <meta name="robots" content="noindex, nofollow">
     <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
     <title><?= e(($title ?? 'Dashboard') . ' · ' . setting('company_name', 'Crew Innovations') . ' HR') ?></title>
-    <link rel="icon" href="<?= e(asset('img/logo-mark.svg')) ?>" type="image/svg+xml">
+    <link rel="icon" href="<?= e(asset('img/favicon.png')) ?>" type="image/png">
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 </head>
 <body>
 <?= \App\Core\View::partial('partials/icons') ?>
 <div class="shell">
     <aside class="sidebar" id="sidebar" aria-label="Main navigation">
-        <div class="sidebar-brand">
-            <img src="<?= e(asset('img/logo-mark.svg')) ?>" alt="">
-            <div class="brand-text"><strong><?= e(setting('company_name', 'CREW INNOVATIONS')) ?></strong><span>HR &amp; Payroll</span></div>
-        </div>
+        <a class="sidebar-brand" href="<?= e(url('/')) ?>" aria-label="<?= e(setting('company_name', 'CREW INNOVATIONS')) ?> — home">
+            <img class="brand-logo" src="<?= e(asset('img/logo.png')) ?>" alt="<?= e(setting('company_name', 'CREW INNOVATIONS')) ?>">
+            <img class="brand-icon" src="<?= e(asset('img/logo-icon.png')) ?>" alt="">
+            <div class="brand-text"><span>HR &amp; Payroll</span></div>
+        </a>
         <nav class="nav">
             <?php foreach ($visible as $item): ?>
                 <?php if (array_key_exists('section', $item)): ?>

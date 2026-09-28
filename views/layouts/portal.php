@@ -31,7 +31,7 @@ $locked = $me !== null && App\Services\OnboardingService::stage($me) !== 'active
     <meta name="apple-mobile-web-app-title" content="Crew HR">
     <link rel="manifest" href="<?= e(url('manifest.webmanifest')) ?>">
     <link rel="apple-touch-icon" href="<?= e(asset('img/app-icon-192.png')) ?>">
-    <link rel="icon" href="<?= e(asset('img/logo-mark.svg')) ?>" type="image/svg+xml">
+    <link rel="icon" href="<?= e(asset('img/favicon.png')) ?>" type="image/png">
     <title><?= e(($title ?? 'Home') . ' · Crew HR') ?></title>
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 </head>
@@ -41,7 +41,7 @@ $locked = $me !== null && App\Services\OnboardingService::stage($me) !== 'active
     <?php if ($path !== '/portal'): ?>
         <a class="appbar-btn" href="<?= e(url('/portal')) ?>" aria-label="Home"><?= icon('chevron-left') ?></a>
     <?php else: ?>
-        <img class="appbar-logo" src="<?= e(asset('img/logo-mark.svg')) ?>" alt="">
+        <img class="appbar-logo" src="<?= e(asset('img/logo-icon.png')) ?>" alt="<?= e(setting('company_name', 'CREW INNOVATIONS')) ?>">
     <?php endif; ?>
     <div class="appbar-title"><?= e($title ?? 'Home') ?></div>
     <a class="appbar-btn" href="<?= e(url('/notifications')) ?>" aria-label="Notifications"><?= icon('bell') ?><?php if ($unread): ?><span class="dot"><?= $unread > 9 ? '9+' : $unread ?></span><?php endif; ?></a>

@@ -10,7 +10,7 @@
   (keeps employees) or everything (fresh start). Settings, admin logins, departments, leave types and holidays are kept.
   A full backup is taken first.
 
-Upgrade the same way as before: upload `crew-hr-1.4.1.zip` to `public_html`, extract and overwrite, then open the site.
+Upgrade the same way as before: upload `crew-hr-1.4.2.zip` to `public_html`, extract and overwrite, then open the site.
 The database update runs automatically. If automatic deployment from GitHub is set up, nothing needs to be uploaded.
 
 ## Fixed in 1.4.1
@@ -20,3 +20,9 @@ The database update runs automatically. If automatic deployment from GitHub is s
   attendance entry.
 * The live selfie capture skips a blurred or turned frame instead of starting over, and builds the face reference only
   from straight, consistent frames.
+
+## 1.4.2 — company logo everywhere
+The official CREW INNOVATIONS logo replaces the placeholder "C" mark everywhere: browser tab icon, sidebar, employee
+app header, home-screen app icon, sign-in page, installer and payslips.
+If an older logo was uploaded under **Settings → Company**, remove it there (or upload the new one), because an
+uploaded logo takes priority on the sign-in page and payslips.
