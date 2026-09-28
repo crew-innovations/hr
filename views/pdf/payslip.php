@@ -48,7 +48,8 @@ $gross = $item['gross_earnings'];
     .rows td.amt { text-align: right; font-weight: bold; white-space: nowrap; }
     .rows tr.total td { border-top: 1.5px solid #152a4d; border-bottom: 0; font-weight: bold; padding-top: 9px; }
     .stats { margin-top: 18px; background: #f3f5f8; border-radius: 6px; }
-    .stats td { text-align: center; padding: 11px 6px; width: 25%; }
+    .stats td { text-align: center; padding: 11px 6px; }
+    .exception { margin-top: 8px; font-size: 8pt; color: #5b4a8b; background: #f4f1fb; border-radius: 6px; padding: 7px 10px; }
     .stats .num { font-size: 13pt; font-weight: bold; color: #152a4d; margin-top: 2px; }
     .net { margin-top: 16px; background: #152a4d; border-radius: 6px; }
     .net td { padding: 18px 22px; color: #fff; }
@@ -122,12 +123,18 @@ $gross = $item['gross_earnings'];
             </td>
         </tr></table>
 
+        <?php $exception = (float) ($item['exception_leave_days'] ?? 0); ?>
         <table class="stats"><tr>
             <td><div class="label">Working Days</div><div class="num"><?= e(days($item['working_days'])) ?></div></td>
             <td><div class="label">Paid Leaves</div><div class="num"><?= e(days($item['paid_leave_days'])) ?></div></td>
+            <?php if ($exception > 0): ?><td><div class="label">Exception Leave</div><div class="num"><?= e(days($item['exception_leave_days'])) ?></div></td><?php endif; ?>
             <td><div class="label">Unpaid Leaves</div><div class="num"><?= e(days($item['total_unpaid_days'])) ?></div></td>
             <td><div class="label">Days Paid</div><div class="num"><?= e(days($item['days_paid'])) ?></div></td>
         </tr></table>
+        <?php if ($exception > 0): ?>
+            <div class="exception"><b>Exception leave</b> (paid, not taken from the monthly leave balance):
+                <?= e(implode(' · ', array_map(fn ($d) => date('d M', strtotime((string) $d['date'])) . ((float) $d['days'] < 1 ? ' (half day)' : '') . ($d['reason'] !== '' ? ' — ' . $d['reason'] : ''), $exceptionDays ?? []))) ?></div>
+        <?php endif; ?>
 
         <table class="net"><tr>
             <td class="lbl">NET PAY</td>

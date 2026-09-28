@@ -41,7 +41,7 @@ final class AdvanceController extends Controller
     {
         return $this->view('advances/create', [
             'title' => 'New salary advance',
-            'employees' => $this->db()->fetchAll("SELECT id, full_name, employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' ORDER BY full_name"),
+            'employees' => $this->db()->fetchAll("SELECT id, full_name, employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' AND joining_date IS NOT NULL ORDER BY full_name"),
             'preselect' => ctype_digit((string) $request->query('employee_id', '')) ? (int) $request->query('employee_id') : null,
             'nextPeriod' => $this->firstOpenPeriod(),
         ]);

@@ -48,6 +48,20 @@ final class ExceptionLeaveAndResetTest extends DatabaseTestCase
         $run = App::get(PayrollService::class)->calculate(Period::fromString('2026-09'), 1)['run'];
         $item = $this->db->fetch('SELECT * FROM payroll_items WHERE payroll_run_id = :r AND employee_id = :e', ['r' => $run['id'], 'e' => $id]);
         $this->assertSame('52000.00', $item['net_salary'], 'no deduction for exception leave');
+        $this->assertSame('2.0', $item['paid_leave_days'], 'balance-paid leave only');
+        $this->assertSame('1.5', $item['exception_leave_days'], 'exception leave on its own line');
+
+        // the payslip shows exception leave separately, with dates and reasons
+        $payslips = App::get(\App\Services\PayslipService::class);
+        $html = $payslips->renderHtml($payslips->item((int) $item['id']));
+        $this->assertStringContainsString('Exception Leave', $html);
+        $this->assertStringContainsString('03 Sep — Bad weather', $html);
+        $this->assertStringContainsString('04 Sep (half day) — Personal matter', $html);
+        $this->assertStringStartsWith('%PDF', $payslips->renderPdf($payslips->item((int) $item['id'])));
+
+        $report = App::get(\App\Services\ReportService::class)->payroll(Period::fromString('2026-09'), []);
+        $this->assertSame('Exception Leave', $report['headers'][6]);
+        $this->assertSame(count($report['headers']), count($report['totals']));
 
         // a further normal leave in the same month is unpaid (balance used up)
         $this->attendance()->mark($id, '2026-09-05', 'leave', $this->casual());

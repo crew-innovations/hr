@@ -147,6 +147,15 @@ final class OnboardingWorkflowTest extends DatabaseTestCase
         $this->onboarding()->savePhoto($id, $this->tmpImage(400, 400), null); // approved profiles are no longer editable by the employee
     }
 
+    public function testNoAdvanceForEmployeesStillOnboarding(): void
+    {
+        $admin = $this->createAdmin();
+        $acc = $this->onboarding()->createAccount(['full_name' => 'New Joiner', 'email' => 'new.joiner@example.com'], $admin);
+        $this->expectException(BusinessRuleException::class);
+        App::get(\App\Services\AdvanceService::class)->create(['employee_id' => $acc['employee_id'], 'amount' => '5000', 'advance_date' => '2026-09-10',
+            'settlement_start' => '2026-10', 'payment_method' => 'cash'], $admin);
+    }
+
     public function testDocumentsAreCompressed(): void
     {
         $this->createAdmin();

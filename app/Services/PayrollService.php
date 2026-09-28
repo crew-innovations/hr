@@ -216,6 +216,7 @@ class PayrollService
             'account_title' => $employee['account_title'],
             'account_number' => $employee['account_number'],
             'iban' => $employee['iban'],
+            'exception_leave_days' => Days::fromHalves($attendance['exception_leave']),
             'leave_balance_opening' => $leaveSummary['available'],
             'leave_balance_closing' => $leaveSummary['remaining'],
             'calculation_snapshot' => json_encode([
@@ -258,13 +259,14 @@ class PayrollService
     {
         $records = [];
         foreach (App::db()->fetchAll(
-            'SELECT attendance_date, status, paid_leave_days, unpaid_days, late_minutes FROM attendance_records
-             WHERE employee_id = :e AND attendance_date BETWEEN :s AND :t',
+            'SELECT a.attendance_date, a.status, a.paid_leave_days, a.unpaid_days, a.late_minutes, a.remarks, COALESCE(lt.always_paid, 0) AS always_paid
+             FROM attendance_records a LEFT JOIN leave_types lt ON lt.id = a.leave_type_id
+             WHERE a.employee_id = :e AND a.attendance_date BETWEEN :s AND :t',
             ['e' => $employee['id'], 's' => $period->start()->format('Y-m-d'), 't' => $period->end()->format('Y-m-d')]
         ) as $row) {
             $records[$row['attendance_date']] = $row;
         }
-        $s = ['present' => 0, 'paid_leave' => 0, 'unpaid_leave' => 0, 'absent' => 0, 'half_day_absent' => 0,
+        $s = ['present' => 0, 'paid_leave' => 0, 'exception_leave' => 0, 'exception_days' => [], 'unpaid_leave' => 0, 'absent' => 0, 'half_day_absent' => 0,
             'not_employed' => 0, 'unmarked' => 0, 'holidays' => 0, 'weekly_off' => 0, 'late_count' => 0, 'by_status' => []];
         $grace = App::settings()->int('grace_minutes', 15);
 
@@ -294,7 +296,13 @@ class PayrollService
             $paid = Days::toHalves($record['paid_leave_days']);
             $unpaid = Days::toHalves($record['unpaid_days']);
             $s['present'] += $meta['workedHalves'];
-            $s['paid_leave'] += $paid;
+            if ((int) $record['always_paid'] === 1 && $paid > 0) {
+                // exception leave: paid, not from the balance - shown on its own line on the payslip
+                $s['exception_leave'] += $paid;
+                $s['exception_days'][] = ['date' => $date, 'days' => Days::fromHalves($paid), 'reason' => self::exceptionReason((string) $record['remarks'])];
+            } else {
+                $s['paid_leave'] += $paid;
+            }
             match ($status) {
                 AttendanceStatus::ABSENT => $s['absent'] += $unpaid,
                 AttendanceStatus::HALF_DAY_ABSENT => $s['half_day_absent'] += $unpaid,
@@ -308,6 +316,13 @@ class PayrollService
             }
         }
         return $s;
+    }
+
+    /** The HR reason from an attendance remark (drops the "Leave request #12 approved as exception —" prefix). */
+    private static function exceptionReason(string $remarks): string
+    {
+        $reason = preg_replace('/^Leave request #\d+ approved as exception\s*[—-]\s*/u', '', trim($remarks)) ?? '';
+        return mb_substr($reason, 0, 80);
     }
 
     /** @return array<string,mixed> */

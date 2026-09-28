@@ -144,7 +144,9 @@
     function syncDependents() {
         $$('[data-show-when]').forEach((el) => {
             const [field, values] = el.dataset.showWhen.split('=');
-            const input = document.querySelector('[name="' + field + '"]:checked') || document.querySelector('[name="' + field + '"]');
+            // look only inside the same form/dialog: other forms on the page may use the same field name
+            const scope = el.closest('form') || el.closest('dialog') || document;
+            const input = scope.querySelector('[name="' + field + '"]:checked') || scope.querySelector('[name="' + field + '"]');
             if (!input) return;
             const val = input.type === 'checkbox' ? (input.checked ? '1' : '0') : input.value;
             el.classList.toggle('hidden', !values.split(',').includes(val));

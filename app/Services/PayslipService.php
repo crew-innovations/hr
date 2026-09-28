@@ -61,9 +61,14 @@ class PayslipService
         $account = (string) ($item['iban'] ?: $item['account_number']);
         $masked = $account !== '' ? '•••• ' . substr(preg_replace('/\s+/', '', $account), -4) : '—';
 
+        // exception leave dates + reasons, from the historical snapshot (never recomputed)
+        $snapshot = json_decode((string) ($item['calculation_snapshot'] ?? ''), true);
+        $exceptionDays = is_array($snapshot) ? (array) ($snapshot['attendance']['exception_days'] ?? []) : [];
+
         return [
             'item' => $item,
             'draft' => $draft,
+            'exceptionDays' => $exceptionDays,
             'company' => [
                 'name' => $settings->get('company_name'),
                 'address' => $settings->get('company_address'),

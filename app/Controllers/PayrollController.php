@@ -173,7 +173,7 @@ final class PayrollController extends Controller
             'title' => 'Earnings & deductions',
             'period' => $period,
             'rows' => $rows,
-            'employees' => $this->db()->fetchAll("SELECT id, full_name, employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' ORDER BY full_name"),
+            'employees' => $this->db()->fetchAll("SELECT id, full_name, employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' AND joining_date IS NOT NULL ORDER BY full_name"),
             'locked' => App::get(PayrollLockService::class)->isLocked($period),
             'preselect' => ctype_digit((string) $request->query('employee_id', '')) ? (int) $request->query('employee_id') : null,
         ]);

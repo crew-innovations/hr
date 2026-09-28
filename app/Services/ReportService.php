@@ -21,13 +21,14 @@ class ReportService
     public function attendance(Period $period, array $filters): array
     {
         $grid = App::get(AttendanceService::class)->grid($period, $filters);
-        $headers = ['Employee ID', 'Employee', 'Department', 'Present', 'Absent', 'Paid Leave', 'Unpaid Leave', 'Half Day Absent', 'Half Day Leave', 'Holidays', 'Weekly Off', 'Unmarked Working Days'];
+        $headers = ['Employee ID', 'Employee', 'Department', 'Present', 'Absent', 'Paid Leave', 'Exception Leave', 'Unpaid Leave', 'Half Day Absent', 'Half Day Leave', 'Holidays', 'Weekly Off', 'Unmarked Working Days'];
         $rows = [];
         $calendar = App::get(CalendarService::class);
         $working = $calendar->workingDates($period);
+        $exceptionTypes = array_map('intval', App::db()->fetchColumn('SELECT id FROM leave_types WHERE always_paid = 1'));
         foreach ($grid['employees'] as $e) {
             $records = $grid['records'][(int) $e['id']] ?? [];
-            $c = ['present' => 0, 'absent' => 0, 'paid' => 0, 'unpaid' => 0, 'hda' => 0, 'hdl' => 0, 'holiday' => 0, 'weekly_off' => 0];
+            $c = ['present' => 0, 'absent' => 0, 'paid' => 0, 'exception' => 0, 'unpaid' => 0, 'hda' => 0, 'hdl' => 0, 'holiday' => 0, 'weekly_off' => 0];
             foreach ($records as $r) {
                 match ($r['status']) {
                     'present' => $c['present'] += 2,
@@ -39,7 +40,11 @@ class ReportService
                     default => null,
                 };
                 if (in_array($r['status'], ['leave', 'half_day_leave', 'unpaid_leave'], true)) {
-                    $c['paid'] += Days::toHalves($r['paid_leave_days']);
+                    if (in_array((int) ($r['leave_type_id'] ?? 0), $exceptionTypes, true)) {
+                        $c['exception'] += Days::toHalves($r['paid_leave_days']);
+                    } else {
+                        $c['paid'] += Days::toHalves($r['paid_leave_days']);
+                    }
                     $c['unpaid'] += Days::toHalves($r['unpaid_days']);
                 }
             }
@@ -52,7 +57,7 @@ class ReportService
             $rows[] = [
                 $e['employee_code'], $e['full_name'], $e['department'] ?? '',
                 Days::format(Days::fromHalves($c['present'])), Days::format(Days::fromHalves($c['absent'])),
-                Days::format(Days::fromHalves($c['paid'])), Days::format(Days::fromHalves($c['unpaid'])),
+                Days::format(Days::fromHalves($c['paid'])), Days::format(Days::fromHalves($c['exception'])), Days::format(Days::fromHalves($c['unpaid'])),
                 Days::format(Days::fromHalves($c['hda'])), Days::format(Days::fromHalves($c['hdl'])),
                 Days::format(Days::fromHalves($c['holiday'])), Days::format(Days::fromHalves($c['weekly_off'])),
                 (string) $unmarked,
@@ -64,7 +69,7 @@ class ReportService
     /** @param array{department_id?:?int,employee_id?:?int} $filters */
     public function payroll(Period $period, array $filters): array
     {
-        $headers = ['Employee ID', 'Employee', 'Department', 'Basic Salary', 'Gross Earnings', 'Paid Leave', 'Unpaid Days', 'Attendance Deduction', 'Tax', 'Advance', 'Other Deductions', 'Total Deductions', 'Net Salary'];
+        $headers = ['Employee ID', 'Employee', 'Department', 'Basic Salary', 'Gross Earnings', 'Paid Leave', 'Exception Leave', 'Unpaid Days', 'Attendance Deduction', 'Tax', 'Advance', 'Other Deductions', 'Total Deductions', 'Net Salary'];
         $run = App::get(PayrollService::class)->run($period);
         if ($run === null) {
             return ['headers' => $headers, 'rows' => [], 'totals' => null, 'run' => null];
@@ -89,7 +94,7 @@ class ReportService
             $values = [$i['basic_salary'], $i['gross_earnings'], null, null, $i['attendance_deduction'], $i['income_tax'], $i['advance_deduction'], $i['other_deductions'], $i['total_deductions'], $i['net_salary']];
             $rows[] = [
                 $i['employee_code'], $i['employee_name'], $i['department_name'] ?? '',
-                $i['basic_salary'], $i['gross_earnings'], Days::format($i['paid_leave_days']), Days::format($i['total_unpaid_days']),
+                $i['basic_salary'], $i['gross_earnings'], Days::format($i['paid_leave_days']), Days::format($i['exception_leave_days'] ?? '0'), Days::format($i['total_unpaid_days']),
                 $i['attendance_deduction'], $i['income_tax'], $i['advance_deduction'], $i['other_deductions'], $i['total_deductions'], $i['net_salary'],
             ];
             foreach ([0 => 'basic_salary', 1 => 'gross_earnings', 2 => 'attendance_deduction', 3 => 'income_tax', 4 => 'advance_deduction', 5 => 'other_deductions', 6 => 'total_deductions', 7 => 'net_salary'] as $k => $col) {
@@ -97,7 +102,7 @@ class ReportService
             }
             unset($values);
         }
-        $totals = ['', 'TOTAL (' . count($items) . ')', '', Money::fromMinor($t[0]), Money::fromMinor($t[1]), '', '', Money::fromMinor($t[2]), Money::fromMinor($t[3]), Money::fromMinor($t[4]), Money::fromMinor($t[5]), Money::fromMinor($t[6]), Money::fromMinor($t[7])];
+        $totals = ['', 'TOTAL (' . count($items) . ')', '', Money::fromMinor($t[0]), Money::fromMinor($t[1]), '', '', '', Money::fromMinor($t[2]), Money::fromMinor($t[3]), Money::fromMinor($t[4]), Money::fromMinor($t[5]), Money::fromMinor($t[6]), Money::fromMinor($t[7])];
         return ['headers' => $headers, 'rows' => $rows, 'totals' => $totals, 'run' => $run];
     }
 

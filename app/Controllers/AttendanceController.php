@@ -55,7 +55,7 @@ final class AttendanceController extends Controller
             'calendar' => App::get(CalendarService::class),
             'departments' => $this->db()->fetchAll('SELECT id, name FROM departments WHERE deleted_at IS NULL ORDER BY name'),
             'leaveTypes' => $this->leaveTypes(),
-            'employeeOptions' => $this->db()->fetchAll("SELECT id, full_name, employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' ORDER BY full_name"),
+            'employeeOptions' => $this->db()->fetchAll("SELECT id, full_name, employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' AND joining_date IS NOT NULL ORDER BY full_name"),
         ]);
     }
 
@@ -245,7 +245,7 @@ final class AttendanceController extends Controller
     /** @return list<array<string,mixed>> active employees for the manual-entry form */
     public static function manualEmployees(): array
     {
-        return App::db()->fetchAll("SELECT id, full_name, employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' ORDER BY full_name");
+        return App::db()->fetchAll("SELECT id, full_name, employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' AND joining_date IS NOT NULL ORDER BY full_name");
     }
 
     public function signIns(Request $request): Response
@@ -277,7 +277,7 @@ final class AttendanceController extends Controller
     public function template(Request $request): Response
     {
         $rows = [['employee_id', 'date', 'status', 'leave_type', 'check_in', 'check_out', 'remarks']];
-        $sample = $this->db()->fetchAll("SELECT employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' ORDER BY employee_code LIMIT 3");
+        $sample = $this->db()->fetchAll("SELECT employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active' AND joining_date IS NOT NULL ORDER BY employee_code LIMIT 3");
         $codes = $sample ? array_column($sample, 'employee_code') : ['CI-0001'];
         $today = date('Y-m-d');
         $examples = [['P', '', '09:02', '18:05', ''], ['L', 'CL', '', '', 'Family event'], ['HDL', 'SL', '09:00', '13:00', 'Doctor visit'], ['HDA', '', '13:30', '18:00', 'Arrived late']];

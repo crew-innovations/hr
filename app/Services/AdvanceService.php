@@ -30,6 +30,9 @@ class AdvanceService
             throw new BusinessRuleException('Monthly installment must be between 1 and the advance amount.');
         }
         App::get(PayrollLockService::class)->assertUnlocked($data['settlement_start'], 'Settlement cannot start in a finalized payroll month.');
+        if (!App::db()->fetchValue('SELECT joining_date FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => (int) $data['employee_id']])) {
+            throw new BusinessRuleException('This employee is still onboarding. Add their employment details (joining date, salary) before recording an advance.');
+        }
         $id = App::db()->insert('salary_advances', [
             'employee_id' => (int) $data['employee_id'],
             'amount' => Money::fromMinor($amount),

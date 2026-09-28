@@ -54,6 +54,7 @@ $h = fn ($v) => days(App\Support\Days::fromHalves((int) $v));
                 <dt>Working days (divisor)</dt><dd class="num"><?= e(days($item['working_days'])) ?></dd>
                 <dt>Present days</dt><dd class="num"><?= e(days($item['present_days'])) ?></dd>
                 <dt>Paid leave used</dt><dd class="num"><?= e(days($item['paid_leave_days'])) ?></dd>
+                <?php if ((float) ($item['exception_leave_days'] ?? 0) > 0): ?><dt>Exception leave (paid, not from balance)</dt><dd class="num"><?= e(days($item['exception_leave_days'])) ?></dd><?php endif; ?>
                 <dt>Unpaid leave</dt><dd class="num"><?= e(days($item['unpaid_leave_days'])) ?></dd>
                 <dt>Absent days</dt><dd class="num"><?= e(days($item['absent_days'])) ?></dd>
                 <dt>Half day absent (deducted)</dt><dd class="num"><?= e(days($item['half_day_absent_days'])) ?></dd>

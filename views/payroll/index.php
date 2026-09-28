@@ -118,7 +118,7 @@ $by = fn (?string $k) => $k && isset($users[$run[$k]]) ? ' by ' . $users[$run[$k
                     <td><div class="person" style="min-width:160px"><div><a class="name" href="<?= e(url('/payroll/items/' . $i['id'])) ?>"><?= e($i['employee_name']) ?></a><span class="sub"><?= e($i['employee_code']) ?><?php if ($w): ?> · <span style="color:var(--amber)" title="<?= e(implode("\n", $w)) ?>"><?= icon('alert', 'icon icon-sm') ?> <?= count($w) ?> warning<?= count($w) > 1 ? 's' : '' ?></span><?php endif; ?></span></div></div></td>
                     <td><?= e($i['department_name'] ?? '—') ?></td>
                     <td class="num"><?= e(money($i['gross_earnings'])) ?></td>
-                    <td class="num"><?= e(days($i['paid_leave_days'])) ?></td>
+                    <td class="num"><?= e(days($i['paid_leave_days'])) ?><?php if ((float) ($i['exception_leave_days'] ?? 0) > 0): ?><div class="small" style="color:var(--purple)" title="Exception leave: paid, not from the balance">+<?= e(days($i['exception_leave_days'])) ?> exc.</div><?php endif; ?></td>
                     <td class="num"><?= (float) $i['total_unpaid_days'] > 0 ? '<span style="color:var(--red)">' . e(days($i['total_unpaid_days'])) . '</span>' : '0' ?></td>
                     <td class="num"><?= e(money(App\Support\Money::fromMinor(App\Support\Money::toMinor($i['total_deductions']) - App\Support\Money::toMinor($i['advance_deduction'])))) ?></td>
                     <td class="num"><?= (float) $i['advance_deduction'] > 0 ? e(money($i['advance_deduction'])) : '—' ?></td>

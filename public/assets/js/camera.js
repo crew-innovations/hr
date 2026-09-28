@@ -311,24 +311,31 @@
                 const canvases = [];
                 const descriptors = [];
                 let error = null;
+                let multiple = false;
                 for (let i = 0; i < frames && !closed; i++) {
                     const canvas = snapshot();
                     const all = await window.faceapi.detectAllFaces(canvas, detectorOptions()).withFaceLandmarks(true).withFaceDescriptors();
-                    if (all.length !== 1 || all[0].detection.score < 0.6) {
-                        error = all.length > 1 ? 'Only you should be in the photo.' : 'Face not clear — hold still in good light.';
-                        break;
+                    if (all.length > 1) { multiple = true; break; }
+                    // only clear, frontal frames are used (a blink or head movement just skips that frame)
+                    if (all.length === 1 && all[0].detection.score >= 0.6 && Math.abs(yawOf(all[0].landmarks)) <= STRAIGHT_RATIO * 1.5) {
+                        canvases.push(canvas);
+                        descriptors.push(Array.from(all[0].descriptor));
                     }
-                    canvases.push(canvas);
-                    descriptors.push(Array.from(all[0].descriptor));
                     if (i < frames - 1) await wait(120);
                 }
                 if (closed) return;
-                if (!error) {
-                    for (let i = 0; i < descriptors.length && !error; i++) {
-                        for (let j = i + 1; j < descriptors.length; j++) {
-                            if (euclid(descriptors[i], descriptors[j]) > FRAME_AGREEMENT) { error = 'Hold still while the photo is taken.'; break; }
-                        }
-                    }
+                // keep the largest group of frames that agree with each other (around the most central frame)
+                const need = Math.max(2, Math.ceil(frames / 2));
+                let keep = [];
+                if (multiple) {
+                    error = 'Only you should be in the photo.';
+                } else if (descriptors.length >= need) {
+                    let best = 0, bestSum = Infinity;
+                    descriptors.forEach((d, i) => { const sum = descriptors.reduce((acc, e) => acc + euclid(d, e), 0); if (sum < bestSum) { bestSum = sum; best = i; } });
+                    keep = descriptors.map((d, i) => i).filter((i) => euclid(descriptors[i], descriptors[best]) <= FRAME_AGREEMENT);
+                }
+                if (!error && keep.length < need) {
+                    error = descriptors.length < need ? 'Face not clear — look straight at the camera in good light.' : 'Hold still while the photo is taken.';
                 }
                 busy = false;
                 if (error) {
@@ -338,8 +345,9 @@
                     loopTimer = setTimeout(loop, 400);
                     return;
                 }
-                const avg = descriptors[0].map((_, k) => descriptors.reduce((s, d) => s + d[k], 0) / descriptors.length);
-                const picked = canvases[Math.floor(canvases.length / 2)];
+                const used = keep.map((i) => descriptors[i]);
+                const avg = used[0].map((_, k) => used.reduce((sum, d) => sum + d[k], 0) / used.length);
+                const picked = canvases[keep[Math.floor(keep.length / 2)]];
                 finish({
                     dataUrl: picked.toDataURL('image/jpeg', 0.85),
                     descriptor: avg.map((v) => Math.round(v * 1e6) / 1e6),
