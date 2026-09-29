@@ -102,6 +102,9 @@ class AttendanceService
             ]);
             $this->locks->markDirty(Period::fromDate($date)->key());
             App::audit()->log('attendance.created', 'attendance', $id, "{$employee['full_name']} — " . format_date($date) . ': ' . AttendanceStatus::meta($status)['label'], null, $data + ['date' => $date]);
+            if ($status === AttendanceStatus::ABSENT) {
+                $this->absenceAlert((int) $id, $employeeId, $employee['full_name'], $date, $source, null);
+            }
             return [['id' => $id] + $data, true];
         }
         $comparable = array_intersect_key($existing, $data);
@@ -119,7 +122,50 @@ class AttendanceService
         $this->locks->markDirty(Period::fromDate($date)->key());
         App::audit()->log('attendance.updated', 'attendance', $existing['id'], "{$employee['full_name']} — " . format_date($date) . ': '
             . AttendanceStatus::meta($existing['status'])['label'] . ' → ' . AttendanceStatus::meta($status)['label'], $comparable, $data);
+        if ($status === AttendanceStatus::ABSENT && $existing['status'] !== AttendanceStatus::ABSENT) {
+            $this->absenceAlert((int) $existing['id'], $employeeId, $employee['full_name'], $date, $source, $existing['absence_alert_at'] ?? null);
+        }
         return [$existing + $data, true];
+    }
+
+    /**
+     * Tells the employee and HR (in the app, on the phone and by email) that a day was marked
+     * Absent. Only recent days (last 7) and only once per employee and day.
+     */
+    private function absenceAlert(int $recordId, int $employeeId, string $name, string $date, string $source, ?string $alreadySent): void
+    {
+        $settings = App::settings();
+        $today = date('Y-m-d');
+        if ($alreadySent !== null || $date > $today || $date < date('Y-m-d', strtotime('-7 days'))) {
+            return;
+        }
+        $toEmployee = $settings->bool('absence_alert_employee');
+        $toHr = $settings->bool('absence_alert_hr');
+        $extra = trim((string) $settings->get('absence_alert_email', ''));
+        if (!$toEmployee && !$toHr && $extra === '') {
+            return;
+        }
+        App::db()->update('attendance_records', ['absence_alert_at' => date('Y-m-d H:i:s')], ['id' => $recordId]);
+        $day = format_date($date, 'D, d M Y');
+        $why = match ($source) {
+            'web', 'auto' => 'there was no sign-in',
+            'biometric', 'api', 'csv' => 'the attendance machine has no record of you',
+            default => 'it was recorded by HR',
+        };
+        $notify = App::get(NotifyService::class);
+        if ($toEmployee) {
+            $notify->toEmployee($employeeId, 'You were marked absent on ' . $day,
+                "Your attendance for $day is Absent because $why. An absent day is unpaid. If you were at work, on leave, or could not sign in, tell HR today so it can be corrected.",
+                '/portal/attendance', true);
+        }
+        $hrTitle = $name . ' absent on ' . $day;
+        $hrBody = "$name is marked Absent for $day ($why).";
+        if ($toHr) {
+            $notify->toPermission('attendance.edit', $hrTitle, $hrBody, '/attendance/day?date=' . $date, true);
+        }
+        if ($extra !== '') {
+            $notify->queueEmail($extra, null, $hrTitle, $hrBody . "\n\nOpen: " . rtrim((string) \App\Core\Config::get('app.url'), '/') . url('/attendance/day?date=' . $date));
+        }
     }
 
     public function clear(int $employeeId, string $date, ?int $userId = null): void

@@ -1,0 +1,182 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration;
+
+use App\Core\App;
+use App\Core\ValidationException;
+use App\Models\AttendanceStatus;
+use App\Services\AttendanceService;
+use App\Services\NotifyService;
+use App\Services\PushService;
+use App\Services\Scheduler;
+use App\Services\WebAttendanceService;
+use App\Support\WebPush;
+use DateTimeImmutable;
+
+/** Absence emails, phone push notifications and automatic clean-up (v1.7). */
+final class NotificationsAndCleanupTest extends DatabaseTestCase
+{
+    private int $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->admin = $this->createAdmin();
+    }
+
+    /** An employee with a portal login. @return array{0:int,1:int} [employee id, user id] */
+    private function employeeWithLogin(string $name = 'Ali Raza'): array
+    {
+        $id = $this->createEmployee($name);
+        $role = (int) $this->db->fetchValue("SELECT id FROM roles WHERE slug = 'employee'");
+        $user = $this->db->insert('users', ['role_id' => $role, 'employee_id' => $id, 'name' => $name,
+            'email' => strtolower(str_replace(' ', '.', $name)) . '@staff.example.com', 'password_hash' => password_hash('Secret12345', PASSWORD_DEFAULT)]);
+        return [$id, $user];
+    }
+
+    private function rows(string $sql, array $params = []): int
+    {
+        return (int) $this->db->fetchValue($sql, $params);
+    }
+
+    // ------------------------------------------------------------------ absence alerts
+    public function testAbsenceIsEmailedToTheEmployeeAndHrOnce(): void
+    {
+        [$id, $user] = $this->employeeWithLogin();
+        App::settings()->set('absence_alert_email', 'hr-team@example.com');
+        $today = date('Y-m-d');
+        $attendance = App::get(AttendanceService::class);
+        $attendance->mark($id, $today, AttendanceStatus::ABSENT, null, ['remarks' => 'No sign-in'], 'auto', null);
+
+        $this->assertSame(1, $this->rows("SELECT COUNT(*) FROM notifications WHERE user_id = :u AND title LIKE 'You were marked absent%'", ['u' => $user]));
+        $this->assertSame(1, $this->rows("SELECT COUNT(*) FROM notifications WHERE user_id = :u AND title LIKE 'Ali Raza absent on%'", ['u' => $this->admin]));
+        $this->assertSame(1, $this->rows("SELECT COUNT(*) FROM email_logs WHERE to_email = 'ali.raza@staff.example.com' AND subject LIKE 'You were marked absent%' AND body LIKE '%no sign-in%'"));
+        $this->assertSame(1, $this->rows("SELECT COUNT(*) FROM email_logs WHERE to_email = 'admin@example.com' AND subject LIKE 'Ali Raza absent%'"));
+        $this->assertSame(1, $this->rows("SELECT COUNT(*) FROM email_logs WHERE to_email = 'hr-team@example.com'"));
+
+        // corrected to present and back to absent the same day: nobody is told twice
+        $attendance->mark($id, $today, AttendanceStatus::PRESENT, null, [], 'manual', $this->admin);
+        $attendance->mark($id, $today, AttendanceStatus::ABSENT, null, [], 'manual', $this->admin);
+        $this->assertSame(3, $this->rows('SELECT COUNT(*) FROM email_logs'));
+    }
+
+    public function testOldCorrectionsAndDisabledSettingsSendNothing(): void
+    {
+        [$id] = $this->employeeWithLogin();
+        $attendance = App::get(AttendanceService::class);
+        $attendance->mark($id, date('Y-m-d', strtotime('-20 days')), AttendanceStatus::ABSENT, null, [], 'manual', $this->admin);
+        $this->assertSame(0, $this->rows('SELECT COUNT(*) FROM email_logs'));
+
+        App::settings()->set('absence_alert_employee', '0');
+        App::settings()->set('absence_alert_hr', '0');
+        $attendance->mark($id, date('Y-m-d'), AttendanceStatus::ABSENT, null, [], 'manual', $this->admin);
+        $this->assertSame(0, $this->rows('SELECT COUNT(*) FROM email_logs'));
+        $this->assertSame(0, $this->rows("SELECT COUNT(*) FROM notifications WHERE title LIKE '%absent%'"));
+    }
+
+    // ------------------------------------------------------------------ push
+    /** A fake browser subscription. @return array{0:\OpenSSLAsymmetricKey,1:string,2:array} [browser key, auth secret, subscription] */
+    private function browser(string $endpoint = 'https://fcm.googleapis.com/fcm/send/abc:123'): array
+    {
+        $key = openssl_pkey_new(['curve_name' => 'prime256v1', 'private_key_type' => OPENSSL_KEYTYPE_EC]);
+        $auth = random_bytes(16);
+        return [$key, $auth, ['endpoint' => $endpoint, 'keys' => ['p256dh' => WebPush::b64(WebPush::publicPoint($key)), 'auth' => WebPush::b64($auth)]]];
+    }
+
+    public function testNotificationsArePushedEncryptedToTheSubscribedPhone(): void
+    {
+        [, $user] = $this->employeeWithLogin();
+        [$key, $auth, $sub] = $this->browser();
+        $push = App::get(PushService::class);
+        $push->subscribe($user, $sub, 'phpunit');
+        $this->assertTrue($push->isSubscribed($user));
+
+        App::get(NotifyService::class)->toUser($user, 'Leave approved', 'Casual Leave on 30 Sep', '/portal/leave');
+        $this->assertSame(1, $this->rows("SELECT COUNT(*) FROM push_messages WHERE status = 'pending'"));
+
+        $sent = [];
+        $delivered = $push->flush(10, function (string $endpoint, array $headers, string $body) use (&$sent): int {
+            $sent[] = compact('endpoint', 'headers', 'body');
+            return 201;
+        });
+        $this->assertSame(1, $delivered);
+        $this->assertSame('https://fcm.googleapis.com/fcm/send/abc:123', $sent[0]['endpoint']);
+        $this->assertContains('Content-Encoding: aes128gcm', $sent[0]['headers']);
+        $this->assertMatchesRegularExpression('/^Authorization: vapid t=[\w-]+\.[\w-]+\.[\w-]+, k=' . preg_quote($push->publicKey(), '/') . '$/', $sent[0]['headers'][0]);
+
+        // the phone can decrypt it
+        $body = $sent[0]['body'];
+        $asPublic = substr($body, 21, ord($body[20]));
+        $shared = openssl_pkey_derive(openssl_pkey_get_public(WebPush::publicPem($asPublic)), $key, 32);
+        $ikm = hash_hkdf('sha256', $shared, 32, "WebPush: info\0" . WebPush::publicPoint($key) . $asPublic, $auth);
+        $salt = substr($body, 0, 16);
+        $cipher = substr($body, 21 + strlen($asPublic));
+        $plain = openssl_decrypt(substr($cipher, 0, -16), 'aes-128-gcm', hash_hkdf('sha256', $ikm, 16, "Content-Encoding: aes128gcm\0", $salt),
+            OPENSSL_RAW_DATA, hash_hkdf('sha256', $ikm, 12, "Content-Encoding: nonce\0", $salt), substr($cipher, -16));
+        $message = json_decode(substr((string) $plain, 0, -1), true);
+        $this->assertSame('Leave approved', $message['title']);
+        $this->assertSame('Casual Leave on 30 Sep', $message['body']);
+        $this->assertStringEndsWith('/portal/leave', $message['url']);
+        $this->assertSame(1, $this->rows("SELECT COUNT(*) FROM push_messages WHERE status = 'sent'"));
+    }
+
+    public function testRemovedPhoneIsForgottenAndUnknownServicesAreRefused(): void
+    {
+        [, $user] = $this->employeeWithLogin();
+        $push = App::get(PushService::class);
+        $push->subscribe($user, $this->browser()[2], null);
+        App::get(NotifyService::class)->toUser($user, 'Payslip ready');
+        $push->flush(10, fn () => 410); // the app was removed from the phone
+        $this->assertFalse($push->isSubscribed($user));
+        $this->assertSame(1, $this->rows("SELECT COUNT(*) FROM push_messages WHERE status = 'failed'"));
+
+        // no pushes are queued for users without a phone
+        App::get(NotifyService::class)->toUser($user, 'Another one');
+        $this->assertSame(1, $this->rows('SELECT COUNT(*) FROM push_messages'));
+
+        foreach (['https://evil.example.com/push', 'http://fcm.googleapis.com/x', 'https://fcm.googleapis.com.evil.io/x'] as $bad) {
+            try {
+                $push->subscribe($user, $this->browser($bad)[2], null);
+                $this->fail("$bad must be refused");
+            } catch (ValidationException) {
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ clean-up
+    public function testSignInLogIsDeletedAfterAnHourButAttendanceStays(): void
+    {
+        [$id] = $this->employeeWithLogin();
+        $today = date('Y-m-d');
+        App::get(AttendanceService::class)->mark($id, $today, AttendanceStatus::PRESENT, null, ['check_in' => '09:00:00'], 'manual', $this->admin);
+        $now = new DateTimeImmutable($today . ' 12:00:00');
+        foreach (['09:00:00', '10:30:00', '11:30:00'] as $t) {
+            $this->db->insert('attendance_punches', ['employee_id' => $id, 'punch_type' => 'in', 'punched_at' => "$today $t", 'ip_address' => '203.0.113.25', 'result' => 'accepted']);
+        }
+        $this->assertSame(2, App::get(WebAttendanceService::class)->pruneSignInLog($now));
+        $this->assertSame(1, $this->rows('SELECT COUNT(*) FROM attendance_punches'));
+        $this->assertSame('09:00:00', $this->db->fetchValue('SELECT check_in FROM attendance_records WHERE employee_id = :e', ['e' => $id]));
+
+        App::settings()->set('sign_in_log_keep_minutes', '0');
+        $this->assertSame(0, App::get(WebAttendanceService::class)->pruneSignInLog($now->modify('+1 day')));
+    }
+
+    public function testHousekeepingDeletesOldNotificationsAndTemporaryRecords(): void
+    {
+        [, $user] = $this->employeeWithLogin();
+        $old = date('Y-m-d H:i:s', strtotime('-8 days'));
+        $this->db->insert('notifications', ['user_id' => $user, 'title' => 'Old', 'created_at' => $old]);
+        $this->db->insert('notifications', ['user_id' => $user, 'title' => 'New']);
+        $this->db->insert('login_attempts', ['email' => 'x@example.com', 'ip_address' => '1.2.3.4', 'success' => 0, 'attempted_at' => $old]);
+        $this->db->insert('email_logs', ['to_email' => 'x@example.com', 'subject' => 's', 'body' => 'b', 'status' => 'sent', 'created_at' => date('Y-m-d H:i:s', strtotime('-31 days'))]);
+        $this->db->insert('email_logs', ['to_email' => 'y@example.com', 'subject' => 's', 'body' => 'b', 'status' => 'pending', 'created_at' => date('Y-m-d H:i:s', strtotime('-31 days'))]);
+
+        $result = App::get(Scheduler::class)->runTask('housekeeping');
+        $this->assertStringContainsString('1 notification(s)', $result);
+        $this->assertSame(['New'], $this->db->fetchColumn('SELECT title FROM notifications'));
+        $this->assertSame(0, $this->rows('SELECT COUNT(*) FROM login_attempts'));
+        $this->assertSame(['pending'], $this->db->fetchColumn('SELECT status FROM email_logs'), 'unsent emails are never deleted');
+    }
+}

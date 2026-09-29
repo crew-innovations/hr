@@ -83,6 +83,8 @@ foreach ($nav as $item) {
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="robots" content="noindex, nofollow">
     <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
+    <meta name="asset-base" content="<?= e(url('assets')) ?>">
+    <?= \App\Core\View::partial('partials/push_meta') ?>
     <title><?= e(($title ?? 'Dashboard') . ' · ' . setting('company_name', 'Crew Innovations') . ' HR') ?></title>
     <link rel="icon" href="<?= e(asset('img/favicon.png')) ?>" type="image/png">
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
@@ -144,6 +146,7 @@ foreach ($nav as $item) {
                     <div class="dropdown-menu">
                         <div class="dropdown-head"><?= e($user['email'] ?? '') ?></div>
                         <a href="<?= e(url('/profile')) ?>"><?= icon('user', 'icon icon-sm') ?> My account</a>
+                        <button type="button" data-push-enable data-push-test><?= icon('bell', 'icon icon-sm') ?> Phone notifications (turn on / test)</button>
                         <?php if (can('settings.manage')): ?><a href="<?= e(url('/settings')) ?>"><?= icon('settings', 'icon icon-sm') ?> Settings</a><?php endif; ?>
                         <div class="divider"></div>
                         <form method="post" action="<?= e(url('/logout')) ?>"><?= csrf_field() ?><button type="submit"><?= icon('logout', 'icon icon-sm') ?> Sign out</button></form>
@@ -171,5 +174,6 @@ foreach ($nav as $item) {
     </div>
 </div>
 <script src="<?= e(asset('js/app.js')) ?>"></script>
+<script src="<?= e(asset('js/pwa.js')) ?>"></script>
 </body>
 </html>

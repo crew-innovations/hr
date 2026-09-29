@@ -29,6 +29,9 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/profile/password', [C\ProfileController::class, 'password'], ['throttle:10,10']);
 
         $r->get('/', [C\DashboardController::class, 'index']);
+        $r->post('/push/subscribe', [C\PushController::class, 'subscribe'], ['throttle:20,10']);
+        $r->post('/push/unsubscribe', [C\PushController::class, 'unsubscribe']);
+        $r->post('/push/test', [C\PushController::class, 'test'], ['throttle:5,1']);
         $r->get('/notifications', [C\NotificationController::class, 'index']);
         $r->post('/notifications/read-all', [C\NotificationController::class, 'readAll']);
         $r->get('/notifications/{id}', [C\NotificationController::class, 'open']);

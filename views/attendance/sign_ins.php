@@ -1,6 +1,6 @@
 <div class="page-head">
     <div><div class="breadcrumb"><a href="<?= e(url('/attendance')) ?>">Attendance</a> / Sign-in log</div><h1>Sign-in log</h1>
-        <p>Every portal sign-in and sign-out attempt, with the IP address and face-match score. Live selfie photos are deleted automatically once everyone has signed out (see Settings); the records stay. Entries made by HR are marked <b>Manual (HR)</b>.</p></div>
+        <p>Recent portal sign-in and sign-out attempts, with network, location and face-match score. <?php $keepMin = (int) setting('sign_in_log_keep_minutes', '60'); ?><?php if ($keepMin > 0): ?>To keep the server light, entries and their photos are deleted <b><?= $keepMin >= 60 && $keepMin % 60 === 0 ? ($keepMin / 60) . ' hour' . ($keepMin > 60 ? 's' : '') : $keepMin . ' minutes' ?></b> after they happen; the attendance itself (present, late, sign-in and sign-out times) is always kept.<?php endif; ?> Entries made by HR are marked <b>Manual (HR)</b>.</p></div>
     <?php if (can('attendance.edit')): ?><div class="page-actions"><button class="btn btn-primary" type="button" data-open-dialog="manual-dialog"><?= icon('plus', 'icon icon-sm') ?> Add attendance manually</button></div><?php endif; ?>
 </div>
 <?php if (!$officeIps): ?><div class="alert alert-warning"><?= icon('alert') ?><div>No office network IP is configured, so employees can sign in from any network. <?php if (can('settings.manage')): ?><a href="<?= e(url('/settings/sign_in')) ?>">Add the office Wi-Fi IP</a>.<?php endif; ?></div></div><?php endif; ?>

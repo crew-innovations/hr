@@ -24,7 +24,7 @@ class DataResetService
         'attendance_imports', 'attendance_punches', 'attendance_records', 'biometric_logs',
         'email_logs', 'email_batches', 'leave_allocations', 'leave_requests', 'notifications',
         'payroll_item_lines', 'payroll_items', 'payroll_adjustments', 'payroll_runs',
-        'slack_messages', 'login_attempts', 'rate_limits', 'network_sightings',
+        'slack_messages', 'login_attempts', 'rate_limits', 'network_sightings', 'push_messages',
     ];
 
     public const EMPLOYEE_TABLES = ['employee_allowances', 'employee_documents', 'salary_structure_allowances', 'salary_structures', 'employees'];

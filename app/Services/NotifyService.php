@@ -8,7 +8,8 @@ use App\Core\App;
 use App\Core\Database;
 
 /**
- * In-app notifications (header bell) with optional email copy. Emails are
+ * In-app notifications (header bell), pushed to the user's phone when push is turned
+ * on, with an optional email copy. Emails are
  * queued in email_logs and delivered by the email queue (cron / web scheduler),
  * so a slow or failing SMTP server never blocks the user's request.
  */
@@ -22,6 +23,7 @@ class NotifyService
             'body' => $body === null ? null : mb_substr($body, 0, 500),
             'url' => $url,
         ]);
+        App::get(PushService::class)->queue($userId, $title, $body, $url); // phone / browser push, if turned on
         if ($email) {
             $user = App::db()->fetch("SELECT name, email FROM users WHERE id = :id AND status = 'active'", ['id' => $userId]);
             if ($user !== null) {

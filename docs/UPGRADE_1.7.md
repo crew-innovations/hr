@@ -1,0 +1,35 @@
+# Version 1.7 — absence emails, phone notifications, automatic clean-up
+
+## Absence emails
+When an employee is marked **Absent** (automatically for no sign-in, by HR, or from the attendance machine):
+* the **employee** gets an email, a notification in the app and a push on the phone:
+  *"You were marked absent on Tue, 29 Sep 2026"*, with what to do if it is wrong;
+* **HR** (everyone who can edit attendance) gets the same by email and notification, with a link to the day.
+* Optional: **Settings → Attendance → Also send absence emails to** a shared mailbox such as hr@crewinnovations.tech.
+* Only absences of the last 7 days, and only once per employee and day. Correcting an old month sends nothing.
+* Each part can be switched off under **Settings → Attendance**.
+
+## Phone push notifications (required for employees)
+* Everything that appears under the bell (absence, leave approved or rejected, payslip ready, allowance paid,
+  promotion…) also appears as a **notification on the phone**, even when the app is closed.
+* Employees see a **Turn on notifications** screen in the app and must press **Allow**. If they blocked
+  notifications before, the screen shows how to turn them back on (Android and iPhone).
+* iPhone: needs iOS 16.4 or newer, with Crew opened from the home screen (the installed app).
+* HR and admin accounts are not forced. They can turn notifications on (and send themselves a test) from the account
+  menu → **Phone notifications**.
+* Setting: **Settings → Employee portal → Employees must turn on phone notifications**.
+* Nothing to set up: the site creates its own push keys on first use. No Firebase or other account is needed.
+
+## Automatic clean-up (keeps the server light)
+Every 15 minutes the system deletes records that are no longer needed:
+* **Sign-in log entries** (photo, IP, location, face score): 1 hour after each sign-in / sign-out. The attendance
+  itself (present / late / absent, sign-in and sign-out times) is always kept. Setting: **Settings → Attendance
+  sign-in → Delete sign-in log entries after (minutes)**; 0 keeps them.
+* **Notifications** older than 7 days (setting: **Settings → Employee portal**).
+* Sent emails older than 30 days, sent push / Slack messages after 1–2 days, sign-in attempts after 7 days,
+  "blocked network" records after 7 days.
+
+Never deleted: employees, attendance, leave, payroll, payslips, advances, allowances and the audit log.
+
+Upgrade as usual: upload `crew-hr-1.7.0.zip` to `public_html`, extract and overwrite, then open the site. The
+database update runs automatically.

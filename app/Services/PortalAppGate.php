@@ -21,6 +21,15 @@ final class PortalAppGate
         return App::get(SettingsService::class)->bool('require_installed_app');
     }
 
+    /** Whether the signed-in employee must allow push notifications before using the app. */
+    public static function pushRequired(): bool
+    {
+        if (App::auth()->user() === null || App::auth()->can('dashboard.view')) {
+            return false;
+        }
+        return App::get(SettingsService::class)->bool('require_push');
+    }
+
     /** The page reports app_mode=1 only when it runs as the installed app (standalone display). */
     public static function allows(mixed $appMode): bool
     {

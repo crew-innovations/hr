@@ -30,6 +30,26 @@ class Scheduler
                 return "sent {$r['sent']}, failed {$r['failed']}";
             }],
             // sign-in photos are deleted permanently once everyone has signed out (storage)
+            'push' => ['interval' => 60, 'web' => true, 'run' => function (): string {
+                return App::get(PushService::class)->flush() . ' push notification(s) sent';
+            }],
+            // keeps the database small: temporary records are deleted as soon as they are no longer needed
+            'housekeeping' => ['interval' => 900, 'web' => true, 'run' => function (): string {
+                $db = App::db();
+                $log = App::get(WebAttendanceService::class)->pruneSignInLog();
+                $keepDays = App::settings()->int('notifications_keep_days', 7);
+                $notes = $keepDays > 0
+                    ? $db->query('DELETE FROM notifications WHERE created_at < :d', ['d' => date('Y-m-d H:i:s', strtotime("-$keepDays days"))])->rowCount()
+                    : 0;
+                $db->query("DELETE FROM push_messages WHERE status <> 'pending' AND created_at < :d", ['d' => date('Y-m-d H:i:s', strtotime('-1 day'))]);
+                $db->query("DELETE FROM push_messages WHERE created_at < :d", ['d' => date('Y-m-d H:i:s', strtotime('-3 days'))]);
+                $db->query("DELETE FROM slack_messages WHERE status <> 'pending' AND created_at < :d", ['d' => date('Y-m-d H:i:s', strtotime('-2 days'))]);
+                $db->query('DELETE FROM network_sightings WHERE seen_on < :d', ['d' => date('Y-m-d', strtotime('-7 days'))]);
+                $db->query('DELETE FROM login_attempts WHERE attempted_at < :d', ['d' => date('Y-m-d H:i:s', strtotime('-7 days'))]);
+                $db->query('DELETE FROM rate_limits WHERE window_start < :d', ['d' => date('Y-m-d H:i:s', strtotime('-1 day'))]);
+                $db->query("DELETE FROM email_logs WHERE status IN ('sent', 'failed') AND created_at < :d", ['d' => date('Y-m-d H:i:s', strtotime('-30 days'))]);
+                return "$log sign-in log entr(ies), $notes notification(s) deleted";
+            }],
             'receipt_window' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
                 return App::get(AllowanceService::class)->remindReceiptWindow() . ' receipt reminder(s) sent';
             }],
@@ -79,6 +99,13 @@ class Scheduler
                 return 'ok';
             }],
         ];
+    }
+
+    /** Runs one task now, whatever its schedule (console / tests). */
+    public function runTask(string $name): string
+    {
+        $task = $this->tasks()[$name] ?? throw new \InvalidArgumentException("Unknown task [$name].");
+        return ($task['run'])();
     }
 
     /** @return array<string,string> task => result */

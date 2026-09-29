@@ -3,7 +3,7 @@
  * models) for speed. Pages and payslips are NEVER cached — they are private
  * and must always come from the server.
  */
-const CACHE = 'crew-hr-static-v4';
+const CACHE = 'crew-hr-static-v5';
 // face recognition files, fetched in the background once so sign-in is fast even the first time
 const MODELS = ['face-api.js', 'model/tiny_face_detector_model-weights_manifest.json', 'model/tiny_face_detector_model.bin',
     'model/face_landmark_68_tiny_model-weights_manifest.json', 'model/face_landmark_68_tiny_model.bin',
@@ -30,5 +30,29 @@ self.addEventListener('fetch', (e) => {
         const res = await fetch(e.request);
         if (res.ok) cache.put(e.request, res.clone());
         return res;
+    }));
+});
+
+// ---- Push notifications (absence, leave, payslip, allowance alerts …) -------------
+self.addEventListener('push', (e) => {
+    let data = {};
+    try { data = e.data ? e.data.json() : {}; } catch (err) { data = { title: 'Crew', body: e.data ? e.data.text() : '' }; }
+    const base = self.registration.scope;
+    e.waitUntil(self.registration.showNotification(data.title || 'Crew', {
+        body: data.body || '',
+        icon: new URL('assets/img/app-icon-192.png?v=2', base).toString(),
+        badge: new URL('assets/img/favicon.png', base).toString(),
+        tag: data.tag || undefined,
+        data: { url: new URL(data.url || 'notifications', base).toString() },
+    }));
+});
+self.addEventListener('notificationclick', (e) => {
+    e.notification.close();
+    const target = (e.notification.data && e.notification.data.url) || self.registration.scope;
+    e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+        for (const w of wins) {
+            if (w.url.startsWith(self.registration.scope) && 'focus' in w) { w.navigate(target).catch(() => {}); return w.focus(); }
+        }
+        return self.clients.openWindow(target);
     }));
 });

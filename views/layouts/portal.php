@@ -17,6 +17,7 @@ $me = $employeeId ? App\Core\App::db()->fetch('SELECT photo_path, profile_status
 $hasPhoto = !empty($me['photo_path']);
 $locked = $me !== null && App\Services\OnboardingService::stage($me) !== 'active';
 $requireApp = App\Services\PortalAppGate::required();
+$requirePush = App\Services\PortalAppGate::pushRequired();
 ?><!doctype html>
 <html lang="en">
 <head>
@@ -25,6 +26,7 @@ $requireApp = App\Services\PortalAppGate::required();
     <meta name="robots" content="noindex, nofollow">
     <meta name="csrf-token" content="<?= e(csrf_token()) ?>">
     <meta name="asset-base" content="<?= e(url('assets')) ?>">
+    <?= \App\Core\View::partial('partials/push_meta') ?>
     <meta name="theme-color" content="#152a4d">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="mobile-web-app-capable" content="yes">
@@ -36,7 +38,7 @@ $requireApp = App\Services\PortalAppGate::required();
     <title><?= e(($title ?? 'Home') . ' · ' . setting('company_name', 'Crew Innovations')) ?></title>
     <link rel="stylesheet" href="<?= e(asset('css/app.css')) ?>">
 </head>
-<body class="app"<?= $requireApp ? ' data-require-app="1"' : '' ?>>
+<body class="app"<?= $requireApp ? ' data-require-app="1"' : '' ?><?= $requirePush ? ' data-require-push="1"' : '' ?>>
 <?= \App\Core\View::partial('partials/icons') ?>
 <header class="appbar">
     <?php if ($path !== '/portal'): ?>
@@ -53,6 +55,7 @@ $requireApp = App\Services\PortalAppGate::required();
         <div class="dropdown-menu">
             <div class="dropdown-head"><?= e($user['name']) ?><br><?= e($user['email']) ?></div>
             <a href="<?= e(url('/profile')) ?>"><?= icon('key', 'icon icon-sm') ?> Change password</a>
+            <button type="button" data-push-enable data-push-test><?= icon('bell', 'icon icon-sm') ?> Test notifications</button>
             <?php if (can('dashboard.view')): ?><a href="<?= e(url('/')) ?>"><?= icon('dashboard', 'icon icon-sm') ?> Admin panel</a><?php endif; ?>
             <div class="divider"></div>
             <form method="post" action="<?= e(url('/logout')) ?>"><?= csrf_field() ?><button type="submit"><?= icon('logout', 'icon icon-sm') ?> Sign out</button></form>
@@ -76,6 +79,34 @@ $requireApp = App\Services\PortalAppGate::required();
         <a href="<?= e(url($url)) ?>" class="<?= $active ? 'active' : '' ?><?= $locked && $url !== '/portal/profile' ? ' locked' : '' ?>"<?= $locked && $url !== '/portal/profile' ? ' aria-disabled="true" tabindex="-1"' : '' ?>><?= icon($ic) ?><span><?= e($label) ?></span></a>
     <?php endforeach; ?>
 </nav>
+<?php if ($requirePush): ?>
+<div class="app-gate" id="push-gate" hidden role="dialog" aria-modal="true" aria-labelledby="push-gate-title">
+    <div class="app-gate-card">
+        <span class="push-gate-icon"><?= icon('bell') ?></span>
+        <h1 id="push-gate-title">Turn on notifications</h1>
+        <p class="app-gate-lead">Crew sends important alerts to your phone: absences, leave decisions, payslips and allowances. Notifications must be on to use the app.</p>
+        <button type="button" class="btn btn-primary btn-block app-gate-install" data-push-enable><?= icon('bell') ?> Turn on notifications</button>
+        <p class="small push-gate-status" data-push-status></p>
+        <div class="app-gate-steps" data-push-help="denied" hidden>
+            <h2>Notifications are blocked</h2>
+            <ol>
+                <li><b>Android:</b> long-press the Crew icon → <b>App info</b> → <b>Notifications</b> → turn on. (Or in Chrome: ⋮ → Settings → Site settings → Notifications → allow this site.)</li>
+                <li><b>iPhone:</b> Settings → <b>Notifications</b> → <b>Crew</b> → Allow Notifications.</li>
+                <li>Come back here and press <b>Turn on notifications</b> again.</li>
+            </ol>
+        </div>
+        <div class="app-gate-steps" data-push-help="unsupported" hidden>
+            <h2>This phone cannot receive notifications yet</h2>
+            <ol>
+                <li><b>iPhone:</b> update to iOS 16.4 or newer (Settings → General → Software Update) and open Crew from the home screen.</li>
+                <li><b>Android:</b> open the app in <b>Google Chrome</b> and install it from there.</li>
+            </ol>
+            <button type="button" class="btn btn-block mt-2" data-push-later>Continue for now</button>
+        </div>
+        <form method="post" action="<?= e(url('/logout')) ?>"><?= csrf_field() ?><button type="submit" class="btn-link app-gate-signout">Sign out</button></form>
+    </div>
+</div>
+<?php endif; ?>
 <?php if ($requireApp): ?>
 <div class="app-gate" id="app-gate" hidden role="dialog" aria-modal="true" aria-labelledby="app-gate-title">
     <div class="app-gate-card">

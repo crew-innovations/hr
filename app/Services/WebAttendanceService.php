@@ -658,6 +658,48 @@ class WebAttendanceService
      *    once everyone who signed in has signed out after office hours (or 3 hours after office end at the latest).
      *  - N > 0: photos older than N days are removed.
      */
+    /**
+     * Deletes sign-in log entries (and their photos) older than "sign_in_log_keep_minutes"
+     * (default 60). Attendance records keep the sign-in / sign-out times; enrolled face photos stay.
+     */
+    public function pruneSignInLog(?DateTimeImmutable $now = null): int
+    {
+        $minutes = $this->settings()->int('sign_in_log_keep_minutes', 60);
+        if ($minutes <= 0) {
+            return 0;
+        }
+        $now ??= new DateTimeImmutable();
+        $cutoff = $now->modify("-$minutes minutes")->format('Y-m-d H:i:s');
+        $rows = App::db()->fetchAll('SELECT id, selfie_path FROM attendance_punches WHERE punched_at < :c ORDER BY id LIMIT 5000', ['c' => $cutoff]);
+        if (!$rows) {
+            return 0;
+        }
+        $storage = App::get(SelfieStorage::class);
+        $keep = $this->enrolledPhotoPaths();
+        foreach ($rows as $row) {
+            if ($row['selfie_path'] && !isset($keep[$row['selfie_path']]) && ($path = $storage->path($row['selfie_path'])) !== null) {
+                @unlink($path); // permanent delete
+            }
+        }
+        [$in, $params] = Database::in(array_map(fn ($r) => (int) $r['id'], $rows), 'p');
+        App::db()->query("DELETE FROM attendance_punches WHERE id IN $in", $params);
+        return count($rows);
+    }
+
+    /** @return array<string,true> photo paths used as an employee's enrolled face */
+    private function enrolledPhotoPaths(): array
+    {
+        $keep = [];
+        foreach (App::db()->fetchAll('SELECT face_selfie_path, pending_face_selfie_path FROM employees') as $e) {
+            foreach ($e as $path) {
+                if ($path) {
+                    $keep[$path] = true;
+                }
+            }
+        }
+        return $keep;
+    }
+
     public function pruneSelfies(?DateTimeImmutable $now = null): int
     {
         $now ??= new DateTimeImmutable();

@@ -638,3 +638,7 @@ body.gated .appbar, body.gated .app-main, body.gated .tabbar { visibility: hidde
     .allowance-rows-head { flex-direction: column; }
 }
 .receipt-closed { display: flex; gap: 14px; align-items: flex-start; }
+/* Turn on notifications screen */
+.push-gate-icon { display: inline-flex; width: 76px; height: 76px; border-radius: 22px; align-items: center; justify-content: center; background: var(--blue-soft, #eef3ff); }
+.push-gate-icon .icon { width: 36px; height: 36px; color: var(--blue, #2554c7); }
+.push-gate-status { color: var(--red, #c0362c); min-height: 1em; margin: 4px 0 10px; }
