@@ -65,9 +65,9 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         return 'data:image/jpeg;base64,' . base64_encode((string) ob_get_clean());
     }
 
-    private function punch(int $id, string $time, string $type = 'in', ?bool $liveness = true, string $ip = '203.0.113.25'): array
+    private function punch(int $id, string $time, string $type = 'in', ?bool $liveness = true, string $ip = '203.0.113.25', ?array $location = null): array
     {
-        return App::get(WebAttendanceService::class)->punch($id, $type, $ip, 'phpunit', $this->selfie(), $this->face, new DateTimeImmutable($time), $liveness, $liveness === null ? null : 'left');
+        return App::get(WebAttendanceService::class)->punch($id, $type, $ip, 'phpunit', $this->selfie(), $this->face, new DateTimeImmutable($time), $liveness, $liveness === null ? null : 'left', $location);
     }
 
     /** A real temporary upload (CLI mode moves it with rename()). */
@@ -688,5 +688,116 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->assertTrue($service->ipAllowed('198.51.100.9'));
         $this->assertTrue($service->ipAllowed('192.0.2.10'));
         $this->assertFalse($service->ipAllowed('203.0.113.99'));
+    }
+
+    // ------------------------------------------------------------------ office location / GPS (v1.6)
+    private const OFFICE = ['lat' => 31.418715, 'lng' => 73.079109];
+
+    private function atOffice(float $northMetres = 40, int $accuracy = 20): array
+    {
+        return ['lat' => self::OFFICE['lat'] + $northMetres / 111195, 'lng' => self::OFFICE['lng'], 'accuracy' => $accuracy];
+    }
+
+    private function useLocation(string $mode): void
+    {
+        App::settings()->set('office_location', self::OFFICE['lat'] . ', ' . self::OFFICE['lng']);
+        App::settings()->set('office_radius_m', '150');
+        App::settings()->set('office_check', $mode);
+    }
+
+    public function testLocationSignInWorksWhenTheOfficeInternetAddressChanged(): void
+    {
+        $this->useLocation('either');
+        $id = $this->enrolled();
+        // the office got a new internet address: Wi-Fi no longer matches, the location decides
+        $ctx = $this->signInContext($id, '198.51.100.7', '2026-09-28 08:55:00');
+        $this->assertTrue($ctx['can_sign_in']);
+        $this->assertTrue($ctx['needs_location']);
+        $this->assertSame(0, (int) $this->db->fetchValue('SELECT COUNT(*) FROM network_sightings'), 'no "new network" alert when location can be used');
+
+        foreach ([[null, 'location is needed'], [['lat' => 31.5204, 'lng' => 74.3587, 'accuracy' => 15], 'km from the office']] as [$where, $message]) {
+            try {
+                $this->punch($id, '2026-09-28 08:56:00', 'in', true, '198.51.100.7', $where);
+                $this->fail('Sign-in away from the office must be refused');
+            } catch (BusinessRuleException $e) {
+                $this->assertStringContainsString($message, $e->getMessage());
+            }
+        }
+        $row = $this->db->fetch("SELECT * FROM attendance_punches WHERE result = 'rejected' ORDER BY id DESC LIMIT 1");
+        $this->assertGreaterThan(100000, (int) $row['office_distance'], 'rejected attempt keeps where the phone was');
+
+        $saved = $this->punch($id, '2026-09-28 08:57:00', 'in', true, '198.51.100.7', $this->atOffice(40));
+        $this->assertSame('present', $saved['status']);
+        $ok = $this->db->fetch("SELECT * FROM attendance_punches WHERE result = 'accepted' ORDER BY id DESC LIMIT 1");
+        $this->assertEqualsWithDelta(40, (int) $ok['office_distance'], 2);
+        $this->assertSame(20, (int) $ok['location_accuracy']);
+
+        // signing out also needs the office location
+        $this->assertTrue($this->signInContext($id, '198.51.100.7', '2026-09-28 18:05:00')['can_sign_out']);
+        $this->punch($id, '2026-09-28 18:05:00', 'out', true, '198.51.100.7', $this->atOffice(-60));
+    }
+
+    public function testOfficeWifiStillWorksWithoutLocationInEitherMode(): void
+    {
+        $this->useLocation('either');
+        $id = $this->enrolled();
+        $ctx = $this->signInContext($id, '203.0.113.25', '2026-09-28 08:55:00');
+        $this->assertFalse($ctx['needs_location']);
+        $this->assertSame('present', $this->punch($id, '2026-09-28 08:56:00')['status']);
+    }
+
+    public function testLocationOnlyAndBothModes(): void
+    {
+        $id = $this->enrolled();
+        $this->useLocation('location');
+        $this->assertTrue($this->signInContext($id, '203.0.113.25', '2026-09-28 08:55:00')['needs_location'], 'office Wi-Fi alone is not enough');
+        $this->assertTrue($this->signInContext($id, '198.51.100.7', '2026-09-28 08:55:00')['can_sign_in']);
+
+        $this->useLocation('both');
+        $wrongWifi = $this->signInContext($id, '198.51.100.7', '2026-09-28 08:55:00');
+        $this->assertFalse($wrongWifi['can_sign_in']);
+        $this->assertStringContainsString('office Wi-Fi', $wrongWifi['block_reason']);
+        $this->assertTrue($this->signInContext($id, '203.0.113.25', '2026-09-28 08:55:00')['needs_location']);
+        $this->assertSame('present', $this->punch($id, '2026-09-28 08:56:00', 'in', true, '203.0.113.25', $this->atOffice(10))['status']);
+
+        // Wi-Fi only ignores location completely
+        App::settings()->set('office_check', 'wifi');
+        $this->assertFalse($this->signInContext($id, '203.0.113.25', '2026-09-29 08:55:00')['needs_location']);
+    }
+
+    public function testDistanceAndAccuracyRules(): void
+    {
+        $this->assertSame([31.418715, 73.079109], WebAttendanceService::parseLocation(' 31.418715 , 73.079109 '));
+        $this->assertSame([-33.8688, 151.2093], WebAttendanceService::parseLocation('-33.8688 151.2093'));
+        $this->assertNull(WebAttendanceService::parseLocation('Faisalabad'));
+        $this->assertNull(WebAttendanceService::parseLocation('95.1, 73.0'));
+        $this->assertNull(WebAttendanceService::parseLocation('0, 0'));
+        // Faisalabad -> Lahore is about 122 km
+        $this->assertEqualsWithDelta(122000, WebAttendanceService::distanceMetres(31.418715, 73.079109, 31.5204, 74.3587), 2000);
+
+        $this->useLocation('location');
+        $service = App::get(WebAttendanceService::class);
+        $this->assertTrue($service->checkLocation($this->atOffice(140, 10))['ok']);
+        $this->assertTrue($service->checkLocation($this->atOffice(250, 120))['ok'], 'a fix whose accuracy circle reaches the office is accepted');
+        $this->assertFalse($service->checkLocation($this->atOffice(400, 20))['ok']);
+        $imprecise = $service->checkLocation($this->atOffice(0, 2000));
+        $this->assertFalse($imprecise['ok']);
+        $this->assertStringContainsString('precisely', $imprecise['reason']);
+        $this->assertFalse($service->checkLocation(['lat' => 'abc', 'lng' => 73])['ok']);
+    }
+
+    public function testTwentyMetreOffice(): void
+    {
+        $this->useLocation('location');
+        App::settings()->set('office_radius_m', '20');
+        $service = App::get(WebAttendanceService::class);
+        $this->assertTrue($service->checkLocation($this->atOffice(12, 8))['ok'], 'inside the office');
+        $this->assertTrue($service->checkLocation($this->atOffice(30, 15))['ok'], 'reading 30 m away but only ±15 m precise may still be inside');
+        $this->assertFalse($service->checkLocation($this->atOffice(45, 10))['ok'], 'across the street');
+        $this->assertFalse($service->checkLocation($this->atOffice(100, 40))['ok']);
+        $rough = $service->checkLocation($this->atOffice(5, 80));
+        $this->assertFalse($rough['ok'], 'a ±80 m reading cannot prove someone is within 20 m');
+        $this->assertStringContainsString('precisely', $rough['reason']);
+        $this->assertSame(20, $this->signInContext($this->enrolled(), '198.51.100.7', '2026-09-28 08:55:00')['office_radius']);
     }
 }

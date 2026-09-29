@@ -87,7 +87,15 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
                         <?php else: ?>
                             <input type="<?= $def['type'] === 'int' || $def['type'] === 'days' ? 'number' : ($def['type'] === 'time' ? 'time' : ($def['type'] === 'email' ? 'email' : 'text')) ?>"
                                 <?= $def['type'] === 'days' ? 'step="0.5" min="0" max="31"' : '' ?> <?= $def['type'] === 'int' ? 'step="1" min="0"' : '' ?>
-                                id="<?= e($key) ?>" name="<?= e($key) ?>" value="<?= e($value) ?>" class="<?= has_error($key) ?>">
+                                id="<?= e($key) ?>" name="<?= e($key) ?>" value="<?= e($value) ?>" class="<?= has_error($key) ?>"<?= $key === 'office_location' ? ' placeholder="e.g. 31.418715, 73.079109" inputmode="decimal"' : '' ?>>
+                        <?php endif; ?>
+                        <?php if ($key === 'office_location'):
+                            $officeLoc = App\Services\WebAttendanceService::parseLocation((string) $value); ?>
+                            <div class="mt-1" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+                                <button class="btn btn-sm" type="button" data-fill-location="office_location"><?= icon('map-pin', 'icon icon-sm') ?> Use my current location</button>
+                                <?php if ($officeLoc): ?><a class="btn btn-sm" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps?q=<?= e($officeLoc[0] . ',' . $officeLoc[1]) ?>">Check on map</a><?php endif; ?>
+                                <span class="small muted" data-location-status></span>
+                            </div>
                         <?php endif; ?>
                     <?php endif; ?>
                     <?= error_for($key) ?>

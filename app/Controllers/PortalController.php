@@ -128,7 +128,8 @@ final class PortalController extends Controller
                 $request->input('face_descriptor'),
                 null,
                 $liveness === null || $liveness === '' ? null : $liveness === '1',
-                is_string($request->input('challenge')) ? $request->input('challenge') : null
+                is_string($request->input('challenge')) ? $request->input('challenge') : null,
+                $request->input('lat') !== null ? ['lat' => $request->input('lat'), 'lng' => $request->input('lng'), 'accuracy' => $request->input('accuracy')] : null
             );
         } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
             return $this->json(['ok' => false, 'message' => $e->getMessage(), 'nonce' => $next], 409);

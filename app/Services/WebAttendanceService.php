@@ -204,14 +204,108 @@ class WebAttendanceService
             'late_notice' => App::get(LeaveRequestService::class)->lateNotice((int) $employee['id'], $date),
             'enabled' => $this->settings()->bool('web_attendance_enabled'),
         ];
+        $ctx += $this->placeCheck($ctx['ip_configured'], $ctx['ip_allowed']);
         $ctx['block_reason'] = $this->blockReason($employee, $ctx, $now, 'in');
         $ctx['can_sign_in'] = $ctx['block_reason'] === null;
-        // only the network is in the way (right time, working day, not signed in yet): tell HR
-        if (!$ctx['ip_allowed'] && $ctx['block_reason'] !== null && $this->blockReason($employee, ['ip_allowed' => true] + $ctx, $now, 'in') === null) {
+        // only the Wi-Fi is in the way (right time, working day, not signed in yet): tell HR, the office address may have changed
+        if (!$ctx['place_ok'] && !$ctx['needs_location'] && $ctx['block_reason'] !== null
+            && $this->blockReason($employee, ['place_ok' => true] + $ctx, $now, 'in') === null) {
             $this->recordOtherNetwork((int) $employee['id'], $ip, $now);
         }
-        $ctx['can_sign_out'] = $record && $record['check_in'] && !$record['check_out'] && $ctx['ip_allowed'];
+        $ctx['can_sign_out'] = $record && $record['check_in'] && !$record['check_out'] && ($ctx['place_ok'] || $ctx['needs_location']);
         return $ctx;
+    }
+
+    // ------------------------------------------------------------------ office location (GPS)
+    /** @return array{0:float,1:float}|null office latitude/longitude from the settings */
+    public function officeLocation(): ?array
+    {
+        return self::parseLocation((string) $this->settings()->get('office_location', ''));
+    }
+
+    /** @return array{0:float,1:float}|null "31.418715, 73.079109" -> [lat, lng] */
+    public static function parseLocation(string $text): ?array
+    {
+        if (!preg_match('/^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/', $text, $m)) {
+            return null;
+        }
+        [$lat, $lng] = [(float) $m[1], (float) $m[2]];
+        return abs($lat) <= 90 && abs($lng) <= 180 && !($lat == 0.0 && $lng == 0.0) ? [$lat, $lng] : null;
+    }
+
+    /** Allowed distance from the office in metres (at least 10). */
+    public function officeRadius(): int
+    {
+        return max(10, $this->settings()->int('office_radius_m', 150));
+    }
+
+    /** Least precise phone location still trusted for an office area of $radius metres. */
+    public static function maxAccuracy(int $radius): int
+    {
+        return max(50, $radius * 3);
+    }
+
+    /** Great-circle distance in metres. */
+    public static function distanceMetres(float $lat1, float $lng1, float $lat2, float $lng2): int
+    {
+        $r = 6371000.0;
+        $dLat = deg2rad($lat2 - $lat1);
+        $dLng = deg2rad($lng2 - $lng1);
+        $a = sin($dLat / 2) ** 2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) ** 2;
+        return (int) round(2 * $r * asin(min(1.0, sqrt($a))));
+    }
+
+    /**
+     * What "in the office" means before the phone's location is known.
+     *  place_ok: already satisfied (by the Wi-Fi, or nothing to check);
+     *  needs_location: the phone must send its location, which is checked on sign-in/out.
+     *
+     * @return array{place_mode:string,location_configured:bool,place_ok:bool,needs_location:bool,office_radius:int}
+     */
+    private function placeCheck(bool $ipConfigured, bool $ipAllowed): array
+    {
+        $mode = (string) $this->settings()->get('office_check', 'either');
+        $loc = $this->officeLocation() !== null;
+        [$ok, $needs] = match ($mode) {
+            'wifi' => [$ipAllowed, false],
+            'location' => $loc ? [false, true] : [true, false],
+            'both' => !$ipAllowed ? [false, false] : ($loc ? [false, true] : [true, false]),
+            default => !$loc ? [$ipAllowed, false] : ($ipConfigured && $ipAllowed ? [true, false] : [false, true]),
+        };
+        return ['place_mode' => $mode, 'location_configured' => $loc, 'place_ok' => $ok, 'needs_location' => $needs, 'office_radius' => $this->officeRadius()];
+    }
+
+    /**
+     * Checks the location the phone sent against the office location.
+     *
+     * @param array{lat?:mixed,lng?:mixed,accuracy?:mixed}|null $location
+     * @return array{ok:bool,distance:?int,reason:?string}
+     */
+    public function checkLocation(?array $location): array
+    {
+        $office = $this->officeLocation();
+        if ($office === null) {
+            return ['ok' => true, 'distance' => null, 'reason' => null];
+        }
+        $lat = $location['lat'] ?? null;
+        $lng = $location['lng'] ?? null;
+        if (!is_numeric($lat) || !is_numeric($lng) || abs((float) $lat) > 90 || abs((float) $lng) > 180) {
+            return ['ok' => false, 'distance' => null, 'reason' => 'Your location is needed to sign in at the office. Allow location for the Crew app, turn on Location / GPS and try again.'];
+        }
+        $radius = $this->officeRadius();
+        $accuracy = is_numeric($location['accuracy'] ?? null) ? max(0, (int) round((float) $location['accuracy'])) : 9999;
+        $distance = self::distanceMetres($office[0], $office[1], (float) $lat, (float) $lng);
+        // Readings are only trusted when they are precise enough for the office area: for a
+        // 20 m area the phone must know where it is to within 60 m, for 150 m within 450 m.
+        if ($accuracy > self::maxAccuracy($radius)) {
+            return ['ok' => false, 'distance' => $distance, 'reason' => 'Your phone could not find your location precisely enough (±' . $accuracy . ' m). Turn on Location / GPS (high accuracy), stand near a window for a few seconds and try again.'];
+        }
+        // the reading may be off by its accuracy, but never by more than the office area itself
+        if ($distance - min($accuracy, $radius) > $radius) {
+            $far = $distance >= 1000 ? number_format($distance / 1000, 1) . ' km' : $distance . ' m';
+            return ['ok' => false, 'distance' => $distance, 'reason' => 'You are about ' . $far . ' from the office. Sign-in is only possible at the office.'];
+        }
+        return ['ok' => true, 'distance' => $distance, 'reason' => null];
     }
 
     private function blockReason(array $employee, array $ctx, DateTimeImmutable $now, string $type): ?string
@@ -225,7 +319,7 @@ class WebAttendanceService
         if ($ctx['face_required'] && !$ctx['face_enrolled']) {
             return 'Your face is not enrolled yet. Take a live selfie on your profile and wait for HR approval.';
         }
-        if (!$ctx['ip_allowed']) {
+        if (!$ctx['place_ok'] && !$ctx['needs_location']) {
             return 'You are not connected to the office Wi-Fi. Sign-in is only possible from the office network. If you are in the office, HR has been told — the office internet address may have changed.';
         }
         if ($type === 'out') {
@@ -256,9 +350,18 @@ class WebAttendanceService
     /**
      * @return array{status:string,label:string,message:string,record:array<string,mixed>}
      */
-    public function punch(int $employeeId, string $type, string $ip, string $userAgent, ?string $selfieDataUrl, mixed $descriptor, ?DateTimeImmutable $now = null, ?bool $liveness = null, ?string $challenge = null): array
+    public function punch(int $employeeId, string $type, string $ip, string $userAgent, ?string $selfieDataUrl, mixed $descriptor, ?DateTimeImmutable $now = null, ?bool $liveness = null, ?string $challenge = null, ?array $location = null): array
     {
         $this->liveness = $liveness;
+        $this->location = null;
+        if (is_numeric($location['lat'] ?? null) && is_numeric($location['lng'] ?? null) && abs((float) $location['lat']) <= 90 && abs((float) $location['lng']) <= 180) {
+            $office = $this->officeLocation();
+            $this->location = [
+                'latitude' => round((float) $location['lat'], 6), 'longitude' => round((float) $location['lng'], 6),
+                'location_accuracy' => is_numeric($location['accuracy'] ?? null) ? min(4294967295, max(0, (int) round((float) $location['accuracy']))) : null,
+                'office_distance' => $office ? self::distanceMetres($office[0], $office[1], (float) $location['lat'], (float) $location['lng']) : null,
+            ];
+        }
         $this->challenge = $challenge === null ? null : mb_substr(preg_replace('/[^a-z_]/', '', $challenge) ?? '', 0, 20);
         $now ??= new DateTimeImmutable();
         if (!in_array($type, ['in', 'out'], true)) {
@@ -278,6 +381,13 @@ class WebAttendanceService
         if ($type === 'in' && !$ctx['can_sign_in']) {
             $this->logPunch($employeeId, $type, $now, $ip, $userAgent, null, null, 'rejected', $ctx['block_reason']);
             throw new BusinessRuleException($ctx['block_reason']);
+        }
+        if ($ctx['needs_location']) {
+            $check = $this->checkLocation($location);
+            if (!$check['ok']) {
+                $this->logPunch($employeeId, $type, $now, $ip, $userAgent, null, null, 'rejected', $check['reason']);
+                throw new BusinessRuleException($check['reason']);
+            }
         }
 
         if ($ctx['face_required'] && $this->settings()->bool('liveness_required') && $liveness !== true) {
@@ -386,6 +496,7 @@ class WebAttendanceService
     public function manualEntry(int $employeeId, string $date, ?string $checkIn, ?string $checkOut, string $status, string $reason, ?int $userId, ?DateTimeImmutable $now = null): array
     {
         $now ??= new DateTimeImmutable();
+        $this->location = null;
         $reason = trim($reason);
         if ($reason === '') {
             throw \App\Core\ValidationException::withMessage('reason', 'Please give a reason (e.g. "Phone camera not working").');
@@ -459,10 +570,12 @@ class WebAttendanceService
 
     private ?bool $liveness = null;
     private ?string $challenge = null;
+    /** @var array{latitude:float,longitude:float,location_accuracy:?int,office_distance:?int}|null where the phone was */
+    private ?array $location = null;
 
     private function logPunch(int $employeeId, string $type, DateTimeImmutable $now, string $ip, string $ua, ?string $selfie, ?float $distance, string $result, ?string $reason, ?int $recordId = null): void
     {
-        App::db()->insert('attendance_punches', [
+        App::db()->insert('attendance_punches', ($this->location ?? []) + [
             'liveness_passed' => $this->liveness === null ? null : (int) $this->liveness,
             'liveness_challenge' => $this->challenge,
             'employee_id' => $employeeId,

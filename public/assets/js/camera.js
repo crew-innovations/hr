@@ -433,6 +433,34 @@
     // ---- Attendance sign-in / sign-out -----------------------------------------
     const setNonce = (n) => { if (n) document.querySelectorAll('[data-punch]').forEach((b) => { b.dataset.nonce = n; }); };
 
+    // Where the phone is: watches GPS for a few seconds and keeps the most precise reading.
+    // Stops early once the reading is at least as precise as the office area (e.g. ±20 m).
+    const getLocation = (target = 30) => new Promise((resolve, reject) => {
+        if (!navigator.geolocation) { reject(new Error('This phone cannot share its location. Please tell HR.')); return; }
+        let best = null;
+        let done = false;
+        const finish = () => {
+            if (done) return;
+            done = true;
+            navigator.geolocation.clearWatch(id);
+            clearTimeout(timer);
+            if (best) resolve(best); else reject(new Error('Could not find your location. Turn on Location / GPS, step near a window and try again.'));
+        };
+        const id = navigator.geolocation.watchPosition((p) => {
+            const fix = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy };
+            if (!best || fix.accuracy < best.accuracy) best = fix;
+            if (best.accuracy <= Math.max(10, target)) finish();
+        }, (err) => {
+            if (err.code === 1) {
+                done = true;
+                navigator.geolocation.clearWatch(id);
+                clearTimeout(timer);
+                reject(new Error('Location is blocked for the Crew app. Allow it and try again — Android: Settings → Apps → Crew (or Chrome) → Permissions → Location → Allow. iPhone: Settings → Privacy → Location Services → Safari Websites → While Using the App.'));
+            }
+        }, { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 });
+        const timer = setTimeout(finish, 10000);
+    });
+
     document.addEventListener('click', async (e) => {
         const btn = e.target.closest('[data-punch]');
         if (!btn || btn.disabled) return;
@@ -441,6 +469,13 @@
         const out = document.getElementById('punch-result');
         const isIn = btn.dataset.punch === 'in';
         try {
+            let where = null;
+            if (btn.dataset.needLocation === '1') {
+                btn.disabled = true;
+                if (out) { out.className = 'alert alert-info'; out.textContent = 'Checking you are at the office…'; out.hidden = false; }
+                try { where = await getLocation(parseInt(btn.dataset.locationTarget || '30', 10)); } finally { btn.disabled = false; }
+                if (out) out.hidden = true;
+            }
             const r = await capture({ needFace, liveness: needFace, strict: btn.dataset.livenessRequired === '1', title: isIn ? 'Sign in' : 'Sign out' });
             btn.disabled = true;
             if (out) { out.className = 'alert alert-info'; out.textContent = isIn ? 'Signing in…' : 'Signing out…'; out.hidden = false; }
@@ -452,6 +487,7 @@
             if (r.challenge) body.append('challenge', r.challenge);
             body.append('punch_nonce', btn.dataset.nonce || '');
             body.append('app_mode', window.crewIsInstalledApp && window.crewIsInstalledApp() ? '1' : '0');
+            if (where) { body.append('lat', String(where.lat)); body.append('lng', String(where.lng)); body.append('accuracy', String(Math.round(where.accuracy))); }
             body.append('_token', (document.querySelector('meta[name="csrf-token"]') || {}).content || '');
             const res = await fetch(btn.dataset.url, { method: 'POST', body, credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', Accept: 'application/json' } });
             const json = await res.json().catch(() => ({}));

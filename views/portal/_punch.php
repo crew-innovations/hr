@@ -10,6 +10,10 @@ $strict = $ctx['face_required'] && setting('liveness_required') === '1' ? '1' : 
 $nonce = \App\Controllers\PortalController::punchNonce();
 // before the opening time, the only thing stopping sign-in is the clock → show a countdown
 $waitingToOpen = !$signedIn && $ctx['opens_in'] > 0 && $ctx['opens_in'] < 6 * 3600 && $ctx['working_day'] && $ctx['enabled'];
+$loc = $ctx['needs_location'] ? '1' : '0';
+$locAttr = 'data-need-location="' . $loc . '" data-location-target="' . (int) $ctx['office_radius'] . '"';
+$placeLabel = $ctx['place_ok'] ? ($ctx['ip_configured'] && $ctx['place_mode'] !== 'location' ? 'Office Wi-Fi' : 'Any network')
+    : ($ctx['needs_location'] ? 'Location checked at sign-in' : 'Not on office Wi-Fi');
 ?>
 <div class="hero">
     <div class="hello"><?= $hour < 12 ? 'Good morning' : ($hour < 17 ? 'Good afternoon' : 'Good evening') ?></div>
@@ -21,19 +25,19 @@ $waitingToOpen = !$signedIn && $ctx['opens_in'] > 0 && $ctx['opens_in'] < 6 * 36
         <?php if ($signedIn): ?>
             <div class="punch-done"><?= icon('check-circle') ?><span><small>Signed in</small><?= e(date('h:i A', strtotime($r['check_in']))) ?></span></div>
         <?php else: ?>
-            <button class="btn-punch" type="button" data-punch="in" data-url="<?= e($url) ?>" data-need-face="<?= $face ?>" data-liveness-required="<?= $strict ?>" data-nonce="<?= e($nonce) ?>" <?= $ctx['can_sign_in'] ? '' : 'disabled' ?>><?= icon('login') ?> Sign in</button>
+            <button class="btn-punch" type="button" data-punch="in" data-url="<?= e($url) ?>" data-need-face="<?= $face ?>" data-liveness-required="<?= $strict ?>" <?= $locAttr ?> data-nonce="<?= e($nonce) ?>" <?= $ctx['can_sign_in'] ? '' : 'disabled' ?>><?= icon('login') ?> Sign in</button>
         <?php endif; ?>
         <?php if ($signedOut): ?>
             <div class="punch-done out"><?= icon('check-circle') ?><span><small>Signed out</small><?= e(date('h:i A', strtotime($r['check_out']))) ?></span></div>
         <?php else: ?>
-            <button class="btn-punch out" type="button" data-punch="out" data-url="<?= e($url) ?>" data-need-face="<?= $face ?>" data-liveness-required="<?= $strict ?>" data-nonce="<?= e($nonce) ?>" <?= $ctx['can_sign_out'] ? '' : 'disabled' ?>
+            <button class="btn-punch out" type="button" data-punch="out" data-url="<?= e($url) ?>" data-need-face="<?= $face ?>" data-liveness-required="<?= $strict ?>" <?= $locAttr ?> data-nonce="<?= e($nonce) ?>" <?= $ctx['can_sign_out'] ? '' : 'disabled' ?>
                 title="<?= $signedIn ? '' : 'Sign in first' ?>"><?= icon('logout') ?> Sign out</button>
         <?php endif; ?>
     </div>
 
     <?php if ($signedIn): ?>
         <div class="meta" style="margin-top:10px;opacity:1">Today: <b><?= e(App\Models\AttendanceStatus::meta($r['status'])['label']) ?></b><?= $r['worked_minutes'] ? ' · worked ' . intdiv((int) $r['worked_minutes'], 60) . 'h ' . ((int) $r['worked_minutes'] % 60) . 'm' : '' ?></div>
-        <?php if (!$signedOut && !$ctx['ip_allowed']): ?><div class="meta" style="margin-top:6px;opacity:1"><?= icon('info', 'icon icon-sm') ?> Connect to the office Wi-Fi to sign out.</div><?php endif; ?>
+        <?php if (!$signedOut && !$ctx['place_ok'] && !$ctx['needs_location']): ?><div class="meta" style="margin-top:6px;opacity:1"><?= icon('info', 'icon icon-sm') ?> Connect to the office Wi-Fi to sign out.</div><?php endif; ?>
     <?php elseif ($waitingToOpen): ?>
         <div class="opens" data-opens-in="<?= (int) $ctx['opens_in'] ?>"><?= icon('clock', 'icon icon-sm') ?> Sign-in opens at <b><?= e($ctx['opens_at']) ?></b> · <span data-countdown></span></div>
     <?php elseif ($ctx['block_reason']): ?>
@@ -41,16 +45,18 @@ $waitingToOpen = !$signedIn && $ctx['opens_in'] > 0 && $ctx['opens_in'] < 6 * 36
     <?php endif; ?>
 
     <div class="chips">
-        <span class="chip <?= $ctx['ip_allowed'] ? '' : 'bad' ?>"><?= icon($ctx['ip_allowed'] ? 'check' : 'x') ?> <?= $ctx['ip_allowed'] ? ($ctx['ip_configured'] ? 'Office Wi-Fi' : 'Any network') : 'Not on office Wi-Fi' ?></span>
+        <span class="chip <?= $ctx['place_ok'] || $ctx['needs_location'] ? '' : 'bad' ?>"><?= icon($ctx['place_ok'] ? 'check' : ($ctx['needs_location'] ? 'map-pin' : 'x')) ?> <?= e($placeLabel) ?></span>
         <?php if ($ctx['face_required']): ?><span class="chip <?= $ctx['face_enrolled'] ? '' : 'bad' ?>"><?= icon($ctx['face_enrolled'] ? 'check' : 'x') ?> Face <?= $ctx['face_enrolled'] ? 'enrolled' : 'not enrolled' ?></span><?php endif; ?>
         <span class="chip"><?= icon('clock') ?> Opens <?= e($ctx['opens_at']) ?> · late after <?= e($ctx['late_after']) ?></span>
         <?php if ($ctx['late_notice']): ?><span class="chip"><?= icon('send') ?> Late notice sent</span><?php endif; ?>
     </div>
 </div>
-<?php if (!$ctx['ip_allowed'] && !$signedOut): ?>
+<?php if ($ctx['needs_location'] && !$signedOut): ?>
+    <p class="small muted" style="margin:8px 4px 0"><?= icon('map-pin', 'icon icon-sm') ?> Sign in / Sign out only works <b>at the office</b>: your phone's location is checked when you press the button. Allow location for the Crew app when asked.</p>
+<?php elseif (!$ctx['place_ok'] && !$signedOut): ?>
     <p class="small muted" style="margin:8px 4px 0">You can use this app from anywhere. Only <b>Sign in / Sign out</b> needs the office Wi-Fi.</p>
 <?php endif; ?>
 <div id="punch-result" class="alert" hidden style="margin-top:12px"></div>
 <?php if (!$signedOut && $ctx['working_day']): ?>
-    <p class="small muted" style="margin:8px 4px 0">Problem signing in or out (camera, phone or Wi-Fi)? Tell HR — they can record your attendance manually.</p>
+    <p class="small muted" style="margin:8px 4px 0">Problem signing in or out (camera, location or Wi-Fi)? Tell HR — they can record your attendance manually.</p>
 <?php endif; ?>

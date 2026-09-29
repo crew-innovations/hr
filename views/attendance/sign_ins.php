@@ -14,7 +14,7 @@
         <?= \App\Core\View::partial('partials/empty', ['icon' => 'fingerprint', 'title' => 'No sign-ins yet', 'text' => 'Portal sign-ins appear here once employees start signing in.']) ?>
     <?php else: ?>
     <div class="table-wrap"><table class="table">
-        <thead><tr><th>Selfie</th><th>Employee</th><th>Type</th><th>Time</th><th>IP address</th><th class="num">Face distance</th><th>Liveness</th><th>Result</th></tr></thead>
+        <thead><tr><th>Selfie</th><th>Employee</th><th>Type</th><th>Time</th><th>Network &amp; location</th><th class="num">Face distance</th><th>Liveness</th><th>Result</th></tr></thead>
         <tbody><?php foreach ($rows as $p): ?>
             <tr>
                 <td><?php if ($p['selfie_path']): ?><a href="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" target="_blank" rel="noopener"><img class="thumb" src="<?= e(url('/attendance/sign-ins/' . $p['id'] . '/selfie')) ?>" alt="Selfie" loading="lazy"></a><?php elseif (($p['ip_address'] ?? '') === 'manual'): ?><span class="muted small">—</span><?php else: ?><span class="muted small" title="Photos are deleted automatically to save storage. The record itself is kept.">Photo deleted</span><?php endif; ?></td>
@@ -22,7 +22,9 @@
                 <td><?= $p['punch_type'] === 'in' ? 'Sign in' : 'Sign out' ?></td>
                 <td class="nowrap"><?= e(format_datetime($p['punched_at'])) ?></td>
                 <td class="small"><?php if ($p['ip_address'] === 'manual'): ?><span class="badge badge-purple">Manual (HR)</span><div class="muted" style="max-width:260px"><?= e((string) $p['user_agent']) ?></div>
-                    <?php else: ?><?= e($p['ip_address']) ?><?php if ($officeIps && !App\Support\IpMatcher::matches($p['ip_address'], $officeIps)): ?> <span class="badge badge-red">Not office</span><?php endif; ?><?php endif; ?></td>
+                    <?php else: ?><?= e($p['ip_address']) ?><?php if ($officeIps && !App\Support\IpMatcher::matches($p['ip_address'], $officeIps) && setting('office_check', 'either') !== 'location'): ?> <span class="badge badge-<?= ($p['office_distance'] ?? null) !== null ? 'gray' : 'red' ?>">Not office Wi-Fi</span><?php endif; ?>
+                        <?php if (($p['latitude'] ?? null) !== null): ?><div><a href="https://www.google.com/maps?q=<?= e($p['latitude'] . ',' . $p['longitude']) ?>" target="_blank" rel="noopener noreferrer" title="Open on map"><?= icon('map-pin', 'icon icon-sm') ?> <?= $p['office_distance'] !== null ? ((int) $p['office_distance'] >= 1000 ? e(number_format($p['office_distance'] / 1000, 1)) . ' km' : (int) $p['office_distance'] . ' m') . ' from office' : 'location' ?></a><?= $p['location_accuracy'] !== null ? ' <span class="muted">±' . (int) $p['location_accuracy'] . ' m</span>' : '' ?></div><?php endif; ?>
+                    <?php endif; ?></td>
                 <td class="num"><?= $p['face_distance'] !== null ? e(number_format((float) $p['face_distance'], 2)) : '—' ?></td>
                 <td><?php if (($p['liveness_passed'] ?? null) === null): ?><span class="muted">—</span><?php elseif ((int) $p['liveness_passed'] === 1): ?><span class="badge badge-green" title="Turned head <?= e((string) $p['liveness_challenge']) ?>">Head turn ✓</span><?php else: ?><span class="badge badge-amber">Not done</span><?php endif; ?></td>
                 <td><?= $p['result'] === 'accepted' ? status_badge('completed', 'Accepted') : status_badge('failed', 'Rejected') ?><?php if ($p['reject_reason']): ?><div class="small muted"><?= e($p['reject_reason']) ?></div><?php endif; ?></td>

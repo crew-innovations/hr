@@ -97,6 +97,18 @@ return [
     ],
     'sign_in' => [
         'web_attendance_enabled' => ['label' => 'Employees sign in for attendance from the portal', 'type' => 'bool', 'default' => '1'],
+        'office_check' => ['label' => 'How the app checks the employee is in the office', 'type' => 'select', 'default' => 'either',
+            'options' => [
+                'location' => 'Office location (GPS) only',
+                'either' => 'Office location OR office Wi-Fi (recommended)',
+                'both' => 'Office location AND office Wi-Fi (strictest)',
+                'wifi' => 'Office Wi-Fi only',
+            ],
+            'help' => 'Location works even when the office internet address changes. Whatever is not filled in below is not checked.'],
+        'office_location' => ['label' => 'Office location (latitude, longitude)', 'type' => 'string', 'default' => '',
+            'help' => 'Stand inside the office with a phone, open this page and press "Use my current location". Or copy it from Google Maps (long-press the office → the numbers at the top), e.g. 31.418715, 73.079109.'],
+        'office_radius_m' => ['label' => 'Allowed distance from the office (metres)', 'type' => 'int', 'default' => '150',
+            'help' => 'e.g. 20 for "only inside our office". Phones are usually accurate to 5–30 m; the smaller the distance, the more precise the phone\'s location must be (for 20 m: within ±60 m), so an employee far inside the building may need to step near a window.'],
         'office_ips' => ['label' => 'Office network IP addresses (one per line)', 'type' => 'iplist', 'default' => '',
             'help' => 'Sign-in is only accepted from these public IP addresses (your office Wi-Fi). Ranges like 203.0.113.0/24 and dynamic-DNS names like crewoffice.ddns.net are allowed. Leave empty to allow any network (not recommended).'],
         'face_verification_enabled' => ['label' => 'Require a live selfie that matches the employee\'s enrolled face', 'type' => 'bool', 'default' => '1'],

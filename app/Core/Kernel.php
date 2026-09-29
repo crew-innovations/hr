@@ -143,7 +143,7 @@ final class Kernel
             ->withHeader('X-Frame-Options', 'SAMEORIGIN')
             ->withHeader('X-Content-Type-Options', 'nosniff')
             ->withHeader('Referrer-Policy', 'strict-origin-when-cross-origin')
-            ->withHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()')
+            ->withHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(self)')
             ->withHeader('Cross-Origin-Opener-Policy', 'same-origin')
             ->withHeader(
                 'Content-Security-Policy',

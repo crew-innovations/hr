@@ -122,6 +122,20 @@ final class SettingsController extends Controller
                 throw new ValidationException(['office_ips' => 'Not a valid IP address, range or network name: ' . implode(', ', $bad)]);
             }
             $data['office_ips'] = implode("\n", \App\Support\IpMatcher::parseList((string) $data['office_ips']));
+            $location = trim((string) ($data['office_location'] ?? ''));
+            if ($location !== '') {
+                $parsed = \App\Services\WebAttendanceService::parseLocation($location);
+                if ($parsed === null) {
+                    throw new ValidationException(['office_location' => 'Enter latitude and longitude separated by a comma, e.g. 31.418715, 73.079109.']);
+                }
+                $data['office_location'] = sprintf('%.6f, %.6f', $parsed[0], $parsed[1]);
+            }
+            if (isset($data['office_radius_m']) && ((int) $data['office_radius_m'] < 10 || (int) $data['office_radius_m'] > 5000)) {
+                throw new ValidationException(['office_radius_m' => 'Use a distance between 10 and 5000 metres.']);
+            }
+            if (in_array($data['office_check'] ?? '', ['location', 'both'], true) && $location === '') {
+                throw new ValidationException(['office_location' => 'Set the office location first (or choose a Wi-Fi check).']);
+            }
             if (!$this->db()->fetchValue('SELECT id FROM leave_types WHERE code = :c', ['c' => strtoupper((string) $data['late_notice_leave_type'])])) {
                 throw new ValidationException(['late_notice_leave_type' => 'Unknown leave type code (see Leaves → Leave types).']);
             }

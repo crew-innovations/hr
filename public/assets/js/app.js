@@ -391,6 +391,31 @@ document.addEventListener('click', function (e) {
     b.remove();
 });
 
+// ---- Settings: fill the office location from this device's GPS ---------------
+document.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-fill-location]');
+    if (!b) return;
+    var input = document.getElementById(b.dataset.fillLocation);
+    var status = b.parentNode.querySelector('[data-location-status]');
+    var say = function (t) { if (status) status.textContent = t; };
+    if (!navigator.geolocation) { say('This browser cannot share its location.'); return; }
+    b.disabled = true;
+    say('Finding your location… stay still for a few seconds.');
+    var best = null;
+    var id = navigator.geolocation.watchPosition(function (p) {
+        if (!best || p.coords.accuracy < best.coords.accuracy) best = p;
+    }, function (err) {
+        say(err.code === 1 ? 'Location is blocked for this site. Allow it in the browser and try again.' : 'Could not find your location.');
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+    setTimeout(function () {
+        navigator.geolocation.clearWatch(id);
+        b.disabled = false;
+        if (!best) return;
+        input.value = best.coords.latitude.toFixed(6) + ', ' + best.coords.longitude.toFixed(6);
+        say('Filled in (accurate to ±' + Math.round(best.coords.accuracy) + ' m). Press Save settings.');
+    }, 10000);
+});
+
 // ---- Shrink large phone photos before upload ---------------------------------
 // <input type="file" data-resize="1280">: images larger than ~1 MB or wider than the
 // limit are re-encoded as JPEG in the browser (EXIF rotation applied). PDFs and small
