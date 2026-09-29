@@ -152,6 +152,17 @@
             el.classList.toggle('hidden', !values.split(',').includes(val));
         });
     }
+    // ---- Salary form: a Correction starts when the current salary started ----
+    document.addEventListener('change', (e) => {
+        if (!e.target.matches('select[name="change_type"]')) return;
+        const date = e.target.form && e.target.form.querySelector('[data-date-for-type]');
+        if (!date) return;
+        const map = JSON.parse(date.dataset.dateForType);
+        const known = Object.values(map);
+        // only move the date if the user has not typed their own
+        if (!date.value || known.includes(date.value)) date.value = map[e.target.value] || map.default;
+    });
+
     // ---- Allowance rows in salary forms --------------------------------
     document.addEventListener('change', (e) => {
         const row = e.target.closest('[data-allowance-row]');

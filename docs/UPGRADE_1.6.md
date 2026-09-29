@@ -47,5 +47,16 @@ the office and how precise the location was, with a map link.
   setup, use **Office location AND office Wi-Fi**.
 * Location is only read when Sign in / Sign out is pressed. The app does not track employees at any other time.
 
-Upgrade as usual: upload `crew-hr-1.6.0.zip` to `public_html`, extract and overwrite, then open the site. The
+Upgrade as usual: upload `crew-hr-1.6.1.zip` to `public_html`, extract and overwrite, then open the site. The
 database update runs automatically. Nothing changes until an office location is saved.
+
+## 1.6.1 — clearer salary changes
+* The Salary tab shows the salary that applies **now** and, underneath, any change saved for a later date
+  (**From 01 Oct 2026**) with its own allowances. Before, only a small "Upcoming" line was shown, so a change saved
+  for next month looked as if it had not been saved.
+* **Cancel this change** removes an upcoming change saved by mistake. It's also in the history table, next to every
+  upcoming row. Salaries that already apply stay in history; fix them with a Correction.
+* Choosing **Correction** sets the date to when the current salary started, so it fixes the current salary instead of
+  starting next month.
+* A note explains **General Allowance**: it is the old single "Allowances" amount. If it is really a health or travel
+  allowance, untick it, tick the right one and save as a Correction.

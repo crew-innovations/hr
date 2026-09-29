@@ -610,6 +610,33 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->assertSame('Team Lead', $this->db->fetchValue('SELECT designation FROM employees WHERE id = :id', ['id' => $id]));
     }
 
+    public function testUpcomingSalaryChangeCanBeCancelledButCurrentOneCannot(): void
+    {
+        $id = $this->createEmployee('Numan Naseer', '30000', '2025-08-01');
+        $salaries = App::get(SalaryService::class);
+        $first = (int) $salaries->latest($id)['id'];
+        try {
+            $salaries->cancelUpcoming($id, $first, 1);
+            $this->fail('A salary that already applies cannot be cancelled');
+        } catch (BusinessRuleException $e) {
+            $this->assertStringContainsString('Correction', $e->getMessage());
+        }
+        $future = date('Y-m-01', strtotime('first day of next month'));
+        $salaries->change($id, ['basic_salary' => '30000'], $future, null, 1,
+            [['allowance_type_id' => $this->typeId('TRAVEL'), 'amount' => '5000', 'requires_receipt' => 0]], ['change_type' => 'correction']);
+        $upcoming = (int) $salaries->latest($id)['id'];
+        $this->assertNotSame($first, $upcoming);
+        $salaries->cancelUpcoming($id, $upcoming, 1);
+        $this->assertSame($first, (int) $salaries->latest($id)['id']);
+        $this->assertSame(0, (int) $this->db->fetchValue('SELECT COUNT(*) FROM salary_structure_allowances WHERE salary_structure_id = :s', ['s' => $upcoming]));
+        $this->assertSame(1, (int) $this->db->fetchValue("SELECT COUNT(*) FROM audit_logs WHERE action = 'salary.cancelled'"));
+
+        // a correction from the current salary's start date replaces it for the current month
+        $salaries->change($id, ['basic_salary' => '30000'], '2025-08-01', 'Travel, not general', 1,
+            [['allowance_type_id' => $this->typeId('TRAVEL'), 'amount' => '5000', 'requires_receipt' => 0]], ['change_type' => 'correction']);
+        $this->assertSame(['Travel Allowance'], array_column($this->allowances()->forEmployee($id), 'type_name'));
+    }
+
     public function testSalaryFormAllowanceRowsAreValidated(): void
     {
         $health = $this->typeId('HEALTH');

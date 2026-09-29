@@ -236,6 +236,29 @@ class SalaryService
         return $id;
     }
 
+    /**
+     * Removes a salary change that has not started yet (saved by mistake). Records that
+     * already apply are history and stay; correct them with a new record instead.
+     */
+    public function cancelUpcoming(int $employeeId, int $structureId, ?int $userId): void
+    {
+        $row = App::db()->fetch('SELECT * FROM salary_structures WHERE id = :id AND employee_id = :e', ['id' => $structureId, 'e' => $employeeId])
+            ?? throw new BusinessRuleException('Salary record not found.');
+        if ($row['effective_from'] <= date('Y-m-d')) {
+            throw new BusinessRuleException('This salary already applies, so it cannot be cancelled. Save a Correction instead.');
+        }
+        if ((int) App::db()->fetchValue('SELECT COUNT(*) FROM salary_structures WHERE employee_id = :e', ['e' => $employeeId]) < 2) {
+            throw new BusinessRuleException('This is the only salary record. Change it instead of cancelling it.');
+        }
+        $month = substr((string) $row['effective_from'], 0, 7);
+        App::get(PayrollLockService::class)->assertUnlocked($month, 'Payroll for ' . period_label($month) . ' is finalized, so this change can no longer be cancelled.');
+        App::db()->delete('salary_structures', ['id' => $structureId]); // its allowances go with it
+        App::get(PayrollLockService::class)->markDirty(null, $month);
+        App::audit()->log('salary.cancelled', 'employee', $employeeId,
+            'Upcoming ' . strtolower(self::CHANGE_TYPES[$row['change_type']] ?? 'salary change') . ' from ' . format_date($row['effective_from']) . ' cancelled',
+            array_intersect_key($row, array_flip(array_merge(self::COMPONENTS, ['effective_from', 'change_type', 'designation']))), null, $userId);
+    }
+
     /** Applies promotions / transfers whose effective date has arrived. @return int number applied */
     public function applyDue(): int
     {

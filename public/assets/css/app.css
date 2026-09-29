@@ -627,6 +627,8 @@ body.gated .appbar, body.gated .app-main, body.gated .tabbar { visibility: hidde
 .allowance-row:not(.on) .input-prefix, .allowance-row:not(.on) select { opacity: .45; }
 .allowance-name { font-weight: 600; }
 .salary-now { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(260px, 1.4fr); gap: 20px; align-items: start; }
+.salary-next { margin-top: 16px; padding: 14px 16px; border: 1px dashed var(--blue, #2554c7); border-radius: 12px; background: var(--blue-soft, #eef3ff); }
+.salary-next .salary-now-total { color: var(--blue, #2554c7); }
 .salary-now-total { font-size: 28px; font-weight: 700; margin: 4px 0; color: var(--navy, #152a4d); }
 .salary-lines { margin: 0; display: grid; gap: 6px; }
 .salary-lines > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px dashed var(--border); }

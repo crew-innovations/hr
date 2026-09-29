@@ -263,7 +263,17 @@ final class EmployeeController extends Controller
             'increment' => 'Increment saved from ' . format_date($data['effective_from']) . '. The employee has been notified.',
             default => 'Salary updated from ' . format_date($data['effective_from']) . '. Earlier salary records are kept in history.',
         };
+        if ($data['effective_from'] > date('Y-m-d')) {
+            $message .= ' Until then the current salary stays; the new one is shown under "From ' . format_date($data['effective_from']) . '".';
+        }
         return $this->redirect('/employees/' . $employee['id'] . '?tab=salary', $message);
+    }
+
+    public function cancelSalary(Request $request, string $id, string $salaryId): Response
+    {
+        $employee = $this->load($id);
+        App::get(SalaryService::class)->cancelUpcoming((int) $employee['id'], $this->intParam($salaryId), $this->userId());
+        return $this->redirect('/employees/' . $employee['id'] . '?tab=salary', 'Upcoming salary change cancelled. The current salary stays as it is.');
     }
 
     public function invite(Request $request, string $id): Response

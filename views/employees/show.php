@@ -177,29 +177,49 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
         $ct = App\Services\SalaryService::CHANGE_TYPES;
         $ctBadge = ['increment' => 'green', 'promotion' => 'purple', 'revision' => 'blue', 'correction' => 'amber', 'initial' => 'gray'];
         $cur = null;
-        foreach ($history as $h) { if ($salary && (int) $h['id'] === (int) $salary['id']) { $cur = $h; } }
-        $upcoming = $latest && $salary && (int) $latest['id'] !== (int) $salary['id'] ? $latest : null; ?>
+        $next = null;
+        $today = date('Y-m-d');
+        foreach ($history as $h) {
+            if ($salary && (int) $h['id'] === (int) $salary['id']) { $cur = $h; }
+            if ($h['effective_from'] > $today) { $next = $h; } // history is newest first: ends on the soonest upcoming
+        }
+        $hasGeneral = false;
+        $salaryCard = function (array $s, string $title, string $sub, bool $upcoming) use ($ct, $base, &$hasGeneral): string {
+            ob_start(); ?>
+            <div class="salary-now<?= $upcoming ? ' salary-next' : '' ?>">
+                <div class="salary-now-main">
+                    <div class="muted small"><?= $title ?></div>
+                    <div class="salary-now-total"><?= e(money($s['monthly_total'])) ?></div>
+                    <div class="muted small"><?= $sub ?></div>
+                    <?php if ($upcoming && can('employees.salary')): ?>
+                        <form method="post" action="<?= e(url($base . '/salary/' . $s['id'] . '/cancel')) ?>" class="mt-1" data-confirm="Cancel this upcoming salary change? The current salary stays as it is."><?= csrf_field() ?><button class="btn btn-xs" type="submit"><?= icon('x', 'icon icon-sm') ?> Cancel this change</button></form>
+                    <?php endif; ?>
+                </div>
+                <dl class="salary-lines">
+                    <div><dt>Basic salary</dt><dd><?= e(money($s['basic_salary'])) ?></dd></div>
+                    <?php foreach ($s['allowance_lines'] as $l): $hasGeneral = $hasGeneral || $l['type_code'] === 'GENERAL'; ?>
+                        <div><dt><?= e($l['type_name']) ?> <span class="badge badge-<?= (int) $l['requires_receipt'] ? 'amber' : 'green' ?>"><?= (int) $l['requires_receipt'] ? 'with receipts' : 'fixed' ?></span></dt>
+                            <dd><?= (int) $l['requires_receipt'] ? ((float) $l['amount'] > 0 ? 'up to ' . e(money($l['amount'])) : 'no limit') : e(money($l['amount'])) ?></dd></div>
+                    <?php endforeach; ?>
+                    <?php foreach (['bonus' => 'Bonus', 'commission' => 'Commission', 'other_earnings' => 'Other fixed earnings'] as $k => $l): if ((float) $s[$k] <= 0) { continue; } ?>
+                        <div><dt><?= $l ?></dt><dd><?= e(money($s[$k])) ?></dd></div>
+                    <?php endforeach; ?>
+                </dl>
+            </div>
+            <?php return (string) ob_get_clean();
+        }; ?>
         <div class="card-body">
             <?php if ($cur): ?>
-                <div class="salary-now">
-                    <div class="salary-now-main">
-                        <div class="muted small">Monthly salary now <?= $cur['designation'] || $e['designation'] ? '· ' . e($e['designation'] ?? '') : '' ?></div>
-                        <div class="salary-now-total"><?= e(money($cur['monthly_total'])) ?></div>
-                        <div class="muted small">Fixed monthly pay since <?= format_date($cur['effective_from']) ?> · <?= e($ct[$cur['change_type']] ?? 'Salary') ?></div>
-                    </div>
-                    <dl class="salary-lines">
-                        <div><dt>Basic salary</dt><dd><?= e(money($cur['basic_salary'])) ?></dd></div>
-                        <?php foreach ($cur['allowance_lines'] as $l): ?>
-                            <div><dt><?= e($l['type_name']) ?> <span class="badge badge-<?= (int) $l['requires_receipt'] ? 'amber' : 'green' ?>"><?= (int) $l['requires_receipt'] ? 'with receipts' : 'fixed' ?></span></dt>
-                                <dd><?= (int) $l['requires_receipt'] ? ((float) $l['amount'] > 0 ? 'up to ' . e(money($l['amount'])) : 'no limit') : e(money($l['amount'])) ?></dd></div>
-                        <?php endforeach; ?>
-                        <?php foreach (['bonus' => 'Bonus', 'commission' => 'Commission', 'other_earnings' => 'Other fixed earnings', 'allowances' => 'Allowances (old)'] as $k => $l): if ((float) $cur[$k] <= 0) { continue; } ?>
-                            <div><dt><?= $l ?></dt><dd><?= e(money($cur[$k])) ?></dd></div>
-                        <?php endforeach; ?>
-                    </dl>
-                </div>
-                <?php if ($upcoming): ?><div class="alert alert-info mt-2"><?= icon('calendar') ?><div><b>Upcoming:</b> <?= e($ct[$upcoming['change_type']] ?? 'Change') ?> from <?= format_date($upcoming['effective_from']) ?><?= $upcoming['designation'] ? ' — ' . e($upcoming['designation']) : '' ?>.</div></div><?php endif; ?>
-            <?php else: ?><div class="alert alert-warning"><?= icon('alert') ?><div>No salary yet. Payroll will skip this employee until a salary is added.</div></div><?php endif; ?>
+                <?= $salaryCard($cur, 'Salary now' . ($e['designation'] ? ' · ' . e($e['designation']) : ''),
+                    'Fixed monthly pay since ' . format_date($cur['effective_from']) . ' · ' . e($ct[$cur['change_type']] ?? 'Salary') . ($next ? ' · until ' . format_date(date('Y-m-d', strtotime($next['effective_from'] . ' -1 day'))) : ''), false) ?>
+            <?php elseif (!$next): ?><div class="alert alert-warning"><?= icon('alert') ?><div>No salary yet. Payroll will skip this employee until a salary is added.</div></div><?php endif; ?>
+            <?php if ($next): ?>
+                <?= $salaryCard($next, '<b>From ' . format_date($next['effective_from']) . '</b> · ' . e($ct[$next['change_type']] ?? 'Change') . ($next['designation'] ? ' · ' . e($next['designation']) : ''),
+                    'Saved, starts on ' . format_date($next['effective_from']) . '. Until then the salary above applies.', true) ?>
+            <?php endif; ?>
+            <?php if ($hasGeneral): ?>
+                <div class="alert alert-info mt-2"><?= icon('info') ?><div><b>General Allowance</b> is the old single "Allowances" amount, moved here when the system was updated. If it is really a health or travel allowance, untick it below and tick the right one — choose <b>Correction</b> so it applies to the current salary too.</div></div>
+            <?php endif; ?>
         </div>
         <?php if (can('employees.salary')):
             $src = $latest ?? []; ?>
@@ -217,7 +237,11 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
                 <?php foreach (['basic_salary' => 'Basic salary *', 'bonus' => 'Bonus (monthly)', 'commission' => 'Commission (monthly)', 'other_earnings' => 'Other fixed earnings'] as $k => $l): ?>
                     <div class="field"><label for="s_<?= $k ?>"><?= $l ?></label><div class="input-prefix"><span><?= e(currency_symbol()) ?></span><input id="s_<?= $k ?>" type="text" inputmode="decimal" name="<?= $k ?>" value="<?= e(old($k, $src[$k] ?? '0')) ?>" class="<?= has_error($k) ?>"></div><?= error_for($k) ?></div>
                 <?php endforeach; ?>
-                <div class="field"><label for="effective_from">Effective from *</label><input id="effective_from" type="date" name="effective_from" value="<?= e(old('effective_from', date('Y-m-01', strtotime('first day of next month')))) ?>" class="<?= has_error('effective_from') ?>"><?= error_for('effective_from') ?></div>
+                <?php $nextMonth = date('Y-m-01', strtotime('first day of next month')); $curFrom = $cur['effective_from'] ?? $nextMonth; ?>
+                <div class="field"><label for="effective_from">Effective from *</label><input id="effective_from" type="date" name="effective_from" value="<?= e(old('effective_from', $nextMonth)) ?>" class="<?= has_error('effective_from') ?>"
+                    data-date-for-type='<?= e(json_encode(['correction' => $curFrom, 'default' => $nextMonth])) ?>'><?= error_for('effective_from') ?>
+                    <div class="help" data-show-when="change_type=correction">A correction fixes the current salary, so it starts on <?= format_date($curFrom) ?> (when the current salary started).</div>
+                    <div class="help" data-show-when="change_type=increment,promotion,revision">The current salary applies until the day before this date.</div></div>
                 <div class="field span-2"><label for="reason">Reason / note</label><input id="reason" type="text" name="reason" maxlength="255" placeholder="e.g. Annual increment 2026, excellent performance" value="<?= e(old('reason')) ?>"></div>
             </div>
             <?= \App\Core\View::partial('partials/allowance_rows', ['types' => $allowanceTypes, 'lines' => $lines, 'idp' => 'rs']) ?>
@@ -238,7 +262,10 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
                     <td class="small"><?php foreach ($h['allowance_lines'] as $l): ?><div><?= e($l['type_name']) ?>: <?= (int) $l['requires_receipt'] ? ((float) $l['amount'] > 0 ? 'receipts up to ' . e(money($l['amount'])) : 'receipts') : e(money($l['amount'])) ?></div><?php endforeach; ?><?= !$h['allowance_lines'] ? '<span class="muted">—</span>' : '' ?></td>
                     <td class="num strong"><?= e(money($h['monthly_total'])) ?></td>
                     <td class="num"><?php if ($pct !== null && abs($pct) >= 0.01): ?><span class="<?= $pct > 0 ? 'text-success' : 'text-danger' ?>"><?= $pct > 0 ? '+' : '' ?><?= number_format($pct, 1) ?>%</span><?php else: ?><span class="muted">—</span><?php endif; ?></td>
-                    <td><?= e($h['reason'] ?? '') ?></td><td class="muted"><?= e($h['created_by_name'] ?? 'System') ?></td></tr>
+                    <td><?= e($h['reason'] ?? '') ?></td><td class="muted nowrap"><?= e($h['created_by_name'] ?? 'System') ?>
+                        <?php if ($h['effective_from'] > $today): ?><div><span class="badge badge-blue">Upcoming</span></div>
+                            <?php if (can('employees.salary')): ?><form method="post" action="<?= e(url($base . '/salary/' . $h['id'] . '/cancel')) ?>" class="mt-1" data-confirm="Cancel this upcoming salary change?"><?= csrf_field() ?><button class="btn btn-xs" type="submit">Cancel</button></form><?php endif; ?>
+                        <?php endif; ?></td></tr>
             <?php endforeach; ?></tbody>
         </table></div>
         <p class="muted small" style="padding:8px 20px 16px">Monthly total = basic + fixed allowances + bonus/commission/other. Allowances paid from receipts are not included.</p>

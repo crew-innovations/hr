@@ -44,6 +44,7 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/employees/{id}', [C\EmployeeController::class, 'update'], ['can:employees.edit']);
         $r->post('/employees/{id}/status', [C\EmployeeController::class, 'status'], ['can:employees.deactivate']);
         $r->post('/employees/{id}/salary', [C\EmployeeController::class, 'salary'], ['can:employees.salary']);
+        $r->post('/employees/{id}/salary/{salary}/cancel', [C\EmployeeController::class, 'cancelSalary'], ['can:employees.salary']);
         $r->post('/employees/{id}/invite', [C\EmployeeController::class, 'invite'], ['can:employees.edit']);
         $r->post('/employees/{id}/profile/approve', [C\EmployeeController::class, 'approveProfile'], ['can:employees.review']);
         $r->post('/employees/{id}/profile/changes', [C\EmployeeController::class, 'requestChanges'], ['can:employees.review']);
