@@ -191,11 +191,44 @@ final class SelfServiceTest extends DatabaseTestCase
         $sl = (int) $this->db->fetchValue("SELECT id FROM leave_types WHERE code = 'SL'");
         App::get(LeaveRequestService::class)->create($c, ['leave_type_id' => $sl, 'day_part' => 'full', 'start_date' => '2026-09-28', 'end_date' => '2026-09-28', 'reason' => 'Sick'], null, null, new DateTimeImmutable('2026-09-28 08:00:00'));
         $svc = App::get(WebAttendanceService::class);
-        $this->assertSame(0, $svc->markAbsentees(new DateTimeImmutable('2026-09-28 17:00:00'), 0), 'not before the day ends');
-        $this->assertSame(1, $svc->markAbsentees(new DateTimeImmutable('2026-09-28 18:45:00'), 0));
+        $this->assertSame(0, $svc->markAbsentees(new DateTimeImmutable('2026-09-28 11:55:00'), 0), 'not before sign-in closes (09:00 + 180 min)');
+        $this->assertSame(1, $svc->markAbsentees(new DateTimeImmutable('2026-09-28 12:05:00'), 0));
         $this->assertSame('absent', $this->record($b, '2026-09-28')['status']);
         $this->assertSame('auto', $this->record($b, '2026-09-28')['source']);
         $this->assertSame('present', $this->record($a, '2026-09-28')['status']);
         $this->assertNull($this->record($c, '2026-09-28'));
+    }
+
+    public function testSignInClosesThreeHoursAfterStartAndTheDayBecomesAbsent(): void
+    {
+        $svc = App::get(WebAttendanceService::class);
+        $late = $this->enrolledEmployee('Very Late');
+        $employee = fn (int $id) => $this->db->fetch('SELECT * FROM employees WHERE id = :id', ['id' => $id]);
+
+        // 2 h 59 min late: still allowed (Half Day Absent under the late rules)
+        $this->assertTrue($svc->context($employee($late), '203.0.113.25', new DateTimeImmutable('2026-09-28 11:59:00'))['can_sign_in']);
+        // 3 hours late: closed
+        $ctx = $svc->context($employee($late), '203.0.113.25', new DateTimeImmutable('2026-09-28 12:00:00'));
+        $this->assertFalse($ctx['can_sign_in']);
+        $this->assertStringContainsString('Sign-in closed at 12:00 PM (more than 3 hours late)', $ctx['block_reason']);
+        $this->assertSame('12:00 PM', $ctx['closes_at']);
+        try {
+            $this->punch($late, '2026-09-28 12:10:00');
+            $this->fail('Signing in after the cut-off must be refused');
+        } catch (\App\Exceptions\BusinessRuleException $e) {
+            $this->assertStringContainsString('marked Absent', $e->getMessage());
+        }
+        $this->assertSame(1, $svc->markAbsentees(new DateTimeImmutable('2026-09-28 12:15:00'), 0));
+        $this->assertSame('absent', $this->record($late, '2026-09-28')['status']);
+
+        // an approved morning half-day leave may still sign in after lunch
+        $halfDay = $this->enrolledEmployee('Morning Off');
+        App::get(\App\Services\AttendanceService::class)->mark($halfDay, '2026-09-28', 'half_day_leave', null, ['remarks' => 'Doctor'], 'manual', null);
+        $this->assertTrue($svc->context($employee($halfDay), '203.0.113.25', new DateTimeImmutable('2026-09-28 13:30:00'))['can_sign_in']);
+
+        // 0 = open until the end of the day (the old behaviour)
+        App::settings()->set('sign_in_closes_after_minutes', '0');
+        $this->assertTrue($svc->context($employee($this->enrolledEmployee('Open All Day')), '203.0.113.25', new DateTimeImmutable('2026-09-29 15:00:00'))['can_sign_in']);
+        $this->assertSame(0, $svc->markAbsentees(new DateTimeImmutable('2026-09-29 17:00:00'), 0));
     }
 }

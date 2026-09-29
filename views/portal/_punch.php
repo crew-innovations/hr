@@ -47,7 +47,7 @@ $placeLabel = $ctx['place_ok'] ? ($ctx['ip_configured'] && $ctx['place_mode'] !=
     <div class="chips">
         <span class="chip <?= $ctx['place_ok'] || $ctx['needs_location'] ? '' : 'bad' ?>"><?= icon($ctx['place_ok'] ? 'check' : ($ctx['needs_location'] ? 'map-pin' : 'x')) ?> <?= e($placeLabel) ?></span>
         <?php if ($ctx['face_required']): ?><span class="chip <?= $ctx['face_enrolled'] ? '' : 'bad' ?>"><?= icon($ctx['face_enrolled'] ? 'check' : 'x') ?> Face <?= $ctx['face_enrolled'] ? 'enrolled' : 'not enrolled' ?></span><?php endif; ?>
-        <span class="chip"><?= icon('clock') ?> Opens <?= e($ctx['opens_at']) ?> · late after <?= e($ctx['late_after']) ?></span>
+        <span class="chip"><?= icon('clock') ?> Opens <?= e($ctx['opens_at']) ?> · late after <?= e($ctx['late_after']) ?><?= $ctx['closes_at'] ? ' · closes ' . e($ctx['closes_at']) : '' ?></span>
         <?php if ($ctx['late_notice']): ?><span class="chip"><?= icon('send') ?> Late notice sent</span><?php endif; ?>
     </div>
 </div>

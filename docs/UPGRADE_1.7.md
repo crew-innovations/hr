@@ -31,5 +31,18 @@ Every 15 minutes the system deletes records that are no longer needed:
 
 Never deleted: employees, attendance, leave, payroll, payslips, advances, allowances and the audit log.
 
-Upgrade as usual: upload `crew-hr-1.7.0.zip` to `public_html`, extract and overwrite, then open the site. The
+Upgrade as usual: upload `crew-hr-1.7.1.zip` to `public_html`, extract and overwrite, then open the site. The
 database update runs automatically.
+
+## 1.7.1 — sign-in closes 3 hours after start
+* Sign-in now **closes 180 minutes after work start** (09:00 → 12:00). After that the Sign in button is disabled
+  with the message *"Sign-in closed at 12:00 PM (more than 3 hours late), so today is marked Absent"*, and everyone
+  who has not signed in is **marked Absent at 12:00**, not after office hours. The employee and HR get the absence
+  email and notification then.
+* Not affected: employees with approved leave or a pending leave request for the day, and anyone with an approved
+  **morning half-day leave**, who can still sign in after lunch.
+* The employee's sign-in card shows the closing time: *Opens 08:50 · late after 09:15 · closes 12:00*.
+* Setting: **Settings → Attendance sign-in → Sign-in closes this many minutes after work start** (180; 0 = open
+  until work end).
+* Fixed: an employee marked absent automatically got a second, older "Marked absent" notice on top of the new absence
+  alert.

@@ -169,6 +169,19 @@ class WebAttendanceService
         return $list === [] || IpMatcher::matches($ip, $list);
     }
 
+    /** When sign-in closes on $date (work start + "sign_in_closes_after_minutes"), or null if it stays open all day. */
+    public function signInClosesAt(string $date): ?DateTimeImmutable
+    {
+        $minutes = $this->settings()->int('sign_in_closes_after_minutes', 180);
+        return $minutes > 0 ? $this->time($date, 'work_start_time', '09:00')->modify("+$minutes minutes") : null;
+    }
+
+    private function lateLimitLabel(): string
+    {
+        $m = $this->settings()->int('sign_in_closes_after_minutes', 180);
+        return $m % 60 === 0 ? ($m / 60) . ' hour' . ($m === 60 ? '' : 's') : $m . ' minutes';
+    }
+
     private function time(string $date, string $setting, string $default): DateTimeImmutable
     {
         return new DateTimeImmutable($date . ' ' . $this->settings()->get($setting, $default));
@@ -201,6 +214,7 @@ class WebAttendanceService
             'work_end' => $end->format('h:i A'),
             'opens_at' => $this->time($date, 'sign_in_opens_at', '08:50')->format('h:i A'),
             'opens_in' => max(0, $this->time($date, 'sign_in_opens_at', '08:50')->getTimestamp() - $now->getTimestamp()),
+            'closes_at' => $this->signInClosesAt($date)?->format('h:i A'),
             'late_notice' => App::get(LeaveRequestService::class)->lateNotice((int) $employee['id'], $date),
             'enabled' => $this->settings()->bool('web_attendance_enabled'),
         ];
@@ -343,6 +357,11 @@ class WebAttendanceService
         }
         if ($now < $this->time($now->format('Y-m-d'), 'sign_in_opens_at', '08:50')) {
             return 'Sign-in opens at ' . $this->time($now->format('Y-m-d'), 'sign_in_opens_at', '08:50')->format('h:i A') . '.';
+        }
+        // too late: sign-in closes (default 3 hours after start); a morning half-day leave may still come after lunch
+        $closes = $this->signInClosesAt($now->format('Y-m-d'));
+        if ($closes !== null && $now >= $closes && !($record && $record['status'] === AttendanceStatus::HALF_DAY_LEAVE)) {
+            return 'Sign-in closed at ' . $closes->format('h:i A') . ' (more than ' . $this->lateLimitLabel() . ' late), so today is marked Absent. If there is a reason, contact HR.';
         }
         return null;
     }
@@ -627,7 +646,8 @@ class WebAttendanceService
             if (!$calendar->isWorkingDate($date) || $locks->isLocked(Period::fromDate($date))) {
                 continue;
             }
-            if ($now < $this->time($date, 'work_end_time', '18:00')->modify('+30 minutes')) {
+            // once sign-in has closed for the day (e.g. 3 hours after start), or after office hours
+            if ($now < ($this->signInClosesAt($date) ?? $this->time($date, 'work_end_time', '18:00')->modify('+30 minutes'))) {
                 continue;
             }
             $employees = $db->fetchAll(
@@ -641,8 +661,8 @@ class WebAttendanceService
                 if ($requests->hasOpenRequest((int) $e['id'], $date)) {
                     continue;
                 }
+                // the employee and HR are told by AttendanceService (email, app and phone)
                 $attendance->mark((int) $e['id'], $date, AttendanceStatus::ABSENT, null, ['remarks' => 'No sign-in'], 'auto', null);
-                App::get(NotifyService::class)->toEmployee((int) $e['id'], 'Marked absent on ' . format_date($date, 'D, d M'), 'No sign-in was recorded. If this is wrong, contact HR.', '/portal/attendance', false);
                 $count++;
             }
         }
