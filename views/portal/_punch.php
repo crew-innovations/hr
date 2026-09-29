@@ -31,12 +31,19 @@ $placeLabel = $ctx['place_ok'] ? ($ctx['ip_configured'] && $ctx['place_mode'] !=
             <div class="punch-done out"><?= icon('check-circle') ?><span><small>Signed out</small><?= e(date('h:i A', strtotime($r['check_out']))) ?></span></div>
         <?php else: ?>
             <button class="btn-punch out" type="button" data-punch="out" data-url="<?= e($url) ?>" data-need-face="<?= $face ?>" data-liveness-required="<?= $strict ?>" <?= $locAttr ?> data-nonce="<?= e($nonce) ?>" <?= $ctx['can_sign_out'] ? '' : 'disabled' ?>
+                <?php if ($r && $r['status'] === 'present'): ?>data-early-before="<?= (int) $ctx['sign_out_from'] ?>" data-early-msg="<?= e('It is before ' . $ctx['sign_out_from_label'] . ' and HR has not approved you to leave early. If you sign out now you will be marked HALF DAY ABSENT. Ask HR first: Leave → Leave early. Sign out anyway?') ?>"<?php endif; ?>
                 title="<?= $signedIn ? '' : 'Sign in first' ?>"><?= icon('logout') ?> Sign out</button>
         <?php endif; ?>
     </div>
 
     <?php if ($signedIn): ?>
         <div class="meta" style="margin-top:10px;opacity:1">Today: <b><?= e(App\Models\AttendanceStatus::meta($r['status'])['label']) ?></b><?= $r['worked_minutes'] ? ' · worked ' . intdiv((int) $r['worked_minutes'], 60) . 'h ' . ((int) $r['worked_minutes'] % 60) . 'm' : '' ?></div>
+        <?php if (!$signedOut): $er = $ctx['early_request']; ?>
+            <div class="meta" style="margin-top:6px;opacity:1"><?= icon('clock', 'icon icon-sm') ?>
+                <?php if ($er && $er['status'] === 'approved'): ?>HR approved leaving early: sign out from <b><?= e($ctx['sign_out_from_label']) ?></b>.
+                <?php elseif ($er): ?>Your "Leave early" request (<?= e(date('h:i A', strtotime('2000-01-01 ' . $er['leave_at']))) ?>) is waiting for HR — until it is approved, sign out from <?= e($ctx['sign_out_from_label']) ?>.
+                <?php else: ?>Sign out from <b><?= e($ctx['sign_out_from_label']) ?></b>. Need to leave earlier? <a href="<?= e(url('/portal/leave?tab=early')) ?>" style="color:inherit;text-decoration:underline">Ask HR first</a>.<?php endif; ?></div>
+        <?php endif; ?>
         <?php if (!$signedOut && !$ctx['place_ok'] && !$ctx['needs_location']): ?><div class="meta" style="margin-top:6px;opacity:1"><?= icon('info', 'icon icon-sm') ?> Connect to the office Wi-Fi to sign out.</div><?php endif; ?>
     <?php elseif ($waitingToOpen): ?>
         <div class="opens" data-opens-in="<?= (int) $ctx['opens_in'] ?>"><?= icon('clock', 'icon icon-sm') ?> Sign-in opens at <b><?= e($ctx['opens_at']) ?></b> · <span data-countdown></span></div>

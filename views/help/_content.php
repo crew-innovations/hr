@@ -51,7 +51,10 @@ $where = $g['location'] && !$g['wifi'] ? 'inside the office (within ' . (int) $g
 <h2>5. Running late</h2>
 <p>Before <?= e($g['start']) ?>: <b>Leave</b> → <b>I'll be late</b> → add a short reason and send it. Then a late sign-in counts as a paid half day instead of Half Day Absent.</p>
 
-<h2>6. Leave</h2>
+<h2>6. Leaving early</h2>
+<p>Need to go before <?= e($g['end']) ?>? <b>Ask HR first:</b> <b>Leave</b> → <b>Leave early</b> → choose the time and give a reason. Only when HR <b>approves</b> can you sign out early and stay <b>Present</b>. Signing out early without approval makes the day <b>Half Day Absent</b> (the app warns you before you sign out). If HR approves later the same day, it becomes Present again.</p>
+
+<h2>7. Leave</h2>
 <ul>
     <li>You get <b><?= e($g['paid_leave']) ?> paid leave days every month</b>. See how many are left under <b>Leave</b>.</li>
     <li><b>Apply:</b> <b>Leave</b> → <b>Apply</b> → choose the type, the date(s), full or half day, and a reason → <b>Send request</b>. You get a notification when HR approves or rejects it.</li>
@@ -60,20 +63,20 @@ $where = $g['location'] && !$g['wifi'] ? 'inside the office (within ' . (int) $g
     <li>A day with a <b>pending</b> request is not marked Absent while HR decides.</li>
 </ul>
 
-<h2>7. Payslips</h2>
+<h2>8. Payslips</h2>
 <p><b>Payslips</b> tab → tap the month to download the PDF. You also get it by email when payroll is finalised.</p>
 
-<h2>8. Allowances (if you have one)</h2>
+<h2>9. Allowances (if you have one)</h2>
 <p><b>Home</b> → <b>Allowances</b>. Receipts can be uploaded from the <b><?= (int) $g['receipts_day'] ?>th</b> until the end of each month (you get a reminder): choose the allowance, the date and amount, add a clear photo of the receipt → <b>Submit</b>.<?= $g['receipts_auto'] ? ' Within your monthly amount it is added to that month\'s salary straight away.' : ' HR reviews it and you are notified.' ?></p>
 
-<h2>9. Your account</h2>
+<h2>10. Your account</h2>
 <ul>
-    <li><b>Profile</b> tab: your details and documents. Tell HR if something must change after approval.</li>
+    <li><b>Profile</b> tab: your details and documents. If HR asks you for a document (or to upload one again), you get a notification — open <b>Profile</b> and tap <b>Upload now</b>.</li>
     <li><b>Change password:</b> account menu → <b>Change password</b>. Forgot it? On the sign-in page tap <b>Forgot password?</b>.</li>
     <li>Never share your password. Every sign-in is recorded.</li>
 </ul>
 
-<h2>10. If something does not work</h2>
+<h2>11. If something does not work</h2>
 <table class="g-table">
     <thead><tr><th>Problem</th><th>What to do</th></tr></thead>
     <tbody>

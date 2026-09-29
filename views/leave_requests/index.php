@@ -13,7 +13,8 @@
         <tbody><?php foreach ($rows as $r): $b = $balances[$r['employee_id']] ?? null; ?>
             <tr>
                 <td><a class="strong" href="<?= e(url('/employees/' . $r['employee_id'])) ?>"><?= e($r['full_name']) ?></a><div class="small muted"><?= e($r['employee_code']) ?> · <?= e($r['department'] ?? '') ?></div></td>
-                <td><?php if ($r['kind'] === 'late_arrival'): ?><span class="badge badge-amber">Late arrival</span><div class="small muted">Expected ~<?= e(substr((string) $r['expected_arrival'], 0, 5)) ?></div>
+                <td><?php if ($r['kind'] === 'early_leave'): ?><span class="badge badge-purple">Leave early</span><div class="small muted">At <?= e(substr((string) $r['leave_at'], 0, 5)) ?></div>
+                    <?php elseif ($r['kind'] === 'late_arrival'): ?><span class="badge badge-amber">Late arrival</span><div class="small muted">Expected ~<?= e(substr((string) $r['expected_arrival'], 0, 5)) ?></div>
                     <?php else: ?><span class="badge badge-blue"><?= e($r['leave_type_name'] ?? 'Leave') ?></span><div class="small muted"><?= $r['day_part'] === 'half' ? 'Half day' : e(days($r['working_days'])) . ' working day(s)' ?><?= $r['uses_balance'] ? '' : ' · unpaid' ?></div><?php endif; ?></td>
                 <td class="nowrap"><?= e(format_date($r['start_date'], 'D, d M')) ?><?= $r['end_date'] !== $r['start_date'] ? '<br>→ ' . e(format_date($r['end_date'], 'D, d M')) : '' ?><div class="small muted">sent <?= e(format_datetime($r['created_at'])) ?></div></td>
                 <td class="small" style="max-width:280px"><?= e($r['reason']) ?><?php if ($r['review_note']): ?><div class="muted">HR: <?= e($r['review_note']) ?></div><?php endif; ?></td>

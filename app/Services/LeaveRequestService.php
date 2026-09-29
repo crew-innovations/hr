@@ -175,6 +175,63 @@ class LeaveRequestService
         return $id;
     }
 
+    /**
+     * "Leave early": the employee asks HR to sign out before the office ends. Only an APPROVED
+     * request allows an early sign-out without penalty; otherwise it counts as Half Day Absent.
+     */
+    public function createEarlyLeave(int $employeeId, array $input, ?int $userId, ?string $ip, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= $this->now();
+        $employee = $this->employee($employeeId);
+        $data = Validator::validate($input, ['date' => 'required|date', 'leave_at' => 'required|time', 'reason' => 'required|max:1000'],
+            ['leave_at' => 'Leaving at']);
+        if (!$this->workingDates($employee, $data['date'], $data['date'])) {
+            throw ValidationException::withMessage('date', 'That day is not a working day.');
+        }
+        if ($data['date'] < $now->format('Y-m-d')) {
+            throw ValidationException::withMessage('date', 'Choose today or a later day.');
+        }
+        $start = substr((string) App::settings()->get('work_start_time', '09:00'), 0, 5);
+        $end = substr((string) App::settings()->get('work_end_time', '18:00'), 0, 5);
+        $at = substr($data['leave_at'], 0, 5);
+        if ($at <= $start || $at >= $end) {
+            throw ValidationException::withMessage('leave_at', 'Choose a time between ' . $start . ' and ' . $end . '.');
+        }
+        if (App::db()->fetchValue("SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'early_leave' AND start_date = :d AND status IN ('pending','approved')", ['e' => $employeeId, 'd' => $data['date']])) {
+            throw ValidationException::withMessage('date', 'You already asked to leave early on this day.');
+        }
+        $id = App::db()->insert('leave_requests', [
+            'employee_id' => $employeeId, 'kind' => 'early_leave', 'start_date' => $data['date'], 'end_date' => $data['date'],
+            'day_part' => 'half', 'leave_at' => $data['leave_at'], 'working_days' => '0.0', 'reason' => $data['reason'],
+            'submitted_by' => $userId, 'submitted_ip' => $ip,
+        ]);
+        App::audit()->log('leave_request.early_leave', 'leave_request', $id, $employee['full_name'] . ' asks to leave early on ' . format_date($data['date']) . ' at ' . $at, null, $data, $userId);
+        if (App::settings()->bool('slack_leave_alerts')) {
+            App::get(SlackService::class)->toChannel(':runner: *' . $employee['full_name'] . '* asks to leave early on ' . format_date($data['date'], 'D, d M') . ' at ' . $at . ': ' . mb_substr($data['reason'], 0, 150));
+        }
+        App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Leave early: ' . $employee['full_name'],
+            format_date($data['date'], 'D, d M') . ' at ' . $at . ' — ' . mb_substr($data['reason'], 0, 120), '/leave-requests');
+        return $id;
+    }
+
+    /** @return array<string,mixed>|null the APPROVED early-leave request for the date */
+    public function approvedEarlyLeave(int $employeeId, string $date): ?array
+    {
+        return App::db()->fetch(
+            "SELECT * FROM leave_requests WHERE employee_id = :e AND kind = 'early_leave' AND start_date = :d AND status = 'approved' ORDER BY id DESC LIMIT 1",
+            ['e' => $employeeId, 'd' => $date]
+        );
+    }
+
+    /** @return array<string,mixed>|null a pending or approved early-leave request for the date */
+    public function earlyLeave(int $employeeId, string $date): ?array
+    {
+        return App::db()->fetch(
+            "SELECT * FROM leave_requests WHERE employee_id = :e AND kind = 'early_leave' AND start_date = :d AND status IN ('pending','approved') ORDER BY id DESC LIMIT 1",
+            ['e' => $employeeId, 'd' => $date]
+        );
+    }
+
     public function cancel(int $requestId, int $employeeId, ?int $userId): void
     {
         $r = App::db()->fetch('SELECT * FROM leave_requests WHERE id = :id AND employee_id = :e', ['id' => $requestId, 'e' => $employeeId]);
@@ -232,10 +289,22 @@ class LeaveRequestService
                 }
             }
             // late notice: nothing to write — the sign-in already used (or will use) the notice
+            if ($r['kind'] === 'early_leave') {
+                // signed out early before HR answered: the Half Day Absent penalty is lifted
+                $record = $db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $r['employee_id'], 'd' => $r['start_date']]);
+                if ($record && $record['status'] === AttendanceStatus::HALF_DAY_ABSENT && preg_match('/Left early at [0-9:APM ]+ without approval \(was: ([a-z_]+)\)/', (string) $record['remarks'], $m)) {
+                    $attendance->mark((int) $r['employee_id'], $r['start_date'], $m[1], null,
+                        ['remarks' => 'Left early — approved by HR (request #' . $r['id'] . ')'], 'request', $reviewerId);
+                }
+            }
             $db->update('leave_requests', ['status' => 'approved', 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'), 'review_note' => $note], ['id' => $requestId]);
             App::audit()->log('leave_request.approved', 'leave_request', $requestId, 'Request of ' . $r['full_name'] . ' approved', null, ['note' => $note], $reviewerId);
             App::get(NotifyService::class)->toEmployee((int) $r['employee_id'],
-                ($r['kind'] === 'leave' ? 'Leave approved: ' . $r['leave_type_name'] : 'Late arrival accepted') . ' (' . format_date($r['start_date'], 'd M') . ($r['end_date'] !== $r['start_date'] ? ' – ' . format_date($r['end_date'], 'd M') : '') . ')',
+                match ($r['kind']) {
+                    'leave' => 'Leave approved: ' . $r['leave_type_name'],
+                    'early_leave' => 'You may leave early at ' . date('h:i A', strtotime('2000-01-01 ' . $r['leave_at'])),
+                    default => 'Late arrival accepted',
+                } . ' (' . format_date($r['start_date'], 'd M') . ($r['end_date'] !== $r['start_date'] ? ' – ' . format_date($r['end_date'], 'd M') : '') . ')',
                 $note ?: null, '/portal/leave');
         });
     }
@@ -256,7 +325,7 @@ class LeaveRequestService
                         $attendance->mark((int) $r['employee_id'], $date, AttendanceStatus::ABSENT, null, ['remarks' => 'Leave request #' . $r['id'] . ' rejected — no sign-in'], 'request', $reviewerId);
                     }
                 }
-            } else {
+            } elseif ($r['kind'] === 'late_arrival') {
                 // A late sign-in that was treated as paid half day reverts to Half Day Absent.
                 $record = $db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $r['employee_id'], 'd' => $r['start_date']]);
                 if ($record && $record['status'] === AttendanceStatus::HALF_DAY_LEAVE && str_contains((string) $record['remarks'], 'Late arrival (notified)')) {
@@ -266,8 +335,13 @@ class LeaveRequestService
             $db->update('leave_requests', ['status' => 'rejected', 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'), 'review_note' => $note], ['id' => $requestId]);
             App::audit()->log('leave_request.rejected', 'leave_request', $requestId, 'Request of ' . $r['full_name'] . ' rejected', null, ['note' => $note], $reviewerId);
             App::get(NotifyService::class)->toEmployee((int) $r['employee_id'],
-                ($r['kind'] === 'leave' ? 'Leave not approved' : 'Late arrival notice not accepted') . ' (' . format_date($r['start_date'], 'd M') . ')',
-                ($note ? $note . ' ' : '') . ($r['kind'] === 'leave' ? 'Days without a sign-in are marked absent.' : 'The late sign-in counts as Half Day Absent.'), '/portal/leave');
+                match ($r['kind']) { 'leave' => 'Leave not approved', 'early_leave' => 'Leaving early not approved', default => 'Late arrival notice not accepted' }
+                    . ' (' . format_date($r['start_date'], 'd M') . ')',
+                ($note ? $note . ' ' : '') . match ($r['kind']) {
+                    'leave' => 'Days without a sign-in are marked absent.',
+                    'early_leave' => 'Please stay until the end of office time; signing out early counts as Half Day Absent.',
+                    default => 'The late sign-in counts as Half Day Absent.',
+                }, '/portal/leave');
         });
     }
 

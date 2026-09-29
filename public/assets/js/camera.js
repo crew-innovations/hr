@@ -465,6 +465,8 @@
         const btn = e.target.closest('[data-punch]');
         if (!btn || btn.disabled) return;
         e.preventDefault();
+        // signing out before the office ends without HR's approval: warn first (the day becomes Half Day Absent)
+        if (btn.dataset.earlyBefore && Date.now() / 1000 < parseInt(btn.dataset.earlyBefore, 10) && !window.confirm(btn.dataset.earlyMsg)) return;
         const needFace = btn.dataset.needFace === '1';
         const out = document.getElementById('punch-result');
         const isIn = btn.dataset.punch === 'in';

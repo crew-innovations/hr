@@ -1,3 +1,15 @@
+<?php $requestedType = isset($_GET['doc'], $docTypes[$_GET['doc']]) ? (string) $_GET['doc'] : (!empty($docRequests) ? $docRequests[0]['doc_type'] : null); ?>
+<?php if (!empty($docRequests)): ?>
+<div class="card doc-requests" id="doc-requests">
+    <div class="card-body">
+        <div class="strong mb-1"><?= icon('alert', 'icon icon-sm') ?> HR asks you for <?= count($docRequests) === 1 ? 'a document' : count($docRequests) . ' documents' ?></div>
+        <?php foreach ($docRequests as $q): ?>
+            <div class="doc-request"><b><?= e($docTypes[$q['doc_type']] ?? $q['doc_type']) ?></b><?= $q['replace_document_id'] ? ' — please upload it again' : '' ?><?php if ($q['note']): ?><div class="small">"<?= e($q['note']) ?>"</div><?php endif; ?>
+                <a class="btn btn-sm btn-primary mt-1" href="<?= e(url('/portal/profile', ['doc' => $q['doc_type']])) ?>#add-document"><?= icon('upload', 'icon icon-sm') ?> Upload now</a></div>
+        <?php endforeach; ?>
+    </div>
+</div>
+<?php endif; ?>
 <?php
 /**
  * Employee profile. While onboarding is open this is a 4-step wizard that must be done in order:
@@ -117,7 +129,7 @@ $detailsFields = function () use ($e, $v, $field, $editable): void { ?>
         <?php endforeach; ?>
         <form method="post" action="<?= e(url('/portal/documents')) ?>" enctype="multipart/form-data" style="margin-top:8px">
             <?= csrf_field() ?>
-            <?= \App\Core\View::partial('partials/document_fields', ['docTypes' => $docTypes, 'default' => !$p['cnic'] ? 'cnic' : ($p['education'] ? 'other' : 'transcript'), 'idp' => 'wz']) ?>
+            <?= \App\Core\View::partial('partials/document_fields', ['docTypes' => $docTypes, 'default' => $requestedType ?? (!$p['cnic'] ? 'cnic' : ($p['education'] ? 'other' : 'transcript')), 'idp' => 'wz']) ?>
             <button class="btn <?= $p['documents'] ? '' : 'btn-primary' ?> btn-block" type="submit"><?= icon('upload', 'icon icon-sm') ?> Upload document</button>
         </form>
         <?= error_for('documents') ?>
@@ -151,8 +163,8 @@ $detailsFields = function () use ($e, $v, $field, $editable): void { ?>
     <?php if (!$documents): ?><div class="card-body muted">No documents.</div><?php endif; ?>
     <form class="card-body" style="border-top:1px solid var(--border)" method="post" action="<?= e(url('/portal/documents')) ?>" enctype="multipart/form-data">
         <?= csrf_field() ?>
-        <h3 class="mb-2">Add a document</h3>
-        <?= \App\Core\View::partial('partials/document_fields', ['docTypes' => $docTypes, 'default' => 'other', 'idp' => 'add']) ?>
+        <h3 class="mb-2" id="add-document">Add a document</h3>
+        <?= \App\Core\View::partial('partials/document_fields', ['docTypes' => $docTypes, 'default' => $requestedType ?? 'other', 'idp' => 'add']) ?>
         <button class="btn btn-block" type="submit"><?= icon('upload', 'icon icon-sm') ?> Upload</button>
     </form>
 </div>

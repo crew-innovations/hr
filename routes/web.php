@@ -55,6 +55,9 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/employees/{id}/profile/changes', [C\EmployeeController::class, 'requestChanges'], ['can:employees.review']);
         $r->post('/employees/{id}/documents', [C\EmployeeController::class, 'uploadDocument'], ['can:employees.review']);
         $r->post('/employees/{id}/documents/{doc}/delete', [C\EmployeeController::class, 'deleteDocument'], ['can:employees.review']);
+        $r->post('/employees/{id}/document-requests', [C\EmployeeController::class, 'requestDocument'], ['can:employees.review']);
+        $r->post('/employees/{id}/document-requests/{req}/cancel', [C\EmployeeController::class, 'cancelDocumentRequest'], ['can:employees.review']);
+        $r->get('/employees/{id}/profile.pdf', [C\EmployeeController::class, 'profilePdf'], ['can:employees.view']);
         $r->get('/employees/{id}/documents/{doc}', [C\EmployeeController::class, 'document'], ['can:employees.review']);
         $r->get('/employees/{id}/selfie', [C\EmployeeController::class, 'selfie'], ['can:employees.review']);
         $r->get('/employees/{id}/photo', [C\FileController::class, 'photo'], ['can:employees.view']);
@@ -182,6 +185,7 @@ $router->group('', ['csrf'], function ($r): void {
             $r->get('/leave', [C\PortalController::class, 'leave']);
             $r->post('/leave', [C\PortalController::class, 'requestLeave'], ['throttle:20,10']);
             $r->post('/leave/late', [C\PortalController::class, 'lateNotice'], ['throttle:20,10']);
+            $r->post('/leave/early', [C\PortalController::class, 'earlyLeave'], ['throttle:20,10']);
             $r->post('/leave/{id}/cancel', [C\PortalController::class, 'cancelRequest']);
             $r->get('/payslips', [C\PortalController::class, 'payslips']);
             $r->get('/payslips/{id}/download', [C\PortalController::class, 'download']);

@@ -16,6 +16,7 @@ $tomorrow = date('Y-m-d', strtotime('+1 day'));
     <nav class="tabs" style="padding:0 8px">
         <a href="<?= e(url('/portal/leave?tab=apply')) ?>" class="<?= $tab === 'apply' ? 'active' : '' ?>">Request leave</a>
         <a href="<?= e(url('/portal/leave?tab=late')) ?>" class="<?= $tab === 'late' ? 'active' : '' ?>">I'll be late</a>
+        <a href="<?= e(url('/portal/leave?tab=early')) ?>" class="<?= $tab === 'early' ? 'active' : '' ?>">Leave early</a>
         <a href="<?= e(url('/portal/leave?tab=history')) ?>" class="<?= $tab === 'history' ? 'active' : '' ?>">My requests</a>
     </nav>
 
@@ -51,12 +52,23 @@ $tomorrow = date('Y-m-d', strtotime('+1 day'));
             <div class="field"><label for="late_reason">Reason</label><textarea id="late_reason" name="reason" rows="3" required maxlength="1000"><?= e(old('reason')) ?></textarea><?= error_for('reason') ?></div>
             <button class="btn btn-primary btn-block" type="submit"><?= icon('send', 'icon icon-sm') ?> Notify HR</button>
         </form>
+    <?php elseif ($tab === 'early'): ?>
+        <form method="post" action="<?= e(url('/portal/leave/early')) ?>" class="card-body">
+            <?= csrf_field() ?>
+            <p class="text-2">Need to leave before <b><?= e(date('h:i A', strtotime($workEnd))) ?></b>? Ask HR here first. Only when HR <b>approves</b> can you sign out early and stay <b>Present</b>. Signing out early without approval counts as <b>Half Day Absent</b>.</p>
+            <div class="form-grid">
+                <div class="field"><label for="early_date">Date</label><input type="date" id="early_date" name="date" required value="<?= e(old('date', date('Y-m-d'))) ?>" class="<?= has_error('date') ?>"><?= error_for('date') ?></div>
+                <div class="field"><label for="leave_at">I need to leave at</label><input type="time" id="leave_at" name="leave_at" required value="<?= e(old('leave_at', '16:00')) ?>" class="<?= has_error('leave_at') ?>"><?= error_for('leave_at') ?></div>
+            </div>
+            <div class="field"><label for="early_reason">Reason</label><textarea id="early_reason" name="reason" rows="3" required maxlength="1000" placeholder="e.g. Doctor's appointment at 5 PM"><?= e(old('reason')) ?></textarea><?= error_for('reason') ?></div>
+            <button class="btn btn-primary btn-block" type="submit"><?= icon('send', 'icon icon-sm') ?> Ask HR</button>
+        </form>
     <?php else: ?>
         <?php if (!$requests): ?><div class="card-body muted">No requests yet.</div><?php endif; ?>
         <?php foreach ($requests as $r): ?>
             <div class="list-item">
                 <span class="li-main">
-                    <span class="li-title"><?= e($r['kind'] === 'late_arrival' ? 'Late arrival · ~' . substr((string) $r['expected_arrival'], 0, 5) : ($r['leave_type_name'] ?? 'Leave') . ' · ' . days($r['working_days']) . ' day') ?></span>
+                    <span class="li-title"><?= e(match ($r['kind']) { 'late_arrival' => 'Late arrival · ~' . substr((string) $r['expected_arrival'], 0, 5), 'early_leave' => 'Leave early · ' . substr((string) $r['leave_at'], 0, 5), default => ($r['leave_type_name'] ?? 'Leave') . ' · ' . days($r['working_days']) . ' day' }) ?></span>
                     <span class="li-sub"><?= e(format_date($r['start_date'], 'D, d M')) ?><?= $r['end_date'] !== $r['start_date'] ? ' – ' . e(format_date($r['end_date'], 'D, d M')) : '' ?> · <?= e(mb_strimwidth($r['reason'], 0, 70, '…')) ?>
                         <?php if ($r['review_note']): ?><br>HR: <?= e($r['review_note']) ?><?php endif; ?></span>
                 </span>

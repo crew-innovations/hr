@@ -173,6 +173,7 @@ final class EmployeeController extends Controller
                 break;
             case 'onboarding':
                 $data['documents'] = App::get(OnboardingService::class)->documents($employeeId);
+                $data['docRequests'] = App::get(OnboardingService::class)->openDocumentRequests($employeeId);
                 $data['docTypes'] = OnboardingService::DOC_TYPES;
                 $data['login'] = $this->db()->fetch('SELECT id, email, status, last_login_at FROM users WHERE employee_id = :e AND deleted_at IS NULL', ['e' => $employeeId]);
                 $data['punches'] = App::get(\App\Services\WebAttendanceService::class)->log(['employee_id' => $employeeId], 10);
@@ -308,6 +309,74 @@ final class EmployeeController extends Controller
         App::get(OnboardingService::class)->addDocumentFromForm((int) $employee['id'], (string) $request->input('doc_type'), $request->input('title'),
             fn (string $name) => $request->file($name), $this->userId());
         return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'Document uploaded.');
+    }
+
+    /** Employee profile as a designed PDF (personal, job, contact, bank, salary if allowed, leave, attendance, documents). */
+    public function profilePdf(Request $request, string $id): Response
+    {
+        $e = $this->load($id);
+        $employeeId = (int) $e['id'];
+        $photo = null;
+        if ($e['photo_path'] && is_file($path = storage_path('uploads/photos/' . basename((string) $e['photo_path'])))) {
+            $photo = 'data:' . ((new \finfo(FILEINFO_MIME_TYPE))->file($path) ?: 'image/jpeg') . ';base64,' . base64_encode((string) file_get_contents($path));
+        }
+        $salary = null;
+        if (App::auth()->can('employees.salary') && ($current = App::get(SalaryService::class)->current($employeeId))) {
+            $current['allowance_lines'] = App::get(SalaryService::class)->allowances((int) $current['id']);
+            $current['monthly_total'] = \App\Support\Money::fromMinor(App::get(SalaryService::class)->fixedMonthly($current));
+            $salary = $current;
+        }
+        $period = Period::current();
+        $attendance = array_column($this->db()->fetchAll(
+            'SELECT status, COUNT(*) AS n FROM attendance_records WHERE employee_id = :e AND attendance_date BETWEEN :a AND :b GROUP BY status',
+            ['e' => $employeeId, 'a' => $period->start()->format('Y-m-d'), 'b' => date('Y-m-d')]
+        ), 'n', 'status');
+        $html = \App\Core\View::render('pdf/employee_profile', [
+            'e' => $e,
+            'photo' => $photo,
+            'logo' => App::get(\App\Services\PayslipService::class)->logoDataUri(),
+            'company' => (string) App::settings()->get('company_name', 'CREW INNOVATIONS'),
+            'salary' => $salary,
+            'leave' => App::get(LeaveService::class)->summary($employeeId, $period),
+            'period' => $period,
+            'attendance' => $attendance,
+            'documents' => App::get(OnboardingService::class)->documents($employeeId),
+            'docTypes' => OnboardingService::DOC_TYPES,
+            'generatedBy' => (string) (App::auth()->user()['name'] ?? ''),
+        ], null);
+        $options = new \Dompdf\Options();
+        $options->set('isRemoteEnabled', false);
+        $options->set('isPhpEnabled', false);
+        $options->set('defaultFont', 'DejaVu Sans');
+        $options->set('chroot', base_path());
+        $options->set('tempDir', storage_path('cache'));
+        $options->set('fontCache', storage_path('cache'));
+        $pdf = new \Dompdf\Dompdf($options);
+        $pdf->loadHtml($html, 'UTF-8');
+        $pdf->setPaper('A4', 'portrait');
+        $pdf->render();
+        App::audit()->log('employee.profile_pdf', 'employee', $employeeId, 'Profile PDF downloaded: ' . $e['full_name']);
+        $file = 'Profile-' . preg_replace('/[^A-Za-z0-9]+/', '-', $e['full_name']) . '-' . $e['employee_code'] . '.pdf';
+        return new Response((string) $pdf->output(), 200, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => 'attachment; filename="' . $file . '"',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    public function requestDocument(Request $request, string $id): Response
+    {
+        $employee = $this->load($id);
+        $replace = $request->input('replace_document_id') ? (int) $request->input('replace_document_id') : null;
+        App::get(OnboardingService::class)->requestDocument((int) $employee['id'], (string) $request->input('doc_type'), $request->input('note'), $replace, $this->userId());
+        return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', $employee['full_name'] . ' has been asked by app notification and email. You will be notified when it is uploaded.');
+    }
+
+    public function cancelDocumentRequest(Request $request, string $id, string $req): Response
+    {
+        $employee = $this->load($id);
+        App::get(OnboardingService::class)->cancelDocumentRequest($this->intParam($req), (int) $employee['id'], $this->userId());
+        return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'Request cancelled.');
     }
 
     public function deleteDocument(Request $request, string $id, string $doc): Response

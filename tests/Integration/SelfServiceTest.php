@@ -68,9 +68,9 @@ final class SelfServiceTest extends DatabaseTestCase
         $rec = $this->record($id, '2026-09-28');
         $this->assertSame('09:14:00', $rec['check_in']);
         $this->assertSame('web', $rec['source']);
-        $out = $this->punch($id, '2026-09-28 17:44:00', 'out');
+        $out = $this->punch($id, '2026-09-28 18:04:00', 'out');
         $this->assertSame('present', $out['status']);
-        $this->assertSame(510, (int) $this->record($id, '2026-09-28')['worked_minutes']);
+        $this->assertSame(530, (int) $this->record($id, '2026-09-28')['worked_minutes']);
     }
 
     public function testLateWithoutNoticeIsHalfDayAbsent(): void
@@ -230,5 +230,60 @@ final class SelfServiceTest extends DatabaseTestCase
         App::settings()->set('sign_in_closes_after_minutes', '0');
         $this->assertTrue($svc->context($employee($this->enrolledEmployee('Open All Day')), '203.0.113.25', new DateTimeImmutable('2026-09-29 15:00:00'))['can_sign_in']);
         $this->assertSame(0, $svc->markAbsentees(new DateTimeImmutable('2026-09-29 17:00:00'), 0));
+    }
+
+    // ------------------------------------------------------------------ leaving early (v1.8)
+    public function testLeavingEarlyWithoutApprovalIsHalfDayAbsentUntilHrApproves(): void
+    {
+        $this->createAdmin();
+        $id = $this->enrolledEmployee('Early Bird');
+        $this->punch($id, '2026-09-28 09:00:00');
+        $out = $this->punch($id, '2026-09-28 17:20:00', 'out');
+        $this->assertSame('half_day_absent', $out['status']);
+        $this->assertStringContainsString('40 min before the end of office time without HR approval', $out['message']);
+        $this->assertStringContainsString('Left early at 05:20 PM without approval (was: present)', $this->record($id, '2026-09-28')['remarks']);
+
+        // asks afterwards; HR approves -> Present again
+        $requests = App::get(LeaveRequestService::class);
+        $req = $requests->createEarlyLeave($id, ['date' => '2026-09-28', 'leave_at' => '17:15', 'reason' => 'Doctor'], null, null, new DateTimeImmutable('2026-09-28 17:25:00'));
+        $requests->approve($req, 1);
+        $this->assertSame('present', $this->record($id, '2026-09-28')['status']);
+        $this->assertSame('17:20:00', $this->record($id, '2026-09-28')['check_out']);
+    }
+
+    public function testApprovedEarlyLeaveAndGraceKeepPresent(): void
+    {
+        $this->createAdmin();
+        $requests = App::get(LeaveRequestService::class);
+        $a = $this->enrolledEmployee('Approved Leaver');
+        $req = $requests->createEarlyLeave($a, ['date' => '2026-09-28', 'leave_at' => '16:00', 'reason' => 'Family'], null, null, new DateTimeImmutable('2026-09-28 08:00:00'));
+        $this->punch($a, '2026-09-28 09:00:00');
+        // pending is not enough
+        $this->assertSame(strtotime('2026-09-28 18:00:00'), App::get(WebAttendanceService::class)->signOutAllowedFrom($a, '2026-09-28')->getTimestamp());
+        $requests->approve($req, 1);
+        $this->assertSame('present', $this->punch($a, '2026-09-28 16:05:00', 'out')['status']);
+
+        $b = $this->enrolledEmployee('Before Approved Time');
+        $req = $requests->createEarlyLeave($b, ['date' => '2026-09-28', 'leave_at' => '16:00', 'reason' => 'Family'], null, null, new DateTimeImmutable('2026-09-28 08:00:00'));
+        $requests->approve($req, 1);
+        $this->punch($b, '2026-09-28 09:00:00');
+        $this->assertSame('half_day_absent', $this->punch($b, '2026-09-28 15:30:00', 'out')['status'], 'earlier than the approved time');
+
+        App::settings()->set('early_signout_grace_minutes', '10');
+        $c = $this->enrolledEmployee('Grace Minutes');
+        $this->punch($c, '2026-09-28 09:00:00');
+        $this->assertSame('present', $this->punch($c, '2026-09-28 17:52:00', 'out')['status']);
+
+        // a late (half day absent) day is not punished twice
+        $d = $this->enrolledEmployee('Late And Early');
+        $this->punch($d, '2026-09-28 09:40:00');
+        $this->assertSame('half_day_absent', $this->punch($d, '2026-09-28 17:00:00', 'out')['status']);
+
+        try {
+            $requests->createEarlyLeave($c, ['date' => '2026-09-29', 'leave_at' => '19:00', 'reason' => 'x'], null, null, new DateTimeImmutable('2026-09-28 20:00:00'));
+            $this->fail('A time after the office ends must be refused');
+        } catch (\App\Core\ValidationException $e) {
+            $this->assertArrayHasKey('leave_at', $e->errors);
+        }
     }
 }

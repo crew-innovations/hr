@@ -66,6 +66,7 @@ final class PortalController extends Controller
     {
         $employee = $this->employee();
         return $this->page('portal/dashboard', [
+            'docRequests' => App::get(OnboardingService::class)->openDocumentRequests($this->employeeId()),
             'title' => 'Home',
             'employee' => $employee,
             'ctx' => App::get(WebAttendanceService::class)->context($employee, $request->ip()),
@@ -151,7 +152,8 @@ final class PortalController extends Controller
             'types' => $service->requestableTypes(),
             'enabled' => App::settings()->bool('leave_requests_enabled'),
             'workStart' => (string) App::settings()->get('work_start_time', '09:00'),
-            'tab' => in_array($request->query('tab'), ['apply', 'late', 'history'], true) ? $request->query('tab') : 'apply',
+            'workEnd' => (string) App::settings()->get('work_end_time', '18:00'),
+            'tab' => in_array($request->query('tab'), ['apply', 'late', 'early', 'history'], true) ? $request->query('tab') : 'apply',
         ]);
     }
 
@@ -174,6 +176,13 @@ final class PortalController extends Controller
         $this->assertRequestsEnabled();
         App::get(LeaveRequestService::class)->createLateNotice($this->employeeId(), $request->all(), $this->userId(), $request->ip());
         return $this->redirect('/portal/leave?tab=history', 'Late-arrival notice sent. A late sign-in on that day will count as a paid half day.');
+    }
+
+    public function earlyLeave(Request $request): Response
+    {
+        $this->assertRequestsEnabled();
+        App::get(LeaveRequestService::class)->createEarlyLeave($this->employeeId(), $request->all(), $this->userId(), $request->ip());
+        return $this->redirect('/portal/leave?tab=history', 'Request sent to HR. You will be notified when HR decides; only then can you sign out early and stay Present.');
     }
 
     public function cancelRequest(Request $request, string $id): Response
@@ -275,6 +284,7 @@ final class PortalController extends Controller
             'progress' => $onboarding->progress($employee),
             'documents' => $onboarding->documents((int) $employee['id']),
             'docTypes' => OnboardingService::DOC_TYPES,
+            'docRequests' => $onboarding->openDocumentRequests((int) $employee['id']),
         ]);
     }
 

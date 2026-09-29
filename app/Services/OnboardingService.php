@@ -265,6 +265,71 @@ $company");
         return $id;
     }
 
+    // ------------------------------------------------------------------ HR asks for documents
+    /**
+     * HR asks the employee for a document: a new one, or a fresh copy of an existing one
+     * ($replaceDocumentId, e.g. a blurred CNIC). The employee is told in the app, by push and email.
+     */
+    public function requestDocument(int $employeeId, string $type, ?string $note, ?int $replaceDocumentId, ?int $userId): int
+    {
+        if (!isset(self::DOC_TYPES[$type])) {
+            throw ValidationException::withMessage('doc_type', 'Choose a document type.');
+        }
+        $employee = App::db()->fetch('SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $employeeId])
+            ?? throw new BusinessRuleException('Employee not found.');
+        if ($replaceDocumentId !== null && !App::db()->fetchValue('SELECT 1 FROM employee_documents WHERE id = :d AND employee_id = :e AND deleted_at IS NULL', ['d' => $replaceDocumentId, 'e' => $employeeId])) {
+            throw new BusinessRuleException('Document not found.');
+        }
+        $note = $note !== null && trim($note) !== '' ? mb_substr(trim($note), 0, 500) : null;
+        if (App::db()->fetchValue("SELECT 1 FROM document_requests WHERE employee_id = :e AND doc_type = :t AND status = 'open'", ['e' => $employeeId, 't' => $type])) {
+            throw new BusinessRuleException('There is already an open request for ' . self::DOC_TYPES[$type] . '.');
+        }
+        $id = App::db()->insert('document_requests', [
+            'employee_id' => $employeeId, 'doc_type' => $type, 'note' => $note,
+            'replace_document_id' => $replaceDocumentId, 'requested_by' => $userId,
+        ]);
+        $what = self::DOC_TYPES[$type];
+        App::audit()->log('employee.document_requested', 'employee', $employeeId, ($replaceDocumentId ? 'Re-upload of ' : '') . $what . ' requested from ' . $employee['full_name'], null, ['note' => $note], $userId);
+        App::get(NotifyService::class)->toEmployee($employeeId, 'HR asks you to ' . ($replaceDocumentId ? 'upload your ' . $what . ' again' : 'upload: ' . $what),
+            ($note ? $note . "\n\n" : '') . 'Open the app → Profile → Documents and upload it.', '/portal/profile#doc-requests', true);
+        return $id;
+    }
+
+    /** @return list<array<string,mixed>> open requests (employee app, HR page) */
+    public function openDocumentRequests(int $employeeId): array
+    {
+        return App::db()->fetchAll(
+            "SELECT r.*, u.name AS requested_by_name FROM document_requests r LEFT JOIN users u ON u.id = r.requested_by
+             WHERE r.employee_id = :e AND r.status = 'open' ORDER BY r.id",
+            ['e' => $employeeId]
+        );
+    }
+
+    public function cancelDocumentRequest(int $requestId, int $employeeId, ?int $userId): void
+    {
+        $r = App::db()->fetch("SELECT * FROM document_requests WHERE id = :id AND employee_id = :e AND status = 'open'", ['id' => $requestId, 'e' => $employeeId])
+            ?? throw new BusinessRuleException('Request not found.');
+        App::db()->update('document_requests', ['status' => 'cancelled'], ['id' => $r['id']]);
+        App::audit()->log('employee.document_request_cancelled', 'employee', $employeeId, 'Request for ' . (self::DOC_TYPES[$r['doc_type']] ?? $r['doc_type']) . ' cancelled', null, null, $userId);
+    }
+
+    /** An upload answers the open request for that document type; a replaced document is removed. */
+    private function fulfilRequests(int $employeeId, string $type, int $documentId, ?int $userId): void
+    {
+        $requests = App::db()->fetchAll("SELECT * FROM document_requests WHERE employee_id = :e AND doc_type = :t AND status = 'open'", ['e' => $employeeId, 't' => $type]);
+        if (!$requests) {
+            return;
+        }
+        $name = (string) App::db()->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $employeeId]);
+        foreach ($requests as $r) {
+            App::db()->update('document_requests', ['status' => 'done', 'fulfilled_document_id' => $documentId, 'fulfilled_at' => date('Y-m-d H:i:s')], ['id' => $r['id']]);
+            if ($r['replace_document_id']) {
+                App::db()->query('UPDATE employee_documents SET deleted_at = NOW() WHERE id = :d AND employee_id = :e AND deleted_at IS NULL', ['d' => $r['replace_document_id'], 'e' => $employeeId]);
+            }
+        }
+        App::get(NotifyService::class)->toPermission('employees.review', $name . ' uploaded the requested ' . (self::DOC_TYPES[$type] ?? $type), null, '/employees/' . $employeeId . '?tab=onboarding');
+    }
+
     /**
      * Saves what the document form sent: for a CNIC the two photos (front/back, each from the
      * camera or the gallery) or one scan; otherwise one file.
@@ -272,6 +337,13 @@ $company");
      * @param callable(string):?array $file returns the uploaded file of a form field (or null)
      */
     public function addDocumentFromForm(int $employeeId, string $type, ?string $title, callable $file, ?int $userId): int
+    {
+        $id = $this->saveFromForm($employeeId, $type, $title, $file, $userId);
+        $this->fulfilRequests($employeeId, $type, $id, $userId);
+        return $id;
+    }
+
+    private function saveFromForm(int $employeeId, string $type, ?string $title, callable $file, ?int $userId): int
     {
         if ($type === 'cnic') {
             $front = $file('cnic_front') ?? $file('cnic_front_file');

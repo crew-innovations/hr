@@ -125,6 +125,8 @@ return [
             'options' => ['0.40' => 'Strict (0.40)', '0.45' => 'High (0.45)', '0.50' => 'Balanced (0.50, recommended)', '0.55' => 'Relaxed (0.55)']],
         'late_notice_leave_type' => ['label' => 'Leave type used when a late arrival was notified in advance', 'type' => 'string', 'default' => 'CL',
             'help' => 'Leave type code. A notified late arrival becomes a paid Half Day Leave from this type (uses 0.5 of the balance).'],
+        'early_signout_grace_minutes' => ['label' => 'Signing out this many minutes before work end is not "leaving early"', 'type' => 'int', 'default' => '0',
+            'help' => 'Leaving earlier without an approved "Leave early" request turns a Present day into Half Day Absent (the employee is warned before signing out and HR is notified). 0 = from the work end time exactly.'],
         'sign_in_closes_after_minutes' => ['label' => 'Sign-in closes this many minutes after work start', 'type' => 'int', 'default' => '180',
             'help' => 'e.g. 180 = with work starting 09:00, sign-in closes at 12:00 and everyone who has not signed in is marked Absent (the employee and HR are emailed). Employees with approved leave, a pending leave request or a morning half-day leave are not affected. 0 = sign-in stays open until work end.'],
         'sign_in_opens_at' => ['label' => 'Sign-in button opens at', 'type' => 'time', 'default' => '08:50',

@@ -670,3 +670,6 @@ body.gated .appbar, body.gated .app-main, body.gated .tabbar { visibility: hidde
 .g-table th, .g-table td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
 .g-table th { background: var(--surface-2); }
 .guide-app .guide-head { flex-direction: column; }
+.doc-requests { border-left: 4px solid var(--amber, #b7791f); margin-bottom: 14px; }
+.doc-request { padding: 8px 0; border-top: 1px dashed var(--border); }
+.doc-request:first-of-type { border-top: 0; }

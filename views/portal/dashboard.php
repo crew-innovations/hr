@@ -1,3 +1,6 @@
+<?php if (!empty($docRequests)): ?>
+<a class="alert alert-warning" style="display:flex;text-decoration:none" href="<?= e(url('/portal/profile')) ?>#doc-requests"><?= icon('alert') ?><div><b>HR asks you for a document.</b> Tap to upload it.</div></a>
+<?php endif; ?>
 <?php
 $profileTodo = in_array($employee['profile_status'], ['pending', 'changes_requested'], true);
 $advanceTotal = App\Support\Money::fromMinor(array_sum(array_map(fn ($a) => App\Support\Money::toMinor($a['remaining']), $advances)));

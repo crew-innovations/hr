@@ -18,6 +18,7 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
         </div>
     </div>
     <div class="page-actions">
+        <a class="btn" href="<?= e(url($base . '/profile.pdf')) ?>"><?= icon('download', 'icon icon-sm') ?> Profile PDF</a>
         <?php if (can('employees.deactivate')): ?><button class="btn" type="button" data-open-dialog="status-dialog"><?= icon('user', 'icon icon-sm') ?> Change status</button><?php endif; ?>
         <?php if (can('employees.edit')): ?><a class="btn btn-primary" href="<?= e(url($base . '/edit')) ?>"><?= icon('edit', 'icon icon-sm') ?> Edit</a><?php endif; ?>
     </div>
@@ -119,13 +120,24 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
             <button class="btn btn-danger" type="button" data-open-dialog="changes-dialog">Request changes</button>
         </div>
         <?php endif; ?>
-        <div class="card-head" style="border-top:1px solid var(--border)"><h2>Documents</h2></div>
+        <div class="card-head" style="border-top:1px solid var(--border)"><h2>Documents</h2>
+            <?php if (can('employees.review')): ?><button class="btn btn-sm" type="button" data-open-dialog="doc-request-dialog" data-fill-replace-document-id="" data-fill-doc-type="other" data-fill-note=""><?= icon('send', 'icon icon-sm') ?> Ask for a document</button><?php endif; ?></div>
+        <?php if ($docRequests): ?>
+        <div class="card-body" style="padding-top:0">
+            <?php foreach ($docRequests as $q): ?>
+                <div class="alert alert-warning" style="margin-bottom:8px"><?= icon('clock') ?><div style="flex:1"><b>Waiting for the employee:</b> <?= e($docTypes[$q['doc_type']] ?? $q['doc_type']) ?><?= $q['replace_document_id'] ? ' (re-upload)' : '' ?>
+                    <?php if ($q['note']): ?> — <?= e($q['note']) ?><?php endif; ?> <span class="small muted">· asked <?= e(format_datetime($q['created_at'])) ?><?= $q['requested_by_name'] ? ' by ' . e($q['requested_by_name']) : '' ?></span></div>
+                    <?php if (can('employees.review')): ?><form class="inline-form" method="post" action="<?= e(url($base . '/document-requests/' . $q['id'] . '/cancel')) ?>"><?= csrf_field() ?><button class="btn btn-xs" type="submit">Cancel</button></form><?php endif; ?></div>
+            <?php endforeach; ?>
+        </div>
+        <?php endif; ?>
         <?php if (!$documents): ?><div class="card-body muted">No documents uploaded.</div><?php else: ?>
         <table class="table"><thead><tr><th>Type</th><th>File</th><th>Uploaded</th><th></th></tr></thead><tbody>
             <?php foreach ($documents as $d): ?><tr><td class="strong"><?= e($docTypes[$d['doc_type']] ?? $d['doc_type']) ?><?php if ($d['title']): ?><div class="small muted"><?= e($d['title']) ?></div><?php endif; ?></td>
                 <td><a href="<?= e(url($base . '/documents/' . $d['id'])) ?>" target="_blank" rel="noopener"><?= e($d['original_name']) ?></a> <span class="small muted"><?= e(number_format($d['file_size'] / 1024)) ?> KB</span></td>
                 <td class="small"><?= e($d['uploaded_by_name'] ?? '') ?> · <?= format_datetime($d['created_at']) ?></td>
-                <td class="actions"><?php if (can('employees.review')): ?><form class="inline-form" method="post" action="<?= e(url($base . '/documents/' . $d['id'] . '/delete')) ?>" data-confirm="Remove this document?"><?= csrf_field() ?><button class="btn btn-xs btn-danger" type="submit">Remove</button></form><?php endif; ?></td></tr><?php endforeach; ?>
+                <td class="actions nowrap"><?php if (can('employees.review')): ?><button class="btn btn-xs" type="button" data-open-dialog="doc-request-dialog" data-fill-replace-document-id="<?= (int) $d['id'] ?>" data-fill-doc-type="<?= e($d['doc_type']) ?>" data-fill-note="">Ask to re-upload</button>
+                    <form class="inline-form" method="post" action="<?= e(url($base . '/documents/' . $d['id'] . '/delete')) ?>" data-confirm="Remove this document?"><?= csrf_field() ?><button class="btn btn-xs btn-danger" type="submit">Remove</button></form><?php endif; ?></td></tr><?php endforeach; ?>
         </tbody></table>
         <?php endif; ?>
         <?php if (can('employees.review')): ?>
@@ -358,3 +370,19 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
 </dialog>
 <?php endif; ?>
 <?php if ($tab === 'attendance' && can('attendance.edit')): ?><?= \App\Core\View::partial('attendance/_manual_dialog', ['fixedEmployee' => $e]) ?><?php endif; ?>
+
+<?php if ($tab === 'onboarding' && can('employees.review')): ?>
+<dialog class="modal" id="doc-request-dialog">
+    <form method="post" action="<?= e(url($base . '/document-requests')) ?>">
+        <?= csrf_field() ?>
+        <input type="hidden" name="replace_document_id" value="">
+        <div class="modal-head"><h2>Ask <?= e($e['full_name']) ?> for a document</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
+        <div class="modal-body">
+            <div class="field"><label for="dr_type">Document</label><select id="dr_type" name="doc_type"><?php foreach ($docTypes as $k => $l): ?><option value="<?= e($k) ?>"><?= e($l) ?></option><?php endforeach; ?></select></div>
+            <div class="field"><label for="dr_note">Message to the employee <span class="label-hint">(optional)</span></label><textarea id="dr_note" name="note" rows="3" maxlength="500" placeholder="e.g. The CNIC photo is blurred — please take a clear photo of both sides."></textarea></div>
+            <p class="help">The employee gets a notification in the app, on the phone and by email. When they upload it you are notified; a re-uploaded document replaces the old one.</p>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit"><?= icon('send', 'icon icon-sm') ?> Send request</button></div>
+    </form>
+</dialog>
+<?php endif; ?>

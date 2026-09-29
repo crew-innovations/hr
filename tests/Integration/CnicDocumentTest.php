@@ -66,4 +66,44 @@ final class CnicDocumentTest extends DatabaseTestCase
         $this->expectException(ValidationException::class);
         $svc->addDocumentFromForm($id, 'degree', null, fn () => null, 1);
     }
+
+    public function testHrAsksForADocumentAndTheUploadAnswersIt(): void
+    {
+        $this->createAdmin();
+        $id = $this->createEmployee('Asked Person');
+        $svc = App::get(OnboardingService::class);
+        $files = ['cnic_front' => $this->photo(600, 380, [200, 30, 30]), 'cnic_back' => $this->photo(600, 380, [30, 30, 200])];
+        $old = $svc->addDocumentFromForm($id, 'cnic', null, fn (string $n) => $files[$n] ?? null, 1);
+
+        $req = $svc->requestDocument($id, 'cnic', 'Blurred — please take it again', $old, 1);
+        $this->assertCount(1, $svc->openDocumentRequests($id));
+        try {
+            $svc->requestDocument($id, 'cnic', null, null, 1);
+            $this->fail('Only one open request per document type');
+        } catch (\App\Exceptions\BusinessRuleException) {
+        }
+        $files = ['cnic_front_file' => $this->photo(600, 380, [10, 200, 10]), 'cnic_back_file' => $this->photo(600, 380, [10, 200, 10])];
+        $new = $svc->addDocumentFromForm($id, 'cnic', null, fn (string $n) => $files[$n] ?? null, 1);
+
+        $this->assertSame([], $svc->openDocumentRequests($id));
+        $row = $this->db->fetch('SELECT * FROM document_requests WHERE id = :id', ['id' => $req]);
+        $this->assertSame('done', $row['status']);
+        $this->assertSame($new, (int) $row['fulfilled_document_id']);
+        $this->assertNotNull($this->db->fetchValue('SELECT deleted_at FROM employee_documents WHERE id = :id', ['id' => $old]), 'the re-uploaded document replaces the old one');
+        $this->assertSame([$new], array_map('intval', array_column($svc->documents($id), 'id')));
+
+        // a new kind of document, then cancelled by HR
+        $degree = $svc->requestDocument($id, 'degree', null, null, 1);
+        $svc->cancelDocumentRequest($degree, $id, 1);
+        $this->assertSame([], $svc->openDocumentRequests($id));
+    }
+
+    public function testProfilePdfDownloads(): void
+    {
+        $this->createAdmin();
+        $id = $this->createEmployee('Pdf Person', '50000');
+        $response = (new \App\Controllers\EmployeeController())->profilePdf(\App\Core\Request::capture(), (string) $id);
+        $body = (new \ReflectionProperty($response, 'body'))->getValue($response);
+        $this->assertStringStartsWith('%PDF', $body);
+    }
 }

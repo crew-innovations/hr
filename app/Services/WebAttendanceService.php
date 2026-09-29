@@ -169,6 +169,23 @@ class WebAttendanceService
         return $list === [] || IpMatcher::matches($ip, $list);
     }
 
+    /**
+     * From when signing out does not count as leaving early: work end minus the grace minutes,
+     * or the time of an APPROVED "Leave early" request if that is earlier.
+     */
+    public function signOutAllowedFrom(int $employeeId, string $date): DateTimeImmutable
+    {
+        $from = $this->time($date, 'work_end_time', '18:00')->modify('-' . max(0, $this->settings()->int('early_signout_grace_minutes', 0)) . ' minutes');
+        $approved = App::get(LeaveRequestService::class)->approvedEarlyLeave($employeeId, $date);
+        if ($approved !== null && $approved['leave_at']) {
+            $at = new DateTimeImmutable($date . ' ' . $approved['leave_at']);
+            if ($at < $from) {
+                $from = $at;
+            }
+        }
+        return $from;
+    }
+
     /** When sign-in closes on $date (work start + "sign_in_closes_after_minutes"), or null if it stays open all day. */
     public function signInClosesAt(string $date): ?DateTimeImmutable
     {
@@ -215,6 +232,9 @@ class WebAttendanceService
             'opens_at' => $this->time($date, 'sign_in_opens_at', '08:50')->format('h:i A'),
             'opens_in' => max(0, $this->time($date, 'sign_in_opens_at', '08:50')->getTimestamp() - $now->getTimestamp()),
             'closes_at' => $this->signInClosesAt($date)?->format('h:i A'),
+            'sign_out_from' => ($sof = $this->signOutAllowedFrom((int) $employee['id'], $date))->getTimestamp(),
+            'sign_out_from_label' => $sof->format('h:i A'),
+            'early_request' => App::get(LeaveRequestService::class)->earlyLeave((int) $employee['id'], $date),
             'late_notice' => App::get(LeaveRequestService::class)->lateNotice((int) $employee['id'], $date),
             'enabled' => $this->settings()->bool('web_attendance_enabled'),
         ];
@@ -447,9 +467,24 @@ class WebAttendanceService
         if ($type === 'out') {
             $record = $ctx['record'];
             $worked = max(0, intdiv($now->getTimestamp() - strtotime($date . ' ' . $record['check_in']), 60));
-            $saved = $attendance->mark($employeeId, $date, $record['status'], $record['leave_type_id'] ? (int) $record['leave_type_id'] : null,
-                ['check_out' => $time, 'worked_minutes' => $worked], $record['source'], $userId);
-            $this->logPunch($employeeId, 'out', $now, $ip, $userAgent, $selfiePath, $distance, 'accepted', null, (int) $saved['id']);
+            $extra = ['check_out' => $time, 'worked_minutes' => $worked];
+            $status = $record['status'];
+            // leaving before the office ends without HR's approval: a Present day becomes Half Day Absent
+            $allowedFrom = $this->signOutAllowedFrom($employeeId, $date);
+            $early = $now < $allowedFrom && $record['status'] === AttendanceStatus::PRESENT;
+            if ($early) {
+                $status = AttendanceStatus::HALF_DAY_ABSENT;
+                $extra['remarks'] = trim(($record['remarks'] ? $record['remarks'] . ' · ' : '') . 'Left early at ' . $now->format('h:i A') . ' without approval (was: present)');
+            }
+            $saved = $attendance->mark($employeeId, $date, $status, $record['leave_type_id'] ? (int) $record['leave_type_id'] : null, $extra, $record['source'], $userId);
+            $this->logPunch($employeeId, 'out', $now, $ip, $userAgent, $selfiePath, $distance, 'accepted', $early ? 'Left early without approval' : null, (int) $saved['id']);
+            if ($early) {
+                $mins = intdiv($allowedFrom->getTimestamp() - $now->getTimestamp(), 60);
+                App::get(NotifyService::class)->toPermission('attendance.edit', $employee['full_name'] . ' left ' . $mins . ' min early without approval',
+                    'Signed out at ' . $now->format('h:i A') . ' → Half Day Absent. If HR approves a "Leave early" request for today, the day becomes Present again.', '/attendance/day?date=' . $date);
+                return ['status' => $saved['status'], 'label' => 'Signed out early', 'record' => $saved,
+                    'message' => 'Signed out at ' . $now->format('h:i A') . ', ' . $mins . ' min before the end of office time without HR approval — marked Half Day Absent. If HR approves your "Leave early" request, it becomes Present again.'];
+            }
             return ['status' => $saved['status'], 'label' => 'Signed out', 'message' => 'Signed out at ' . $now->format('h:i A') . ' — worked ' . intdiv($worked, 60) . 'h ' . ($worked % 60) . 'm.', 'record' => $saved];
         }
 
