@@ -203,4 +203,25 @@ final class NotificationsAndCleanupTest extends DatabaseTestCase
         $this->assertStringContainsString('automatic message', $html->invoke($mail, 'You were marked absent.', false));
         $this->assertStringContainsString('confidential salary information', $html->invoke($mail, 'Your payslip is attached.', true));
     }
+
+    public function testNotificationsScreenWaitsUntilTheProfileIsComplete(): void
+    {
+        [$id, $user] = $this->employeeWithLogin('New Joiner');
+        App::settings()->set('require_push', '1');
+        App::settings()->set('push_after_onboarding', '1');
+        $this->db->update('employees', ['profile_status' => 'pending'], ['id' => $id]);
+        App::auth()->actingAs($user);
+        $this->assertFalse(\App\Services\PortalAppGate::pushRequired(), 'still completing the profile');
+
+        $this->db->update('employees', ['profile_status' => 'approved'], ['id' => $id]);
+        $this->assertTrue(\App\Services\PortalAppGate::pushRequired(), 'profile complete');
+
+        App::settings()->set('require_push', '0');
+        $this->assertFalse(\App\Services\PortalAppGate::pushRequired(), 'switched off by the admin');
+
+        App::settings()->set('require_push', '1');
+        App::settings()->set('push_after_onboarding', '0');
+        $this->db->update('employees', ['profile_status' => 'pending'], ['id' => $id]);
+        $this->assertTrue(\App\Services\PortalAppGate::pushRequired(), 'asked straight away when the option is off');
+    }
 }

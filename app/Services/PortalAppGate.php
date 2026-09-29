@@ -27,7 +27,18 @@ final class PortalAppGate
         if (App::auth()->user() === null || App::auth()->can('dashboard.view')) {
             return false;
         }
-        return App::get(SettingsService::class)->bool('require_push');
+        if (!App::get(SettingsService::class)->bool('require_push')) {
+            return false;
+        }
+        // not while the employee is still completing their profile (onboarding)
+        if (App::get(SettingsService::class)->bool('push_after_onboarding')) {
+            $employeeId = App::auth()->employeeId();
+            $employee = $employeeId ? App::db()->fetch('SELECT profile_status, joining_date FROM employees WHERE id = :id', ['id' => $employeeId]) : null;
+            if ($employee && OnboardingService::stage($employee) !== 'active') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The page reports app_mode=1 only when it runs as the installed app (standalone display). */

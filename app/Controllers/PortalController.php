@@ -151,8 +151,9 @@ final class PortalController extends Controller
             'requests' => $service->forEmployee((int) $employee['id']),
             'types' => $service->requestableTypes(),
             'enabled' => App::settings()->bool('leave_requests_enabled'),
-            'workStart' => (string) App::settings()->get('work_start_time', '09:00'),
-            'workEnd' => (string) App::settings()->get('work_end_time', '18:00'),
+            'workStart' => \App\Services\WorkHours::start(date('Y-m-d')),
+            'workEnd' => \App\Services\WorkHours::end(date('Y-m-d')),
+            'saturdayHours' => \App\Services\WorkHours::saturdayLabel(),
             'tab' => in_array($request->query('tab'), ['apply', 'late', 'early', 'history'], true) ? $request->query('tab') : 'apply',
         ]);
     }

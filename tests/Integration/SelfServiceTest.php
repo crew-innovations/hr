@@ -286,4 +286,46 @@ final class SelfServiceTest extends DatabaseTestCase
             $this->assertArrayHasKey('leave_at', $e->errors);
         }
     }
+
+    // ------------------------------------------------------------------ Saturday hours (v1.8.1)
+    public function testSaturdayHasItsOwnOfficeHours(): void
+    {
+        $this->createAdmin();
+        App::settings()->set('sign_in_opens_at', '08:50');
+        App::settings()->set('saturday_hours_enabled', '1');
+        App::settings()->set('saturday_start_time', '10:00');
+        App::settings()->set('saturday_end_time', '14:00');
+        $svc = App::get(WebAttendanceService::class);
+        $employee = fn (int $id) => $this->db->fetch('SELECT * FROM employees WHERE id = :id', ['id' => $id]);
+        $sat = '2026-10-03';
+
+        $this->assertSame(['10:00', '14:00', '09:50'], [\App\Services\WorkHours::start($sat), \App\Services\WorkHours::end($sat), \App\Services\WorkHours::opensAt($sat)]);
+        $this->assertSame(['09:00', '18:00', '08:50'], [\App\Services\WorkHours::start('2026-10-02'), \App\Services\WorkHours::end('2026-10-02'), \App\Services\WorkHours::opensAt('2026-10-02')]);
+
+        // opens 10 minutes before the Saturday start, late only after 10:15, closes 3 hours after 10:00
+        $a = $this->enrolledEmployee('Saturday Worker');
+        $ctx = $svc->context($employee($a), '203.0.113.25', new DateTimeImmutable("$sat 09:30:00"));
+        $this->assertFalse($ctx['can_sign_in']);
+        $this->assertSame('09:50 AM', $ctx['opens_at']);
+        $this->assertSame('01:00 PM', $svc->signInClosesAt($sat)->format('h:i A'));
+        $this->assertSame('present', $this->punch($a, "$sat 10:12:00")['status']);
+        // leaving at 14:05 is not early on a Saturday; 13:30 would be
+        $this->assertSame(strtotime("$sat 14:00:00"), $svc->signOutAllowedFrom($a, $sat)->getTimestamp());
+        $this->assertSame('present', $this->punch($a, "$sat 14:05:00", 'out')['status']);
+
+        $b = $this->enrolledEmployee('Saturday Late');
+        $this->assertSame('half_day_absent', $this->punch($b, "$sat 10:30:00")['status']);
+
+        // an early-leave request must fall inside the Saturday hours
+        try {
+            App::get(LeaveRequestService::class)->createEarlyLeave($a, ['date' => '2026-10-10', 'leave_at' => '15:00', 'reason' => 'x'], null, null, new DateTimeImmutable("$sat 20:00:00"));
+            $this->fail('15:00 is after the Saturday end');
+        } catch (\App\Core\ValidationException $e) {
+            $this->assertStringContainsString('between 10:00 and 14:00', $e->errors['leave_at'] ?? implode(' ', (array) $e->errors));
+        }
+
+        // switched off: Saturdays follow the normal hours again
+        App::settings()->set('saturday_hours_enabled', '0');
+        $this->assertSame('18:00', \App\Services\WorkHours::end($sat));
+    }
 }

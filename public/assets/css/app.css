@@ -673,3 +673,4 @@ body.gated .appbar, body.gated .app-main, body.gated .tabbar { visibility: hidde
 .doc-requests { border-left: 4px solid var(--amber, #b7791f); margin-bottom: 14px; }
 .doc-request { padding: 8px 0; border-top: 1px dashed var(--border); }
 .doc-request:first-of-type { border-top: 0; }
+.g-note { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); font-size: 14px; }

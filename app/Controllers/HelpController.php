@@ -20,20 +20,22 @@ final class HelpController extends Controller
     {
         $s = App::settings();
         $fmt = fn (string $time) => date('h:i A', strtotime('2000-01-01 ' . $time));
-        $start = (string) $s->get('work_start_time', '09:00');
+        $weekday = date('Y-m-d', strtotime('monday this week'));
+        $start = \App\Services\WorkHours::start($weekday);
         $grace = $s->int('grace_minutes', 15);
-        $closes = App::get(WebAttendanceService::class)->signInClosesAt(date('Y-m-d'));
+        $closes = App::get(WebAttendanceService::class)->signInClosesAt($weekday);
         $casual = App::db()->fetch("SELECT name, min_notice_hours FROM leave_types WHERE code = 'CL'");
         $sick = App::db()->fetch("SELECT name, backdate_days FROM leave_types WHERE code = 'SL'");
         $mode = (string) $s->get('office_check', 'either');
         $hasLocation = App::get(WebAttendanceService::class)->officeLocation() !== null;
         return [
             'company' => (string) $s->get('company_name', 'CREW INNOVATIONS'),
-            'opens' => $fmt((string) $s->get('sign_in_opens_at', '08:50')),
+            'opens' => $fmt(\App\Services\WorkHours::opensAt($weekday)),
             'start' => $fmt($start),
             'late_after' => $fmt(date('H:i', strtotime("2000-01-01 $start +$grace minutes"))),
             'closes' => $closes?->format('h:i A'),
-            'end' => $fmt((string) $s->get('work_end_time', '18:00')),
+            'end' => $fmt(\App\Services\WorkHours::end($weekday)),
+            'saturday' => \App\Services\WorkHours::saturdayLabel(),
             'paid_leave' => rtrim(rtrim((string) $s->get('monthly_paid_leave', '2'), '0'), '.'),
             'casual' => $casual['name'] ?? 'Casual Leave',
             'casual_hours' => (int) ($casual['min_notice_hours'] ?? 12),

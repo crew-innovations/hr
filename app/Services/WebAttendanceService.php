@@ -199,9 +199,14 @@ class WebAttendanceService
         return $m % 60 === 0 ? ($m / 60) . ' hour' . ($m === 60 ? '' : 's') : $m . ' minutes';
     }
 
+    /** Office hours of that day (Saturdays may have their own, see WorkHours). */
     private function time(string $date, string $setting, string $default): DateTimeImmutable
     {
-        return new DateTimeImmutable($date . ' ' . $this->settings()->get($setting, $default));
+        return WorkHours::at($date, match ($setting) {
+            'work_start_time' => 'start',
+            'work_end_time' => 'end',
+            default => 'opens',
+        });
     }
 
     /** @return array<string,mixed> everything the sign-in screen needs */
@@ -501,7 +506,7 @@ class WebAttendanceService
             }
             if ($this->settings()->bool('slack_dm_late')) {
                 $slack->toEmployee($employeeId, 'Hi ' . explode(' ', $employee['full_name'])[0] . ', you signed in late today at ' . $now->format('h:i A') . ' (' . $lateMinutes . ' min late). Attendance: ' . AttendanceStatus::meta($status)['label'] . '.'
-                    . ($ctx['late_notice'] ? '' : ' Tip: use "I\'ll be late" in the HR app before ' . $this->settings()->get('work_start_time') . ' to get a paid half day instead.'));
+                    . ($ctx['late_notice'] ? '' : ' Tip: use "I\'ll be late" in the HR app before ' . WorkHours::at($now->format('Y-m-d'), 'start')->format('h:i A') . ' to get a paid half day instead.'));
             }
             App::get(NotifyService::class)->toPermission('attendance.edit', $employee['full_name'] . ' signed in late (' . $lateMinutes . ' min)',
                 AttendanceStatus::meta($status)['label'] . ($ctx['late_notice'] ? ' — late notice was sent.' : ' — no late notice.'), '/attendance/day?date=' . $date);

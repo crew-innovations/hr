@@ -41,7 +41,7 @@ class LeaveRequestService
 
     private function workStart(string $date): DateTimeImmutable
     {
-        return new DateTimeImmutable($date . ' ' . App::settings()->get('work_start_time', '09:00'));
+        return WorkHours::at($date, 'start');
     }
 
     /** @return list<string> working dates inside the employee's employment */
@@ -156,7 +156,7 @@ class LeaveRequestService
             throw ValidationException::withMessage('date', 'That day is not a working day.');
         }
         if ($now >= $this->workStart($data['date'])) {
-            throw ValidationException::withMessage('date', 'A late-arrival notice must be sent before the work start time (' . App::settings()->get('work_start_time') . ') of that day.');
+            throw ValidationException::withMessage('date', 'A late-arrival notice must be sent before the work start time (' . WorkHours::start($data['date']) . ') of that day.');
         }
         if (App::db()->fetchValue("SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'late_arrival' AND start_date = :d AND status IN ('pending','approved')", ['e' => $employeeId, 'd' => $data['date']])) {
             throw ValidationException::withMessage('date', 'You already sent a late-arrival notice for this day.');
@@ -191,8 +191,8 @@ class LeaveRequestService
         if ($data['date'] < $now->format('Y-m-d')) {
             throw ValidationException::withMessage('date', 'Choose today or a later day.');
         }
-        $start = substr((string) App::settings()->get('work_start_time', '09:00'), 0, 5);
-        $end = substr((string) App::settings()->get('work_end_time', '18:00'), 0, 5);
+        $start = WorkHours::start($data['date']);
+        $end = WorkHours::end($data['date']);
         $at = substr($data['leave_at'], 0, 5);
         if ($at <= $start || $at >= $end) {
             throw ValidationException::withMessage('leave_at', 'Choose a time between ' . $start . ' and ' . $end . '.');
@@ -316,10 +316,9 @@ class LeaveRequestService
         App::db()->transaction(function (Database $db) use ($requestId, $reviewerId, $note, $now, $attendance): void {
             $r = $this->load($requestId);
             $employee = $this->employee((int) $r['employee_id']);
-            $workEnd = (string) App::settings()->get('work_end_time', '18:00');
             if ($r['kind'] === 'leave') {
                 foreach ($this->workingDates($employee, $r['start_date'], $r['end_date']) as $date) {
-                    $dayOver = $now >= new DateTimeImmutable($date . ' ' . $workEnd);
+                    $dayOver = $now >= WorkHours::at($date, 'end');
                     $record = $db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $r['employee_id'], 'd' => $date]);
                     if ($dayOver && $record === null && !App::get(PayrollLockService::class)->isLocked(Period::fromDate($date))) {
                         $attendance->mark((int) $r['employee_id'], $date, AttendanceStatus::ABSENT, null, ['remarks' => 'Leave request #' . $r['id'] . ' rejected — no sign-in'], 'request', $reviewerId);

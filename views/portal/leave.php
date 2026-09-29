@@ -55,7 +55,7 @@ $tomorrow = date('Y-m-d', strtotime('+1 day'));
     <?php elseif ($tab === 'early'): ?>
         <form method="post" action="<?= e(url('/portal/leave/early')) ?>" class="card-body">
             <?= csrf_field() ?>
-            <p class="text-2">Need to leave before <b><?= e(date('h:i A', strtotime($workEnd))) ?></b>? Ask HR here first. Only when HR <b>approves</b> can you sign out early and stay <b>Present</b>. Signing out early without approval counts as <b>Half Day Absent</b>.</p>
+            <p class="text-2">Need to leave before <b><?= e(date('h:i A', strtotime($workEnd))) ?></b>? Ask HR here first. Only when HR <b>approves</b> can you sign out early and stay <b>Present</b>. Signing out early without approval counts as <b>Half Day Absent</b>.<?php if (!empty($saturdayHours)): ?> Saturday hours: <?= e($saturdayHours) ?>.<?php endif; ?></p>
             <div class="form-grid">
                 <div class="field"><label for="early_date">Date</label><input type="date" id="early_date" name="date" required value="<?= e(old('date', date('Y-m-d'))) ?>" class="<?= has_error('date') ?>"><?= error_for('date') ?></div>
                 <div class="field"><label for="leave_at">I need to leave at</label><input type="time" id="leave_at" name="leave_at" required value="<?= e(old('leave_at', '16:00')) ?>" class="<?= has_error('leave_at') ?>"><?= error_for('leave_at') ?></div>

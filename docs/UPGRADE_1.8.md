@@ -28,3 +28,24 @@ Every download is recorded in the audit log.
 
 Upgrade as usual: upload `crew-hr-1.8.0.zip` to `public_html`, extract and overwrite, then open the site. The
 database update runs automatically.
+
+## 1.8.1 — Saturday hours, notifications during onboarding
+
+### Saturday office hours
+* **Settings → Attendance → Saturdays have different office hours**, then set the **Saturday start time** and
+  **Saturday end time** (e.g. 10:00 AM – 02:00 PM). Saturday must not be ticked as a weekly off day.
+* On Saturdays the late time, the sign-in closing time (e.g. 3 hours after the start), early sign-out and absence
+  marking all follow the Saturday hours. The sign-in button opens the same number of minutes before the Saturday
+  start as on other days (08:50 for 09:00 → 09:50 for 10:00).
+* "Leave early" and "I'll be late" requests for a Saturday use the Saturday hours. Biometric days need
+  proportionally fewer minutes for a full day.
+* The employee guide shows the Saturday hours.
+
+### Notifications and new employees
+* **Settings → Employee portal → Employees must turn on phone notifications**: untick to switch the notifications
+  screen off for everyone.
+* New option (on by default): **Ask for notifications only after the profile is complete**. New employees can
+  finish their photo, selfie, CNIC and documents first; the notifications screen appears once HR has approved the
+  profile and set the joining date.
+
+Upgrade: upload `crew-hr-1.8.1.zip` to `public_html`, extract and overwrite. No database change.

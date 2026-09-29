@@ -9,6 +9,7 @@ $where = $g['location'] && !$g['wifi'] ? 'inside the office (within ' . (int) $g
     <?php if ($g['closes']): ?><div><b><?= e($g['closes']) ?></b><span>Sign-in closes → Absent</span></div><?php endif; ?>
     <div><b><?= e($g['end']) ?></b><span>Office ends — sign out</span></div>
 </div>
+<?php if (!empty($g['saturday'])): ?><p class="g-note"><b>Saturday hours:</b> <?= e($g['saturday']) ?>. On Saturdays sign-in, late time and sign-out follow these hours.</p><?php endif; ?>
 
 <h2>1. Install the Crew app (once)</h2>
 <p>Crew works only as an app on your phone, not in a normal browser tab. Open <b><?= e($g['url']) ?></b> on your phone:</p>

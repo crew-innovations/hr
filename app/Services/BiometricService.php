@@ -91,18 +91,24 @@ class BiometricService
             $params
         );
         $settings = App::settings();
-        $start = (string) $settings->get('work_start_time', '09:00');
         $fullDayMinutes = max(1, $settings->int('half_day_min_minutes', 360));
         $out = [];
         foreach ($groups as $g) {
             $in = strtotime($g['first_punch']);
             $outTime = (int) $g['punches'] > 1 ? strtotime($g['last_punch']) : null;
             $worked = $outTime ? intdiv($outTime - $in, 60) : 0;
-            $late = max(0, intdiv($in - strtotime($g['d'] . ' ' . $start), 60));
+            $late = max(0, intdiv($in - WorkHours::at($g['d'], 'start')->getTimestamp(), 60));
+            $dayMinutes = $fullDayMinutes;
+            if (WorkHours::isShortDay($g['d'])) {
+                // a shorter Saturday needs proportionally less time for a full day
+                $normal = max(1, intdiv(strtotime('2000-01-01 ' . WorkHours::end('2000-01-03')) - strtotime('2000-01-01 ' . WorkHours::start('2000-01-03')), 60));
+                $short = max(1, intdiv(WorkHours::at($g['d'], 'end')->getTimestamp() - WorkHours::at($g['d'], 'start')->getTimestamp(), 60));
+                $dayMinutes = max(1, min($fullDayMinutes, intdiv($fullDayMinutes * $short, $normal)));
+            }
             $status = match (true) {
                 $outTime === null => AttendanceStatus::PRESENT, // single punch: present, flagged by remarks
-                $worked >= $fullDayMinutes => AttendanceStatus::PRESENT,
-                $worked >= intdiv($fullDayMinutes, 2) => AttendanceStatus::HALF_DAY_ABSENT,
+                $worked >= $dayMinutes => AttendanceStatus::PRESENT,
+                $worked >= intdiv($dayMinutes, 2) => AttendanceStatus::HALF_DAY_ABSENT,
                 default => AttendanceStatus::ABSENT,
             };
             $out[] = [
