@@ -18,6 +18,9 @@ $pendingRequests = can('leave_requests.manage') ? (int) App\Core\App::db()->fetc
 $pendingClaims = can('allowances.manage') ? App\Core\App::get(App\Services\AllowanceService::class)->pendingCount() : 0;
 $pendingProfiles = can('employees.review') ? (int) App\Core\App::db()->fetchValue("SELECT COUNT(*) FROM employees WHERE profile_status = 'submitted' AND deleted_at IS NULL") : 0;
 $flash = App\Core\Session::pullFlash();
+// HR is on a network that employees were blocked from today: very likely the office got a new internet address
+$reqIp = App\Core\App::request()?->ip() ?? '';
+$blockedHere = can('settings.manage') && $reqIp !== '' && (App\Core\App::request()?->path() ?? '') !== '/settings/sign_in' ? App\Core\App::get(App\Services\WebAttendanceService::class)->blockedToday($reqIp) : 0;
 $nav = [
     ['section' => null],
     ['url' => '/', 'icon' => 'dashboard', 'label' => 'Dashboard', 'can' => 'dashboard.view'],
@@ -150,6 +153,12 @@ foreach ($nav as $item) {
         </header>
 
         <main class="content">
+            <?php if ($blockedHere > 0): ?>
+                <div class="alert alert-warning" role="status"><?= icon('wifi-off') ?><div style="flex:1"><b><?= $blockedHere ?> employee<?= $blockedHere > 1 ? 's' : '' ?> could not sign in today from the network you are on now (<code><?= e($reqIp) ?></code>).</b>
+                    If you are in the office, the office internet address has changed (for example after the router restarted).
+                    <form method="post" action="<?= e(url('/settings/office-network')) ?>" class="mt-1"><?= csrf_field() ?><input type="hidden" name="ip" value="<?= e($reqIp) ?>"><input type="hidden" name="mode" value="replace">
+                        <button class="btn btn-sm btn-primary" type="submit">Make this the office network</button> <a class="btn btn-sm" href="<?= e(url('/settings/sign_in#other-networks')) ?>">Details</a></form></div></div>
+            <?php endif; ?>
             <?php foreach ($flash as $type => $message): ?>
                 <div class="alert alert-<?= e($type === 'success' ? 'success' : ($type === 'warning' ? 'warning' : ($type === 'info' ? 'info' : 'error'))) ?>" role="status">
                     <?= icon($type === 'success' ? 'check-circle' : ($type === 'info' ? 'info' : 'alert')) ?>

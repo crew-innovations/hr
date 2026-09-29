@@ -626,4 +626,67 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->expectException(ValidationException::class);
         SalaryService::allowancesFromInput([$health => ['on' => '1', 'amount' => '0', 'mode' => 'fixed']]);
     }
+
+    // ------------------------------------------------------------------ office internet address changed (v1.5.1)
+    private function signInContext(int $id, string $ip, string $time): array
+    {
+        $employee = $this->db->fetch('SELECT * FROM employees WHERE id = :id', ['id' => $id]);
+        return App::get(WebAttendanceService::class)->context($employee, $ip, new DateTimeImmutable($time));
+    }
+
+    public function testBlockedByNewNetworkTellsHrAndOneClickSwitchesTheOfficeNetwork(): void
+    {
+        App::settings()->set('office_ips', "203.0.113.25\n10.20.0.0/16");
+        $a = $this->enrolled('Ali Raza');
+        $b = $this->enrolled('Bilal Khan');
+        $service = App::get(WebAttendanceService::class);
+        $alerts = fn () => (int) $this->db->fetchValue("SELECT COUNT(*) FROM notifications WHERE title LIKE 'Sign-in blocked: new network%'");
+
+        // before sign-in opens nothing is recorded (people at home in the morning)
+        $this->signInContext($a, '198.51.100.7', '2026-09-28 07:30:00');
+        $this->assertSame(0, (int) $this->db->fetchValue('SELECT COUNT(*) FROM network_sightings'));
+
+        $ctx = $this->signInContext($a, '198.51.100.7', '2026-09-28 08:55:00');
+        $this->assertFalse($ctx['can_sign_in']);
+        $this->assertStringContainsString('HR has been told', $ctx['block_reason']);
+        $this->signInContext($a, '198.51.100.7', '2026-09-28 08:56:00');
+        $this->signInContext($b, '198.51.100.7', '2026-09-28 08:58:00');
+        $this->assertSame(1, $alerts(), 'one alert per new network per day');
+        $this->assertSame(2, $service->blockedToday('198.51.100.7', '2026-09-28'));
+        $others = $service->otherNetworks(3, strtotime('2026-09-28 12:00'));
+        $this->assertSame('198.51.100.7', $others[0]['ip']);
+        $this->assertSame('Ali Raza, Bilal Khan', $others[0]['employees']);
+        $this->assertSame(3, (int) $others[0]['attempts']);
+
+        // one click: the new address replaces the old one, ranges stay
+        $service->useAsOfficeNetwork('198.51.100.7', 'replace', 1);
+        $this->assertSame("10.20.0.0/16\n198.51.100.7", App::settings()->get('office_ips'));
+        $this->assertTrue($this->signInContext($a, '198.51.100.7', '2026-09-28 09:00:00')['can_sign_in']);
+        $this->assertSame(0, $service->blockedToday('198.51.100.7', '2026-09-28'));
+        $this->assertSame([], $service->otherNetworks(3, strtotime('2026-09-28 12:00')));
+        $this->assertSame(1, (int) $this->db->fetchValue("SELECT COUNT(*) FROM audit_logs WHERE action = 'settings.office_network_changed'"));
+
+        // someone who already signed in (or is on leave) does not raise an alert
+        $this->punch($a, '2026-09-28 09:01:00', 'in', true, '198.51.100.7');
+        $this->signInContext($a, '192.0.2.44', '2026-09-28 10:00:00');
+        $this->assertSame(0, (int) $this->db->fetchValue("SELECT COUNT(*) FROM network_sightings WHERE ip_address = '192.0.2.44'"));
+    }
+
+    public function testDynamicDnsNameFollowsTheOfficeAddress(): void
+    {
+        $this->assertTrue(\App\Support\IpMatcher::isValidEntry('crewoffice.ddns.net'));
+        $this->assertFalse(\App\Support\IpMatcher::isValidEntry('not a host'));
+        $this->assertFalse(\App\Support\IpMatcher::isValidEntry('999.1.1.1'));
+        App::settings()->set('office_ips', "crewoffice.ddns.net\nbroken.invalid");
+        // fresh cached answer: used without a lookup
+        App::settings()->set('office_dns_cache', json_encode([
+            'crewoffice.ddns.net' => ['ips' => ['198.51.100.9'], 'at' => time()],
+            'broken.invalid' => ['ips' => ['192.0.2.10'], 'at' => 0], // stale; the lookup fails -> last known address kept
+        ]));
+        $service = App::get(WebAttendanceService::class);
+        $this->assertSame(['198.51.100.9', '192.0.2.10'], $service->officeIps());
+        $this->assertTrue($service->ipAllowed('198.51.100.9'));
+        $this->assertTrue($service->ipAllowed('192.0.2.10'));
+        $this->assertFalse($service->ipAllowed('203.0.113.99'));
+    }
 }

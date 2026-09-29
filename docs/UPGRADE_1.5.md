@@ -40,5 +40,17 @@ Employee → **Salary** → **Promote or revise salary**:
   Earlier payrolls and payslips keep the salary that applied at the time. A change cannot start inside a finalized
   payroll month.
 
-Upgrade as usual: upload `crew-hr-1.5.0.zip` to `public_html`, extract and overwrite, then open the site. A backup is
+Upgrade as usual: upload `crew-hr-1.5.1.zip` to `public_html`, extract and overwrite, then open the site. A backup is
 taken and the database is updated automatically. With automatic deployment from GitHub, nothing needs to be uploaded.
+
+## 1.5.1 — office internet address changes after a router restart
+Most office connections get a new public IP address when the router restarts, and sign-in then stops working.
+* **Automatic (recommended):** turn on *Dynamic DNS* in the office router (free names from No-IP / DynDNS, e.g.
+  `crewoffice.ddns.net`) and enter that name in **Settings → Attendance sign-in → Office network IP addresses**. The
+  system looks it up every 5 minutes, so a new address works on its own. If the lookup ever fails, the last known
+  address keeps working. A static IP from your internet provider also solves it.
+* **Alert + one click:** when an employee can't sign in *only* because of the network (right time, working day, not
+  signed in yet), HR gets a notification with the new address. **Settings → Attendance sign-in** lists these networks
+  and who tried; press **Use as office network** to switch. An HR user on that same network sees a banner at the top
+  of every admin page: **Make this the office network**.
+* The employee's message says HR has been told.

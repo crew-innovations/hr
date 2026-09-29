@@ -6,6 +6,7 @@ namespace App\Services;
 
 use App\Core\App;
 use App\Core\Database;
+use App\Core\Logger;
 use App\Exceptions\BusinessRuleException;
 use App\Models\AttendanceStatus;
 use App\Support\FaceMatcher;
@@ -37,9 +38,129 @@ class WebAttendanceService
         return App::settings();
     }
 
+    /** @return list<string> office addresses and ranges; dynamic-DNS names are replaced by their current address */
     public function officeIps(): array
     {
-        return IpMatcher::parseList((string) $this->settings()->get('office_ips', ''));
+        $out = [];
+        foreach (IpMatcher::parseList((string) $this->settings()->get('office_ips', '')) as $entry) {
+            if (IpMatcher::isHostname($entry)) {
+                array_push($out, ...$this->resolveHost($entry));
+            } else {
+                $out[] = $entry;
+            }
+        }
+        return array_values(array_unique($out));
+    }
+
+    /** @var array<string,list<string>> */
+    private array $resolved = [];
+
+    /**
+     * Current address(es) of a dynamic-DNS name, cached for 5 minutes. If the lookup fails,
+     * the last known address is used so a DNS hiccup never locks everyone out.
+     *
+     * @return list<string>
+     */
+    public function resolveHost(string $host): array
+    {
+        $host = strtolower($host);
+        if (isset($this->resolved[$host])) {
+            return $this->resolved[$host];
+        }
+        $cache = json_decode((string) $this->settings()->get('office_dns_cache', ''), true);
+        $cache = is_array($cache) ? $cache : [];
+        $entry = $cache[$host] ?? null;
+        if (is_array($entry) && time() - (int) ($entry['at'] ?? 0) < 300) {
+            return $this->resolved[$host] = array_values((array) $entry['ips']);
+        }
+        $ips = [];
+        foreach ((array) @dns_get_record($host, DNS_A | DNS_AAAA) as $r) {
+            $ip = $r['ip'] ?? $r['ipv6'] ?? null;
+            if (is_string($ip) && filter_var($ip, FILTER_VALIDATE_IP)) {
+                $ips[] = $ip;
+            }
+        }
+        if ($ips === []) {
+            $ips = array_values((array) (@gethostbynamel($host) ?: []));
+        }
+        if ($ips === []) {
+            $ips = is_array($entry) ? array_values((array) $entry['ips']) : [];
+            Logger::warning('Office network name could not be resolved', ['host' => $host]);
+        } elseif (!is_array($entry) || array_values((array) $entry['ips']) !== $ips) {
+            App::audit()->log('settings.office_network_resolved', 'setting', null, "Office network $host now points to " . implode(', ', $ips), is_array($entry) ? ['ips' => $entry['ips']] : null, ['ips' => $ips]);
+        }
+        $cache[$host] = ['ips' => $ips, 'at' => time()];
+        $this->settings()->set('office_dns_cache', json_encode($cache));
+        return $this->resolved[$host] = $ips;
+    }
+
+    // ------------------------------------------------------------------ office network changed?
+    /**
+     * Records an employee who could have signed in except that their network is not an office
+     * network. The first time a network shows up on a day, HR is notified: when the office
+     * router restarts, the office usually gets a new internet address.
+     */
+    public function recordOtherNetwork(int $employeeId, string $ip, ?DateTimeImmutable $now = null): void
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+            return;
+        }
+        $now ??= new DateTimeImmutable();
+        $at = $now->format('Y-m-d H:i:s');
+        $day = $now->format('Y-m-d');
+        $newToday = !App::db()->fetchValue('SELECT 1 FROM network_sightings WHERE ip_address = :ip AND seen_on = :d LIMIT 1', ['ip' => $ip, 'd' => $day]);
+        App::db()->query(
+            'INSERT INTO network_sightings (ip_address, employee_id, seen_on, first_at, last_at) VALUES (:ip, :e, :d, :a, :a2)
+             ON DUPLICATE KEY UPDATE last_at = VALUES(last_at), attempts = attempts + 1',
+            ['ip' => $ip, 'e' => $employeeId, 'd' => $day, 'a' => $at, 'a2' => $at]
+        );
+        if ($newToday) {
+            $name = (string) App::db()->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $employeeId]);
+            App::get(NotifyService::class)->toPermission('settings.manage', 'Sign-in blocked: new network ' . $ip,
+                $name . ' could not sign in because ' . $ip . ' is not an office network. If the office internet was restarted, this is probably its new address: open the link and choose "Use as office network".',
+                '/settings/sign_in#other-networks', true);
+        }
+    }
+
+    /** @return list<array{ip:string,employees:string,people:int,attempts:int,last_at:string}> other networks of the last 3 days, newest first */
+    public function otherNetworks(int $days = 3, ?int $since = null): array
+    {
+        $rows = App::db()->fetchAll(
+            "SELECT s.ip_address AS ip, GROUP_CONCAT(DISTINCT e.full_name ORDER BY e.full_name SEPARATOR ', ') AS employees,
+                    COUNT(DISTINCT s.employee_id) AS people, SUM(s.attempts) AS attempts, MAX(s.last_at) AS last_at
+             FROM network_sightings s JOIN employees e ON e.id = s.employee_id
+             WHERE s.seen_on >= :d GROUP BY s.ip_address ORDER BY last_at DESC LIMIT 20",
+            ['d' => date('Y-m-d', strtotime('-' . max(0, $days - 1) . ' days', $since ?? time()))]
+        );
+        return array_values(array_filter($rows, fn ($r) => !$this->ipAllowed((string) $r['ip'])));
+    }
+
+    /** How many employees could not sign in from this network today (0 = none). */
+    public function blockedToday(string $ip, ?string $day = null): int
+    {
+        if ($this->ipAllowed($ip)) {
+            return 0;
+        }
+        return (int) App::db()->fetchValue('SELECT COUNT(DISTINCT employee_id) FROM network_sightings WHERE ip_address = :ip AND seen_on = :d', ['ip' => $ip, 'd' => $day ?? date('Y-m-d')]);
+    }
+
+    /**
+     * Makes $ip an office network. 'replace' drops the single old addresses (ranges and
+     * dynamic-DNS names stay); 'add' keeps them.
+     */
+    public function useAsOfficeNetwork(string $ip, string $mode, ?int $userId): void
+    {
+        if (!filter_var($ip, FILTER_VALIDATE_IP)) {
+            throw new BusinessRuleException('Not a valid IP address.');
+        }
+        $old = IpMatcher::parseList((string) $this->settings()->get('office_ips', ''));
+        $keep = $mode === 'replace'
+            ? array_values(array_filter($old, fn ($x) => str_contains($x, '/') || IpMatcher::isHostname($x)))
+            : $old;
+        $new = array_values(array_unique(array_merge($keep, [$ip])));
+        $this->settings()->set('office_ips', implode("\n", $new), $userId);
+        App::audit()->log('settings.office_network_changed', 'setting', null,
+            ($mode === 'replace' ? 'Office network changed to ' : 'Office network added: ') . $ip, ['office_ips' => $old], ['office_ips' => $new], $userId);
     }
 
     public function ipAllowed(string $ip): bool
@@ -85,6 +206,10 @@ class WebAttendanceService
         ];
         $ctx['block_reason'] = $this->blockReason($employee, $ctx, $now, 'in');
         $ctx['can_sign_in'] = $ctx['block_reason'] === null;
+        // only the network is in the way (right time, working day, not signed in yet): tell HR
+        if (!$ctx['ip_allowed'] && $ctx['block_reason'] !== null && $this->blockReason($employee, ['ip_allowed' => true] + $ctx, $now, 'in') === null) {
+            $this->recordOtherNetwork((int) $employee['id'], $ip, $now);
+        }
         $ctx['can_sign_out'] = $record && $record['check_in'] && !$record['check_out'] && $ctx['ip_allowed'];
         return $ctx;
     }
@@ -101,7 +226,7 @@ class WebAttendanceService
             return 'Your face is not enrolled yet. Take a live selfie on your profile and wait for HR approval.';
         }
         if (!$ctx['ip_allowed']) {
-            return 'You are not connected to the office Wi-Fi. Sign-in is only possible from the office network.';
+            return 'You are not connected to the office Wi-Fi. Sign-in is only possible from the office network. If you are in the office, HR has been told — the office internet address may have changed.';
         }
         if ($type === 'out') {
             return null;

@@ -147,6 +147,7 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/settings/data', [C\SettingsController::class, 'data'], ['can:settings.manage']);
         $r->post('/settings/data/clear', [C\SettingsController::class, 'clearData'], ['can:settings.manage', 'throttle:3,10']);
         $r->post('/settings/system/update', [C\SettingsController::class, 'runUpdate'], ['can:settings.manage']);
+        $r->post('/settings/office-network', [C\SettingsController::class, 'officeNetwork'], ['can:settings.manage']);
         $r->get('/settings/{group}', [C\SettingsController::class, 'edit'], ['can:settings.manage']);
         $r->post('/settings/{group}', [C\SettingsController::class, 'update'], ['can:settings.manage']);
         $r->get('/users', [C\UserController::class, 'index'], ['can:users.manage']);

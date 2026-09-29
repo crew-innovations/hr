@@ -4,6 +4,25 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
 <div class="page-head"><div><div class="breadcrumb"><a href="<?= e(url('/settings')) ?>">Settings</a> / <?= e($groups[$group][0]) ?></div><h1><?= e($groups[$group][0]) ?> settings</h1><p><?= e($groups[$group][1]) ?></p></div></div>
 <div class="card">
     <nav class="tabs"><?php foreach ($groups as $k => [$l]): ?><a href="<?= e(url('/settings/' . $k)) ?>" class="<?= $k === $group ? 'active' : '' ?>"><?= e($l) ?></a><?php endforeach; ?></nav>
+    <?php if ($group === 'sign_in' && $otherNetworks): ?>
+    <div class="card-body network-alert" id="other-networks">
+        <div class="alert alert-warning" style="margin:0"><?= icon('alert') ?><div style="flex:1">
+            <b>Employees could not sign in from a network that is not in the office list.</b> If the office internet was restarted, the office probably has a new address: choose <b>Use as office network</b>.
+            <div class="table-wrap mt-2"><table class="table table-compact">
+                <thead><tr><th>Network (IP)</th><th>Who tried</th><th class="num">Tries</th><th>Last try</th><th></th></tr></thead>
+                <tbody><?php foreach ($otherNetworks as $n): ?>
+                    <tr><td><code><?= e($n['ip']) ?></code><?= $n['ip'] === $currentIp ? ' <span class="badge badge-blue">your network now</span>' : '' ?></td>
+                        <td class="small"><?= e($n['employees']) ?></td><td class="num"><?= (int) $n['attempts'] ?></td><td class="small nowrap"><?= e(format_datetime($n['last_at'])) ?></td>
+                        <td class="actions nowrap">
+                            <form method="post" action="<?= e(url('/settings/office-network')) ?>" style="display:inline" data-confirm="Make <?= e($n['ip']) ?> the office network? The old single addresses are removed."><?= csrf_field() ?><input type="hidden" name="ip" value="<?= e($n['ip']) ?>"><input type="hidden" name="mode" value="replace"><button class="btn btn-xs btn-primary" type="submit">Use as office network</button></form>
+                            <form method="post" action="<?= e(url('/settings/office-network')) ?>" style="display:inline"><?= csrf_field() ?><input type="hidden" name="ip" value="<?= e($n['ip']) ?>"><input type="hidden" name="mode" value="add"><button class="btn btn-xs" type="submit" title="Keep the old addresses too (e.g. a second office connection)">Add</button></form>
+                        </td></tr>
+                <?php endforeach; ?></tbody>
+            </table></div>
+            <div class="small muted">Only use a network you recognise. People working from home or on mobile data also appear here.</div>
+        </div></div>
+    </div>
+    <?php endif; ?>
     <form method="post" action="<?= e(url('/settings/' . $group)) ?>" enctype="multipart/form-data">
         <?= csrf_field() ?>
         <div class="card-body">
@@ -16,7 +35,16 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
             <?php endif; ?>
             <?php if ($group === 'sign_in'): ?>
                 <div class="alert alert-info"><?= icon('info') ?><div style="flex:1"><b>Your current IP address is <code><?= e($currentIp) ?></code>.</b> Open this page on a device connected to the <b>office Wi-Fi</b> and add the IP shown here. Home and mobile-data connections will then be refused.
-                    <?php if (!App\Support\IpMatcher::matches($currentIp, App\Support\IpMatcher::parseList((string) setting('office_ips')))): ?><br><button class="btn btn-xs mt-1" type="button" data-append-ip="<?= e($currentIp) ?>">Add <?= e($currentIp) ?> to the list</button><?php else: ?><br><span class="badge badge-green mt-1">✓ This network is already in the list</span><?php endif; ?>
+                    <?php if (!$currentAllowed): ?><br><button class="btn btn-xs mt-1" type="button" data-append-ip="<?= e($currentIp) ?>">Add <?= e($currentIp) ?> to the list</button><?php else: ?><br><span class="badge badge-green mt-1">✓ This network is already in the list</span><?php endif; ?>
+                    <?php foreach ($resolvedHosts as $host => $ips): ?><br><span class="small"><?= icon('check-circle', 'icon icon-sm') ?> <code><?= e($host) ?></code> points to <code><?= e($ips ? implode(', ', $ips) : 'nothing yet') ?></code> right now (checked every 5 minutes).</span><?php endforeach; ?>
+                    <details class="small mt-1"<?= !$resolvedHosts ? '' : '' ?>><summary><b>Office internet address changes when the router restarts?</b></summary>
+                        <p class="mt-1">Most home and small-office connections get a new address after a restart. Two ways to stop this breaking sign-in:</p>
+                        <ol>
+                            <li><b>Automatic (recommended):</b> turn on <b>Dynamic DNS (DDNS)</b> in your router (TP-Link, Huawei, ZTE… usually under <i>Network → Dynamic DNS</i>; free names from No-IP or DynDNS) and type that name, e.g. <code>crewoffice.ddns.net</code>, in the list below. The router keeps the name up to date and sign-in follows it automatically.</li>
+                            <li><b>Ask your internet provider for a static IP</b> (PTCL, Nayatel, StormFiber and others offer it for a small monthly fee).</li>
+                        </ol>
+                        <p>Until then, whenever an employee is blocked because of a new address, HR gets a notification and can switch the office network with one click on this page.</p>
+                    </details>
                     <details class="small mt-1"><summary>Connection details (for troubleshooting)</summary>
                         Server sees: <code><?= e($proxy['remote']) ?></code> · X-Forwarded-For: <code><?= e($proxy['forwarded_for'] ?: '—') ?></code> · X-Real-IP: <code><?= e($proxy['real_ip'] ?: '—') ?></code><?= $proxy['cf_ip'] ? ' · CF: <code>' . e($proxy['cf_ip']) . '</code>' : '' ?> · Used for sign-in: <b><code><?= e($proxy['detected']) ?></code></b>
                     </details></div></div>

@@ -60,7 +60,33 @@ final class SettingsController extends Controller
             'currentIp' => $request->ip(),
             'proxy' => $request->proxyDiagnostics(),
             'behindProxy' => $request->proxyDiagnostics()['warning'],
+            'currentAllowed' => $group === 'sign_in' ? App::get(\App\Services\WebAttendanceService::class)->ipAllowed($request->ip()) : false,
+            'otherNetworks' => $group === 'sign_in' ? App::get(\App\Services\WebAttendanceService::class)->otherNetworks() : [],
+            'resolvedHosts' => $group === 'sign_in' ? $this->resolvedHosts() : [],
         ]);
+    }
+
+    /** @return array<string,list<string>> dynamic-DNS names in the office list and where they point now */
+    private function resolvedHosts(): array
+    {
+        $out = [];
+        foreach (\App\Support\IpMatcher::parseList((string) setting('office_ips')) as $entry) {
+            if (\App\Support\IpMatcher::isHostname($entry)) {
+                $out[$entry] = App::get(\App\Services\WebAttendanceService::class)->resolveHost($entry);
+            }
+        }
+        return $out;
+    }
+
+    /** One click: make a network the office network (after the office internet address changed). */
+    public function officeNetwork(Request $request): Response
+    {
+        $ip = trim((string) $request->input('ip'));
+        $mode = $request->input('mode') === 'add' ? 'add' : 'replace';
+        App::get(\App\Services\WebAttendanceService::class)->useAsOfficeNetwork($ip, $mode, $this->userId());
+        return $this->back($request, $mode === 'replace'
+            ? "Office network changed to $ip. Employees on the office Wi-Fi can sign in again."
+            : "$ip added as an office network.", '/settings/sign_in');
     }
 
     public function update(Request $request, string $group): Response
@@ -93,7 +119,7 @@ final class SettingsController extends Controller
         if ($group === 'sign_in') {
             $bad = array_filter(preg_split('/[\s,;]+/', (string) $data['office_ips']) ?: [], fn ($x) => $x !== '' && !\App\Support\IpMatcher::isValidEntry($x));
             if ($bad) {
-                throw new ValidationException(['office_ips' => 'Not a valid IP address or range: ' . implode(', ', $bad)]);
+                throw new ValidationException(['office_ips' => 'Not a valid IP address, range or network name: ' . implode(', ', $bad)]);
             }
             $data['office_ips'] = implode("\n", \App\Support\IpMatcher::parseList((string) $data['office_ips']));
             if (!$this->db()->fetchValue('SELECT id FROM leave_types WHERE code = :c', ['c' => strtoupper((string) $data['late_notice_leave_type'])])) {

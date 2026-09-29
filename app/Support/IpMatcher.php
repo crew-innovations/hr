@@ -6,6 +6,8 @@ namespace App\Support;
 
 /**
  * Matches an IP address against a list of addresses / CIDR ranges (IPv4 and IPv6).
+ * Lists may also hold host names (dynamic DNS); those are resolved by the caller
+ * and never match here.
  */
 final class IpMatcher
 {
@@ -23,8 +25,18 @@ final class IpMatcher
         return array_values(array_unique($valid));
     }
 
+    /** A dynamic-DNS name such as crewoffice.ddns.net (resolved to the office's current address). */
+    public static function isHostname(string $entry): bool
+    {
+        return !filter_var($entry, FILTER_VALIDATE_IP) && strlen($entry) <= 253
+            && (bool) preg_match('/^(?=.*[a-z])([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i', $entry);
+    }
+
     public static function isValidEntry(string $entry): bool
     {
+        if (self::isHostname($entry)) {
+            return true;
+        }
         if (str_contains($entry, '/')) {
             [$ip, $bits] = explode('/', $entry, 2);
             if (!ctype_digit($bits) || !filter_var($ip, FILTER_VALIDATE_IP)) {

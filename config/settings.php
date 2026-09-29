@@ -98,7 +98,7 @@ return [
     'sign_in' => [
         'web_attendance_enabled' => ['label' => 'Employees sign in for attendance from the portal', 'type' => 'bool', 'default' => '1'],
         'office_ips' => ['label' => 'Office network IP addresses (one per line)', 'type' => 'iplist', 'default' => '',
-            'help' => 'Sign-in is only accepted from these public IP addresses (your office Wi-Fi). Ranges like 203.0.113.0/24 are allowed. Leave empty to allow any network (not recommended).'],
+            'help' => 'Sign-in is only accepted from these public IP addresses (your office Wi-Fi). Ranges like 203.0.113.0/24 and dynamic-DNS names like crewoffice.ddns.net are allowed. Leave empty to allow any network (not recommended).'],
         'face_verification_enabled' => ['label' => 'Require a live selfie that matches the employee\'s enrolled face', 'type' => 'bool', 'default' => '1'],
         'face_match_threshold' => ['label' => 'Face match strictness (distance)', 'type' => 'select', 'default' => '0.50',
             'options' => ['0.40' => 'Strict (0.40)', '0.45' => 'High (0.45)', '0.50' => 'Balanced (0.50, recommended)', '0.55' => 'Relaxed (0.55)']],
