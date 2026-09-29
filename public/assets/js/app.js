@@ -152,6 +152,17 @@
             el.classList.toggle('hidden', !values.split(',').includes(val));
         });
     }
+    // ---- Allowance rows in salary forms --------------------------------
+    document.addEventListener('change', (e) => {
+        const row = e.target.closest('[data-allowance-row]');
+        if (row && e.target.matches('[data-allowance-toggle]')) row.classList.toggle('on', e.target.checked);
+    });
+    document.addEventListener('input', (e) => {
+        const row = e.target.closest('[data-allowance-row]');
+        if (!row || e.target.tagName !== 'INPUT' || e.target.type !== 'text') return;
+        const box = row.querySelector('[data-allowance-toggle]');
+        if (box && e.target.value.trim() !== '' && !box.checked) { box.checked = true; row.classList.add('on'); }
+    });
     document.addEventListener('change', syncDependents);
     syncDependents();
 

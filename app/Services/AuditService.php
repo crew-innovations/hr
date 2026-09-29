@@ -60,7 +60,10 @@ class AuditService
         $n = [];
         foreach ($new as $key => $value) {
             $before = $old[$key] ?? null;
-            if ((string) json_encode($before) !== (string) json_encode($value) && (string) $before !== (string) (is_array($value) ? json_encode($value) : $value)) {
+            $changed = is_array($before) || is_array($value)
+                ? json_encode($before) !== json_encode($value)
+                : (string) json_encode($before) !== (string) json_encode($value) && (string) $before !== (string) $value;
+            if ($changed) {
                 $o[$key] = $before;
                 $n[$key] = $value;
             }

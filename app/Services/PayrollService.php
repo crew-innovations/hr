@@ -174,7 +174,7 @@ class PayrollService
             'SELECT * FROM payroll_adjustments WHERE employee_id = :e AND period = :p AND deleted_at IS NULL ORDER BY id',
             ['e' => $employeeId, 'p' => $period->key()]
         ));
-        $allowances = App::get(AllowanceService::class)->forPayroll($employeeId, $period);
+        $allowances = App::get(AllowanceService::class)->forPayroll($employeeId, $period, $structure);
         $adjustments = array_merge($adjustments, $allowances['adjustments']);
 
         $input = new PayrollInput(
@@ -197,6 +197,7 @@ class PayrollService
             advances: $this->advances->dueFor($employeeId, $period),
             deductionBase: (string) $settings['deduction_base'],
             roundNetToMinor: (int) $settings['round_net_to_minor'],
+            fixedAllowances: $allowances['fixed'],
         );
         $result = $this->calculator->calculate($input);
         array_push($result->warnings, ...$allowances['warnings']);
@@ -221,7 +222,7 @@ class PayrollService
             'leave_balance_closing' => $leaveSummary['remaining'],
             'calculation_snapshot' => json_encode([
                 'period' => $period->key(),
-                'salary_structure' => array_intersect_key($structure, array_flip(['id', 'basic_salary', 'allowances', 'bonus', 'commission', 'other_earnings', 'effective_from'])),
+                'salary_structure' => array_intersect_key($structure, array_flip(['id', 'basic_salary', 'allowances', 'bonus', 'commission', 'other_earnings', 'effective_from', 'change_type'])),
                 'settings' => $settings,
                 'attendance' => $attendance,
                 'leave' => $leaveSummary,

@@ -15,12 +15,12 @@ use App\Support\Period;
 /**
  * Health / travel (and any other) allowances granted to individual employees.
  *
- * Only employees HR assigns an allowance to have it. Per assignment:
- *  - requires_receipt = 0: monthly_amount is paid automatically with every
- *    salary from effective_from while the assignment is active.
- *  - requires_receipt = 1: the employee submits claims with receipts from the
- *    app; HR approves them (capped at monthly_amount per pay month, 0 = no
- *    limit) and the approved amount is paid with that month's salary.
+ * Allowances are set in each employee's salary record (SalaryService):
+ *  - fixed: the amount is paid automatically with every salary;
+ *  - with receipts: the employee uploads receipts in the app. By default the
+ *    claim is added to the next open salary straight away (up to the monthly
+ *    amount, 0 = no limit); HR can reverse it until payroll is finalized.
+ *    With automatic payment switched off, HR approves each claim.
  */
 class AllowanceService
 {
@@ -56,75 +56,100 @@ class AllowanceService
         return $id;
     }
 
-    // ------------------------------------------------------------------ assignments
-    /** @return list<array<string,mixed>> all allowances of an employee (active and inactive) */
+    // ------------------------------------------------------------------ allowances of an employee (from the salary record)
+    /** @return list<array<string,mixed>> lines of a salary record, in the shape the screens use */
+    private function lines(?array $structure): array
+    {
+        if ($structure === null) {
+            return [];
+        }
+        return array_map(fn ($l) => $l + [
+            'monthly_amount' => $l['amount'], 'is_active' => 1, 'effective_from' => substr((string) $structure['effective_from'], 0, 7),
+        ], App::get(SalaryService::class)->allowances((int) $structure['id']));
+    }
+
+    /** @return list<array<string,mixed>> the employee's allowances in the salary record that applies today */
     public function forEmployee(int $employeeId): array
     {
-        return App::db()->fetchAll(
-            'SELECT a.*, t.name AS type_name, t.code AS type_code FROM employee_allowances a JOIN allowance_types t ON t.id = a.allowance_type_id
-             WHERE a.employee_id = :e ORDER BY t.name',
-            ['e' => $employeeId]
-        );
+        return $this->lines(App::get(SalaryService::class)->current($employeeId));
     }
 
-    /** @return list<array<string,mixed>> active allowances of an employee */
+    /** @return list<array<string,mixed>> */
     public function activeForEmployee(int $employeeId): array
     {
-        return array_values(array_filter($this->forEmployee($employeeId), fn ($a) => (int) $a['is_active'] === 1));
+        return $this->forEmployee($employeeId);
     }
 
-    /** @return list<array<string,mixed>> active allowances the employee claims with receipts */
+    /** @return list<array<string,mixed>> allowances the employee is paid from receipts */
     public function claimable(int $employeeId): array
     {
-        return array_values(array_filter($this->activeForEmployee($employeeId), fn ($a) => (int) $a['requires_receipt'] === 1));
+        return array_values(array_filter($this->forEmployee($employeeId), fn ($a) => (int) $a['requires_receipt'] === 1));
+    }
+
+    /** The allowance line of one type in the salary record effective on $date (null = not given then). */
+    public function lineAt(int $employeeId, int $typeId, string $date): ?array
+    {
+        foreach ($this->lines(App::get(SalaryService::class)->effective($employeeId, $date)) as $line) {
+            if ((int) $line['allowance_type_id'] === $typeId) {
+                return $line;
+            }
+        }
+        return null;
     }
 
     public function hasAllowances(int $employeeId): bool
     {
-        return (bool) App::db()->fetchValue(
-            'SELECT 1 FROM employee_allowances WHERE employee_id = :e AND is_active = 1
-             UNION SELECT 1 FROM allowance_claims WHERE employee_id = :e2 LIMIT 1',
-            ['e' => $employeeId, 'e2' => $employeeId]
-        );
+        return $this->forEmployee($employeeId) !== [] || (bool) App::db()->fetchValue('SELECT 1 FROM allowance_claims WHERE employee_id = :e LIMIT 1', ['e' => $employeeId]);
     }
 
-    /** Creates or updates the employee's allowance of one type. */
-    public function assign(int $employeeId, array $input, ?int $userId): int
+    // ------------------------------------------------------------------ receipt window
+    /**
+     * Employees upload receipts from the opening day (default the 28th) to the
+     * end of each month. Open day 0 = any day.
+     *
+     * @return array{open:bool,opens:string,closes:string,always:bool}
+     */
+    public function receiptWindow(?\DateTimeImmutable $now = null): array
     {
-        $data = Validator::validate($input, [
-            'allowance_type_id' => 'required|int', 'monthly_amount' => 'required|money',
-            'effective_from' => 'required|month', 'notes' => 'nullable|max:255',
-        ], ['allowance_type_id' => 'Allowance', 'monthly_amount' => 'Amount', 'effective_from' => 'Starts from']);
-        $type = App::db()->fetch('SELECT * FROM allowance_types WHERE id = :id', ['id' => $data['allowance_type_id']]);
-        if ($type === null) {
-            throw ValidationException::withMessage('allowance_type_id', 'Choose an allowance.');
+        $now ??= new \DateTimeImmutable();
+        $day = max(0, min(31, App::settings()->int('allowance_receipts_open_day', 28)));
+        $monthEnd = $now->modify('last day of this month')->format('Y-m-d');
+        if ($day === 0) {
+            return ['open' => true, 'opens' => $now->format('Y-m-01'), 'closes' => $monthEnd, 'always' => true];
         }
-        $employee = App::db()->fetch('SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $employeeId])
-            ?? throw new BusinessRuleException('Employee not found.');
-        $data['requires_receipt'] = !empty($input['requires_receipt']) ? 1 : 0;
-        $data['is_active'] = !array_key_exists('is_active', $input) || !empty($input['is_active']) ? 1 : 0;
-        if ($data['requires_receipt'] === 0 && Money::toMinor($data['monthly_amount']) <= 0) {
-            throw ValidationException::withMessage('monthly_amount', 'Enter the fixed monthly amount (or tick "Receipts required").');
+        $opens = $now->format('Y-m-') . str_pad((string) min($day, (int) $now->format('t')), 2, '0', STR_PAD_LEFT);
+        if ($now->format('Y-m-d') < $opens) {
+            return ['open' => false, 'opens' => $opens, 'closes' => $monthEnd, 'always' => false];
         }
-        $old = App::db()->fetch('SELECT * FROM employee_allowances WHERE employee_id = :e AND allowance_type_id = :t', ['e' => $employeeId, 't' => $type['id']]);
-        if ($old !== null) {
-            App::db()->update('employee_allowances', $data, ['id' => $old['id']]);
-            $id = (int) $old['id'];
-        } else {
-            $id = App::db()->insert('employee_allowances', $data + ['employee_id' => $employeeId, 'created_by' => $userId]);
+        return ['open' => true, 'opens' => $opens, 'closes' => $monthEnd, 'always' => false];
+    }
+
+    /** On the opening day, tells every employee paid from receipts that uploads are open (once a month). */
+    public function remindReceiptWindow(?\DateTimeImmutable $now = null): int
+    {
+        $now ??= new \DateTimeImmutable();
+        $window = $this->receiptWindow($now);
+        $month = $now->format('Y-m');
+        if ($window['always'] || !$window['open'] || App::settings()->get('allowance_receipt_reminder_sent') === $month) {
+            return 0;
         }
-        $firstAffected = $old !== null ? min((string) $old['effective_from'], $data['effective_from']) : $data['effective_from'];
-        App::get(PayrollLockService::class)->markDirty(null, $firstAffected);
-        App::audit()->log($old ? 'allowance.updated' : 'allowance.assigned', 'employee', $employeeId,
-            $type['name'] . ($old ? ' updated for ' : ' assigned to ') . $employee['full_name'], $old, $data, $userId);
-        if ($old === null && $data['is_active']) {
-            App::get(NotifyService::class)->toEmployee($employeeId, $type['name'] . ' added to your salary',
-                $data['requires_receipt']
-                    ? 'Submit your receipts in the app under Allowances.' . (Money::toMinor($data['monthly_amount']) > 0 ? ' Monthly limit: ' . money($data['monthly_amount']) . '.' : '')
-                    : money($data['monthly_amount']) . ' per month from ' . period_label($data['effective_from']) . '.',
+        App::settings()->set('allowance_receipt_reminder_sent', $month);
+        $rows = App::db()->fetchAll(
+            "SELECT DISTINCT e.id, GROUP_CONCAT(DISTINCT t.name ORDER BY t.name SEPARATOR ', ') AS names
+             FROM employees e
+             JOIN salary_structures s ON s.id = (SELECT s2.id FROM salary_structures s2 WHERE s2.employee_id = e.id AND s2.effective_from <= :d
+                                                 ORDER BY s2.effective_from DESC, s2.id DESC LIMIT 1)
+             JOIN salary_structure_allowances l ON l.salary_structure_id = s.id AND l.requires_receipt = 1
+             JOIN allowance_types t ON t.id = l.allowance_type_id
+             WHERE e.deleted_at IS NULL AND e.status = 'active' GROUP BY e.id",
+            ['d' => $now->format('Y-m-d')]
+        );
+        foreach ($rows as $row) {
+            App::get(NotifyService::class)->toEmployee((int) $row['id'], 'Upload your receipts for ' . $now->format('F'),
+                'Receipts for your ' . $row['names'] . ' can be uploaded until ' . format_date($window['closes'], 'd M') . '. They are added to your ' . $now->format('F') . ' salary.',
                 '/portal/allowances');
         }
-        return $id;
+        return count($rows);
     }
 
     // ------------------------------------------------------------------ claims
@@ -137,14 +162,9 @@ class AllowanceService
             'allowance_type_id' => 'required|int', 'expense_date' => 'required|date',
             'amount' => 'required|money|min_value:1', 'description' => 'required|max:500',
         ], ['allowance_type_id' => 'Allowance', 'expense_date' => 'Expense date', 'description' => 'Details']);
-        $assignment = null;
-        foreach ($this->claimable($employeeId) as $a) {
-            if ((int) $a['allowance_type_id'] === $data['allowance_type_id']) {
-                $assignment = $a;
-            }
-        }
-        if ($assignment === null) {
-            throw ValidationException::withMessage('allowance_type_id', 'You cannot claim this allowance.');
+        $window = $this->receiptWindow();
+        if (!$window['open']) {
+            throw ValidationException::withMessage('receipts', 'Receipts can be uploaded from ' . format_date($window['opens'], 'd M') . ' to ' . format_date($window['closes'], 'd M') . '.');
         }
         $today = date('Y-m-d');
         if ($data['expense_date'] > $today) {
@@ -153,12 +173,32 @@ class AllowanceService
         if ($data['expense_date'] < date('Y-m-d', strtotime('-' . self::MAX_CLAIM_AGE_DAYS . ' days'))) {
             throw ValidationException::withMessage('expense_date', 'Expenses older than ' . self::MAX_CLAIM_AGE_DAYS . ' days cannot be claimed.');
         }
-        if (substr($data['expense_date'], 0, 7) < $assignment['effective_from']) {
-            throw ValidationException::withMessage('expense_date', 'Your ' . $assignment['type_name'] . ' starts from ' . period_label($assignment['effective_from']) . '.');
+        $current = null;
+        foreach ($this->claimable($employeeId) as $a) {
+            if ((int) $a['allowance_type_id'] === $data['allowance_type_id']) {
+                $current = $a;
+            }
         }
-        $limit = Money::toMinor($assignment['monthly_amount']);
+        $assignment = $this->lineAt($employeeId, $data['allowance_type_id'], $data['expense_date']);
+        if ($assignment === null || (int) $assignment['requires_receipt'] !== 1) {
+            throw ValidationException::withMessage($current ? 'expense_date' : 'allowance_type_id',
+                $current ? 'Your ' . $current['type_name'] . ' starts from ' . period_label($current['effective_from']) . '.' : 'You cannot claim this allowance.');
+        }
+        $limit = Money::toMinor($assignment['amount']);
         if ($limit > 0 && Money::toMinor($data['amount']) > $limit) {
-            throw ValidationException::withMessage('amount', 'The amount is more than your monthly limit of ' . money($assignment['monthly_amount']) . '.');
+            throw ValidationException::withMessage('amount', 'The amount is more than your monthly limit of ' . money($assignment['amount']) . '.');
+        }
+        $auto = App::settings()->bool('allowance_claims_auto_approve');
+        // paid with this month's salary (or the next open one)
+        $payPeriod = $auto ? $this->defaultPayPeriod(max($data['expense_date'], $today)) : null;
+        if ($auto && $limit > 0) {
+            $left = max(0, $limit - $this->approvedTotal($employeeId, $data['allowance_type_id'], $payPeriod));
+            if ($left <= 0) {
+                throw ValidationException::withMessage('amount', 'You have already used your full ' . $assignment['type_name'] . ' of ' . money($assignment['amount']) . ' for ' . period_label($payPeriod) . '.');
+            }
+            if (Money::toMinor($data['amount']) > $left) {
+                throw ValidationException::withMessage('amount', 'Only ' . Money::format($left) . ' of your ' . $assignment['type_name'] . ' is left for ' . period_label($payPeriod) . '. Enter up to that amount.');
+            }
         }
         $files = array_values(array_filter($files, fn ($f) => ($f['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE));
         if (!$files) {
@@ -171,7 +211,7 @@ class AllowanceService
 
         $stored = [];
         try {
-            return App::db()->transaction(function (Database $db) use ($employeeId, $data, $files, $checked, $userId, $assignment, &$stored): int {
+            return App::db()->transaction(function (Database $db) use ($employeeId, $data, $files, $checked, $userId, $assignment, $payPeriod, &$stored): int {
                 $id = $db->insert('allowance_claims', $data + ['employee_id' => $employeeId, 'submitted_by' => $userId]);
                 foreach ($files as $i => $file) {
                     [$relative, $mime, $size, $gzip] = $this->storeReceipt($employeeId, $file, $checked[$i]);
@@ -185,7 +225,18 @@ class AllowanceService
                 $name = (string) $db->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $employeeId]);
                 $what = $assignment['type_name'] . ' claim: ' . money($data['amount']) . ' (' . format_date($data['expense_date'], 'd M') . ')';
                 App::audit()->log('allowance_claim.submitted', 'allowance_claim', $id, $name . ' submitted ' . $what, null, $data, $userId);
-                App::get(NotifyService::class)->toPermission('allowances.manage', $what . ' — ' . $name, mb_substr($data['description'], 0, 120), '/allowances');
+                if ($payPeriod !== null) {
+                    App::get(PayrollLockService::class)->assertUnlocked($payPeriod);
+                    $db->update('allowance_claims', [
+                        'status' => 'approved', 'approved_amount' => $data['amount'], 'pay_period' => $payPeriod,
+                        'review_note' => 'Paid automatically from receipts', 'reviewed_at' => date('Y-m-d H:i:s'),
+                    ], ['id' => $id]);
+                    App::get(PayrollLockService::class)->markDirty($payPeriod);
+                    App::audit()->log('allowance_claim.approved', 'allowance_claim', $id, $what . ' of ' . $name . ' added to ' . period_label($payPeriod) . ' salary automatically', null, ['pay_period' => $payPeriod], $userId);
+                    App::get(NotifyService::class)->toPermission('allowances.manage', $what . ' — ' . $name, 'Added to the ' . period_label($payPeriod) . ' salary automatically. Check the receipts under Allowances; you can reverse it before payroll is finalized.', '/allowances?status=approved');
+                } else {
+                    App::get(NotifyService::class)->toPermission('allowances.manage', $what . ' — ' . $name, mb_substr($data['description'], 0, 120), '/allowances');
+                }
                 if (App::settings()->bool('slack_leave_alerts')) {
                     App::get(SlackService::class)->toChannel(':receipt: *' . $name . '* submitted a ' . $what . ' — "' . mb_substr($data['description'], 0, 150) . '"');
                 }
@@ -255,16 +306,15 @@ class AllowanceService
     {
         $c = App::db()->fetch(
             'SELECT c.*, t.name AS type_name, e.full_name, e.employee_code, u.name AS reviewer,
-                    a.monthly_amount AS limit_amount, a.requires_receipt
+                    NULL AS limit_amount
              FROM allowance_claims c JOIN allowance_types t ON t.id = c.allowance_type_id JOIN employees e ON e.id = c.employee_id
-             LEFT JOIN employee_allowances a ON a.employee_id = c.employee_id AND a.allowance_type_id = c.allowance_type_id
              LEFT JOIN users u ON u.id = c.reviewed_by WHERE c.id = :id',
             ['id' => $claimId]
         );
         if ($c === null) {
             throw new BusinessRuleException('Claim not found.');
         }
-        return $c;
+        return $this->withLimit($c);
     }
 
     /** @return list<array<string,mixed>> */
@@ -301,13 +351,21 @@ class AllowanceService
             $params['e'] = (int) $filters['employee_id'];
         }
         $order = ($filters['status'] ?? '') === 'pending' ? 'c.id ASC' : 'c.id DESC';
-        return App::db()->fetchAll(
-            'SELECT c.*, t.name AS type_name, e.full_name, e.employee_code, u.name AS reviewer, a.monthly_amount AS limit_amount
+        return array_map(fn ($c) => $this->withLimit($c), App::db()->fetchAll(
+            'SELECT c.*, t.name AS type_name, e.full_name, e.employee_code, u.name AS reviewer
              FROM allowance_claims c JOIN allowance_types t ON t.id = c.allowance_type_id JOIN employees e ON e.id = c.employee_id
-             LEFT JOIN employee_allowances a ON a.employee_id = c.employee_id AND a.allowance_type_id = c.allowance_type_id
              LEFT JOIN users u ON u.id = c.reviewed_by WHERE ' . implode(' AND ', $where) . " ORDER BY $order LIMIT " . max(1, $limit),
             $params
-        );
+        ));
+    }
+
+    /** Adds the monthly limit that applied on the expense date (limit_amount, requires_receipt). */
+    private function withLimit(array $claim): array
+    {
+        $line = $this->lineAt((int) $claim['employee_id'], (int) $claim['allowance_type_id'], (string) $claim['expense_date']);
+        $claim['limit_amount'] = $line['amount'] ?? '0.00';
+        $claim['requires_receipt'] = $line['requires_receipt'] ?? 1;
+        return $claim;
     }
 
     /** Approved amount of one allowance already assigned to a pay month (paisa). */
@@ -387,13 +445,19 @@ class AllowanceService
             throw ValidationException::withMessage('note', 'Tell the employee why the claim is rejected.');
         }
         $claim = $this->claim($claimId);
-        if ($claim['status'] !== 'pending') {
+        $reversing = $claim['status'] === 'approved';
+        if (!$reversing && $claim['status'] !== 'pending') {
             throw new BusinessRuleException('This claim has already been ' . $claim['status'] . '.');
         }
+        if ($reversing) {
+            App::get(PayrollLockService::class)->assertUnlocked((string) $claim['pay_period'], 'Payroll for ' . period_label((string) $claim['pay_period']) . ' is finalized, so this claim can no longer be reversed. Use a payroll deduction instead.');
+            App::get(PayrollLockService::class)->markDirty((string) $claim['pay_period']);
+        }
         App::db()->update('allowance_claims', [
+            'approved_amount' => null, 'pay_period' => null,
             'status' => 'rejected', 'review_note' => mb_substr($note, 0, 500), 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'),
         ], ['id' => $claimId]);
-        App::audit()->log('allowance_claim.rejected', 'allowance_claim', $claimId, $claim['type_name'] . ' claim of ' . $claim['full_name'] . ' rejected', null, ['note' => $note], $reviewerId);
+        App::audit()->log($reversing ? 'allowance_claim.reversed' : 'allowance_claim.rejected', 'allowance_claim', $claimId, $claim['type_name'] . ' claim of ' . $claim['full_name'] . ($reversing ? ' reversed (removed from ' . period_label((string) $claim['pay_period']) . ' salary)' : ' rejected'), null, ['note' => $note], $reviewerId);
         App::get(NotifyService::class)->toEmployee((int) $claim['employee_id'], $claim['type_name'] . ' claim not approved (' . money($claim['amount']) . ')', $note, '/portal/allowances');
     }
 
@@ -411,21 +475,24 @@ class AllowanceService
     /**
      * Allowance earnings for a payroll month.
      *
-     * @return array{adjustments:list<array<string,mixed>>,warnings:list<string>,snapshot:list<array<string,mixed>>}
+     * @return array{adjustments:list<array<string,mixed>>,warnings:list<string>,snapshot:list<array<string,mixed>>,fixed:int}
      */
-    public function forPayroll(int $employeeId, Period $period): array
+    public function forPayroll(int $employeeId, Period $period, ?array $structure = null): array
     {
         $key = $period->key();
         $adjustments = [];
         $snapshot = [];
         $assignments = [];
-        foreach ($this->forEmployee($employeeId) as $a) {
+        $fixed = 0;
+        $structure ??= App::get(SalaryService::class)->effective($employeeId, $period->end()->format('Y-m-d'));
+        foreach ($this->lines($structure) as $a) {
             $assignments[(int) $a['allowance_type_id']] = $a;
-            if ((int) $a['is_active'] !== 1 || (int) $a['requires_receipt'] === 1 || $a['effective_from'] > $key) {
+            if ((int) $a['requires_receipt'] === 1) {
                 continue;
             }
-            $amount = Money::toMinor($a['monthly_amount']);
+            $amount = Money::toMinor($a['amount']);
             if ($amount > 0) {
+                $fixed += $amount;
                 $adjustments[] = ['id' => null, 'source' => 'allowance', 'kind' => 'earning', 'type' => 'allowance', 'label' => $a['type_name'], 'amount' => $amount];
                 $snapshot[] = ['type' => $a['type_name'], 'basis' => 'fixed', 'amount' => Money::fromMinor($amount)];
             }
@@ -440,7 +507,7 @@ class AllowanceService
         $warnings = [];
         foreach ($rows as $row) {
             $amount = Money::toMinor($row['total']);
-            $limit = Money::toMinor($assignments[(int) $row['allowance_type_id']]['monthly_amount'] ?? '0');
+            $limit = Money::toMinor($assignments[(int) $row['allowance_type_id']]['amount'] ?? '0');
             if ($limit > 0 && $amount > $limit) {
                 $warnings[] = sprintf('%s claims (%s) exceed the monthly limit; %s paid.', $row['name'], Money::format($amount), Money::format($limit));
                 $amount = $limit;
@@ -457,7 +524,7 @@ class AllowanceService
         if ($pending > 0) {
             $warnings[] = $pending . ' allowance claim(s) are waiting for approval and are not included.';
         }
-        return ['adjustments' => $adjustments, 'warnings' => $warnings, 'snapshot' => $snapshot];
+        return ['adjustments' => $adjustments, 'warnings' => $warnings, 'snapshot' => $snapshot, 'fixed' => $fixed];
     }
 
     public function pendingCount(): int

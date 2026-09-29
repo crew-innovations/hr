@@ -1,12 +1,18 @@
 <?php $manage = can('allowances.manage'); ?>
 <div class="page-head">
-    <div><h1>Allowances</h1><p>Health, travel and other allowances given to <b>selected employees</b>. Receipts are checked here before anything is paid.</p></div>
+    <div><h1>Allowances</h1><p>Health, travel and other allowances are set in each employee's <b>salary</b>. Receipts uploaded by employees are listed here<?= $auto ? ' and paid automatically' : ' for approval' ?>.</p></div>
 </div>
+<div class="alert alert-<?= $window['open'] ? 'success' : 'info' ?>"><?= icon('calendar') ?><div>
+    <?php if ($window['always']): ?>Employees can upload receipts on any day.
+    <?php elseif ($window['open']): ?><b>Receipt uploads are open</b> until <?= e(format_date($window['closes'], 'd M')) ?>. Employees were reminded in the app.
+    <?php else: ?>Receipt uploads open automatically on <b><?= e(format_date($window['opens'], 'd M')) ?></b> and close at the end of the month. Employees get a reminder in the app.<?php endif; ?>
+    <?= $auto ? 'Claims within the monthly amount are added to that month\'s salary straight away; you can reverse one until payroll is finalized.' : 'Each claim waits for your approval.' ?>
+    <a href="<?= e(url('/settings/portal')) ?>">Change</a></div></div>
 
 <div class="card">
     <div class="card-head"><h2><?= icon('receipt', 'icon') ?> Claims</h2></div>
     <nav class="tabs">
-        <?php foreach (['pending' => 'Pending', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled', 'all' => 'All'] as $k => $l): ?>
+        <?php foreach (['pending' => 'Pending', 'approved' => $auto ? 'Paid' : 'Approved', 'rejected' => 'Rejected / reversed', 'cancelled' => 'Cancelled', 'all' => 'All'] as $k => $l): ?>
             <a href="<?= e(url('/allowances', ['status' => $k])) ?>" class="<?= $status === $k ? 'active' : '' ?>"><?= e($l) ?><?= $k !== 'all' && !empty($counts[$k]) ? ' (' . (int) $counts[$k] . ')' : '' ?></a>
         <?php endforeach; ?>
     </nav>
@@ -25,7 +31,7 @@
                     <div class="small muted">sent <?= e(format_datetime($c['created_at'])) ?></div>
                     <?php if ($c['review_note']): ?><div class="small muted">HR: <?= e($c['review_note']) ?></div><?php endif; ?></td>
                 <td class="num strong"><?= e(money($c['amount'])) ?>
-                    <?php if ($c['status'] === 'approved'): ?><div class="small muted">Approved <?= e(money($c['approved_amount'])) ?><br>paid in <?= e(period_label($c['pay_period'])) ?></div><?php endif; ?></td>
+                    <?php if ($c['status'] === 'approved'): ?><div class="small muted"><?= $c['reviewer'] ? 'Approved' : 'Added' ?> <?= e(money($c['approved_amount'])) ?><br>to <?= e(period_label($c['pay_period'])) ?> salary</div><?php endif; ?></td>
                 <td><?php foreach ($receipts[$c['id']] ?? [] as $i => $r): ?>
                     <a class="btn btn-xs" target="_blank" rel="noopener" href="<?= e(url('/allowances/claims/' . $c['id'] . '/receipts/' . $r['id'])) ?>" title="<?= e($r['original_name']) ?>"><?= icon($r['mime_type'] === 'application/pdf' ? 'file' : 'eye', 'icon icon-sm') ?> Receipt <?= $i + 1 ?></a>
                 <?php endforeach; ?><?php if (empty($receipts[$c['id']])): ?><span class="small muted">—</span><?php endif; ?></td>
@@ -35,6 +41,8 @@
                         <button class="btn btn-xs btn-success" type="button" data-open-dialog="approve-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/approve')) ?>"
                             data-fill-employee-name="<?= e($c['full_name']) ?>" data-fill-approved-amount="<?= e($c['amount']) ?>" data-fill-pay-period="<?= e($defaults[$c['id']]) ?>"><?= icon('check', 'icon icon-sm') ?> Approve</button>
                         <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($c['full_name']) ?>">Reject</button>
+                    <?php elseif (!empty($reversible[$c['id']]) && $manage): ?>
+                        <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($c['full_name']) ?>" title="Remove this claim from the salary">Reverse</button>
                     <?php endif; ?>
                 </td>
             </tr>
@@ -47,18 +55,18 @@
     <div class="card">
         <div class="card-head"><h2>Who gets which allowance</h2></div>
         <?php if (!$assigned): ?>
-            <p class="muted" style="padding:0 20px">No employee has an allowance yet. Open an employee → <b>Allowances</b> tab → <b>Add allowance</b>.</p>
+            <p class="muted" style="padding:0 20px">No employee has an allowance yet. Open an employee → <b>Salary</b> tab and tick the allowances they get.</p>
         <?php else: ?>
         <div class="table-wrap"><table class="table table-compact">
             <thead><tr><th>Employee</th><th>Allowance</th><th class="num">Amount</th><th>Receipts</th></tr></thead>
             <tbody><?php foreach ($assigned as $a): ?>
-                <tr><td><a href="<?= e(url('/employees/' . $a['employee_id'], ['tab' => 'allowances'])) ?>"><?= e($a['full_name']) ?></a></td><td><?= e($a['type_name']) ?></td>
+                <tr><td><a href="<?= e(url('/employees/' . $a['employee_id'], ['tab' => 'salary'])) ?>"><?= e($a['full_name']) ?></a></td><td><?= e($a['type_name']) ?></td>
                     <td class="num"><?= (float) $a['monthly_amount'] > 0 ? e(money($a['monthly_amount'])) : '<span class="muted">no limit</span>' ?></td>
-                    <td><?= $a['requires_receipt'] ? '<span class="badge badge-amber">Required</span>' : '<span class="badge badge-green">Fixed monthly</span>' ?></td></tr>
+                    <td><?= $a['requires_receipt'] ? '<span class="badge badge-amber">With receipts</span>' : '<span class="badge badge-green">Fixed monthly</span>' ?></td></tr>
             <?php endforeach; ?></tbody>
         </table></div>
         <?php endif; ?>
-        <p class="small muted" style="padding:10px 20px 16px;margin:0">Allowances are given per employee: open the employee → <b>Allowances</b> tab to add, change or stop one.</p>
+        <p class="small muted" style="padding:10px 20px 16px;margin:0">To add, change or stop an allowance, open the employee → <b>Salary</b> → <b>Promote or revise salary</b>.</p>
     </div>
 
     <div class="card" id="types">
@@ -75,7 +83,7 @@
     </div>
 </div>
 
-<div class="alert alert-info mt-3"><?= icon('info') ?><div><b>Fixed monthly</b> allowances are added to salary automatically. <b>Receipts required</b> allowances are paid only for approved claims, up to the monthly limit, in the payroll month you choose when approving. Approving a claim flags that month's payroll for recalculation.</div></div>
+<div class="alert alert-info mt-3"><?= icon('info') ?><div><b>Fixed</b> allowances are added to every salary automatically. <b>With receipts</b> allowances are paid from the receipts the employee uploads, up to the monthly amount set in their salary. A new or reversed claim flags that month's payroll for recalculation.</div></div>
 
 <?php if ($manage): ?>
 <dialog class="modal" id="approve-dialog">
@@ -95,9 +103,9 @@
 <dialog class="modal" id="reject-dialog">
     <form method="post" action="">
         <?= csrf_field() ?>
-        <div class="modal-head"><h2>Reject claim — <span data-text="employee_name"></span></h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
+        <div class="modal-head"><h2>Reject / reverse claim — <span data-text="employee_name"></span></h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
         <div class="modal-body"><div class="field"><label for="rj_note">Reason (shown to the employee)</label><textarea id="rj_note" name="note" required maxlength="500" rows="3" placeholder="e.g. The receipt is not readable — please submit a clearer photo."></textarea></div></div>
-        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-danger" type="submit">Reject</button></div>
+        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-danger" type="submit">Confirm</button></div>
     </form>
 </dialog>
 <dialog class="modal" id="type-dialog">

@@ -10,6 +10,7 @@ use App\Exceptions\BusinessRuleException;
 use App\Services\AllowanceService;
 use App\Services\BackupService;
 use App\Services\PayrollService;
+use App\Services\SalaryService;
 use App\Services\WebAttendanceService;
 use App\Support\FaceMatcher;
 use App\Support\Period;
@@ -33,6 +34,9 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         App::settings()->set('work_end_time', '18:00');
         App::settings()->set('grace_minutes', '15');
         App::settings()->set('sign_in_opens_at', '08:50');
+        // receipts any day and approved by HR, unless a test says otherwise
+        App::settings()->set('allowance_receipts_open_day', '0');
+        App::settings()->set('allowance_claims_auto_approve', '0');
         $this->createAdmin();
     }
 
@@ -84,6 +88,16 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
     private function allowances(): AllowanceService
     {
         return App::get(AllowanceService::class);
+    }
+
+    /** Adds an allowance to the employee's salary (new salary record from $from, same basic). */
+    private function give(int $employeeId, string $code, string $amount, bool $receipts, string $from = '2025-01-01'): void
+    {
+        $salaries = App::get(SalaryService::class);
+        $latest = $salaries->latest($employeeId);
+        $lines = array_map(fn ($l) => ['allowance_type_id' => (int) $l['allowance_type_id'], 'amount' => $l['amount'], 'requires_receipt' => (int) $l['requires_receipt']], $salaries->allowances((int) $latest['id']));
+        $lines[] = ['allowance_type_id' => $this->typeId($code), 'amount' => $amount, 'requires_receipt' => $receipts ? 1 : 0];
+        $salaries->change($employeeId, ['basic_salary' => $latest['basic_salary']], $from, 'Allowance', 1, $lines, ['change_type' => 'revision']);
     }
 
     private function typeId(string $code): int
@@ -318,7 +332,7 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
     {
         $with = $this->createEmployee('With Allowance');
         $without = $this->createEmployee('Without Allowance');
-        $this->allowances()->assign($with, ['allowance_type_id' => $this->typeId('HEALTH'), 'monthly_amount' => '5000', 'requires_receipt' => '1', 'effective_from' => '2026-01'], 1);
+        $this->give($with, 'HEALTH', '5000', true);
 
         $this->assertTrue($this->allowances()->hasAllowances($with));
         $this->assertFalse($this->allowances()->hasAllowances($without));
@@ -329,7 +343,7 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
     public function testReceiptIsRequiredAndMustBeAnImageOrPdf(): void
     {
         $id = $this->createEmployee('Travel Person');
-        $this->allowances()->assign($id, ['allowance_type_id' => $this->typeId('TRAVEL'), 'monthly_amount' => '0', 'requires_receipt' => '1', 'effective_from' => '2026-01'], 1);
+        $this->give($id, 'TRAVEL', '0', true);
         $base = ['allowance_type_id' => $this->typeId('TRAVEL'), 'expense_date' => date('Y-m-d'), 'amount' => '1200', 'description' => 'Fuel'];
         foreach ([[], [$this->upload('php', 'receipt.jpg')]] as $files) {
             try {
@@ -352,7 +366,7 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $id = $this->createEmployee('Fixed Travel');
         $other = $this->createEmployee('No Allowance');
         $period = Period::current()->key();
-        $this->allowances()->assign($id, ['allowance_type_id' => $this->typeId('TRAVEL'), 'monthly_amount' => '4000', 'requires_receipt' => '0', 'effective_from' => $period], 1);
+        $this->give($id, 'TRAVEL', '4000', false, $period . '-01');
         $this->allPresent([$id, $other], $period);
 
         $mine = $this->payrollLines($id, $period);
@@ -371,7 +385,7 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
     {
         $id = $this->createEmployee('Health Person');
         $period = Period::current()->key();
-        $this->allowances()->assign($id, ['allowance_type_id' => $this->typeId('HEALTH'), 'monthly_amount' => '5000', 'requires_receipt' => '1', 'effective_from' => '2026-01'], 1);
+        $this->give($id, 'HEALTH', '5000', true);
         $this->allPresent([$id], $period);
         $first = $this->claim($id, '3000');
         $second = $this->claim($id, '2500');
@@ -400,7 +414,7 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
     public function testRejectNeedsReasonAndCancelOnlyWhilePending(): void
     {
         $id = $this->createEmployee('Claimer');
-        $this->allowances()->assign($id, ['allowance_type_id' => $this->typeId('HEALTH'), 'monthly_amount' => '0', 'requires_receipt' => '1', 'effective_from' => '2026-01'], 1);
+        $this->give($id, 'HEALTH', '0', true);
         $claim = $this->claim($id, '800');
         try {
             $this->allowances()->reject($claim, '  ', 1);
@@ -415,7 +429,7 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
     public function testApprovalSkipsFinalizedMonth(): void
     {
         $id = $this->createEmployee('Late Claimer');
-        $this->allowances()->assign($id, ['allowance_type_id' => $this->typeId('HEALTH'), 'monthly_amount' => '0', 'requires_receipt' => '1', 'effective_from' => '2026-01'], 1);
+        $this->give($id, 'HEALTH', '0', true);
         $claim = $this->claim($id, '1500');
         $current = Period::current();
         $this->allPresent([$id], $current->key());
@@ -440,7 +454,7 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
             $this->markTestSkipped('zip extension missing');
         }
         $id = $this->createEmployee('Backup Person');
-        $this->allowances()->assign($id, ['allowance_type_id' => $this->typeId('HEALTH'), 'monthly_amount' => '0', 'requires_receipt' => '1', 'effective_from' => '2026-01'], 1);
+        $this->give($id, 'HEALTH', '0', true);
         $claim = $this->claim($id);
         $receipt = $this->allowances()->receipts($claim)[0];
         $file = App::get(BackupService::class)->runFull(false);
@@ -455,5 +469,161 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->assertContains('storage/uploads/receipts/' . $receipt['file_path'], $names);
         $this->assertContains('README.txt', $names);
         $this->assertSame(basename($file), App::get(BackupService::class)->list()[0]['name']);
+    }
+
+    // ------------------------------------------------------------------ allowances inside the salary (v1.5)
+    public function testSalaryAllowancesArePaidOnceAndOldLumpBecomesGeneralAllowance(): void
+    {
+        $period = Period::current()->key();
+        $id = $this->createEmployee('Salary Person', '30000');
+        $salaries = App::get(SalaryService::class);
+        // an old-style lump "Allowances" amount is kept as one General Allowance line, never twice
+        $salaries->change($id, ['basic_salary' => '30000', 'allowances' => '5000'], '2025-06-01', 'Old form', 1);
+        $latest = $salaries->latest($id);
+        $this->assertSame('0.00', $latest['allowances']);
+        $this->assertSame(['General Allowance'], array_column($salaries->allowances((int) $latest['id']), 'type_name'));
+
+        // HR sets the real allowances in the salary: health fixed, travel with receipts
+        $salaries->change($id, ['basic_salary' => '30000'], $period . '-01', 'Allowances split', 1, [
+            ['allowance_type_id' => $this->typeId('HEALTH'), 'amount' => '2500', 'requires_receipt' => 0],
+            ['allowance_type_id' => $this->typeId('TRAVEL'), 'amount' => '2500', 'requires_receipt' => 1],
+        ], ['change_type' => 'revision']);
+        $this->allPresent([$id], $period);
+        $result = $this->payrollLines($id, $period);
+        $this->assertSame([['label' => 'Health Allowance', 'amount' => '2500.00', 'source_type' => 'allowance']], $result['lines']);
+        $this->assertSame('32500.00', $result['item']['gross_earnings'], 'basic + fixed health only; travel waits for receipts');
+        $this->assertSame(0, (int) $this->db->fetchValue("SELECT COUNT(*) FROM payroll_item_lines WHERE payroll_item_id = :i AND label = 'Allowances'", ['i' => $result['item']['id']]));
+        $this->assertSame(['HEALTH' => 0, 'TRAVEL' => 1], array_column(array_map(fn ($a) => ['c' => $a['type_code'], 'r' => (int) $a['requires_receipt']], $this->allowances()->forEmployee($id)), 'r', 'c'));
+    }
+
+    public function testFixedAllowancesCountInTheBasicPlusAllowancesDeductionBase(): void
+    {
+        App::settings()->set('deduction_base', 'basic_allowances');
+        $period = Period::current()->key();
+        $id = $this->createEmployee('Base Person', '26000');
+        $this->give($id, 'HEALTH', '2600', false);
+        $this->allPresent([$id], $period);
+        $run = App::get(PayrollService::class)->calculate(Period::fromString($period), 1)['run'];
+        $item = $this->db->fetch('SELECT * FROM payroll_items WHERE payroll_run_id = :r AND employee_id = :e', ['r' => $run['id'], 'e' => $id]);
+        $this->assertSame('28600.00', (string) json_decode((string) $item['calculation_snapshot'], true)['deduction_base_amount']);
+    }
+
+    public function testReceiptsArePaidAutomaticallyWithinTheMonthlyAmount(): void
+    {
+        App::settings()->set('allowance_claims_auto_approve', '1');
+        $period = Period::current()->key();
+        $id = $this->createEmployee('Auto Receipts', '30000');
+        $this->give($id, 'TRAVEL', '2500', true);
+        $first = $this->claim($id, '1500', 'TRAVEL');
+        $claim = $this->allowances()->claim($first);
+        $this->assertSame('approved', $claim['status']);
+        $this->assertSame('1500.00', $claim['approved_amount']);
+        $this->assertSame($period, $claim['pay_period']);
+        try {
+            $this->claim($id, '1500', 'TRAVEL');
+            $this->fail('More than the monthly amount must be refused');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('1,000.00', $e->getMessage());
+        }
+        $second = $this->claim($id, '1000', 'TRAVEL');
+        try {
+            $this->claim($id, '10', 'TRAVEL');
+            $this->fail('Nothing is left this month');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('full', $e->getMessage());
+        }
+        $this->allPresent([$id], $period);
+        $paid = $this->payrollLines($id, $period);
+        $this->assertSame('2500.00', $paid['lines'][0]['amount']);
+        $this->assertSame('32500.00', $paid['item']['gross_earnings']);
+        $this->assertSame([], array_filter($paid['warnings'], fn ($w) => str_contains($w, 'waiting')));
+
+        // HR reverses a claim (e.g. unreadable receipt) before payroll is finalized
+        $this->allowances()->reject($second, 'Receipt not readable', 1);
+        $this->assertSame('rejected', $this->allowances()->claim($second)['status']);
+        $this->assertSame(1, (int) $this->db->fetchValue('SELECT needs_recalculation FROM payroll_runs WHERE period = :p', ['p' => $period]));
+        $this->assertSame('1500.00', $this->payrollLines($id, $period)['lines'][0]['amount']);
+    }
+
+    public function testReceiptUploadsOpenOnThe28th(): void
+    {
+        App::settings()->set('allowance_receipts_open_day', '28');
+        $service = $this->allowances();
+        $early = $service->receiptWindow(new DateTimeImmutable('2026-09-10 10:00'));
+        $this->assertFalse($early['open']);
+        $this->assertSame('2026-09-28', $early['opens']);
+        $this->assertSame('2026-09-30', $early['closes']);
+        $this->assertTrue($service->receiptWindow(new DateTimeImmutable('2026-09-28 00:05'))['open']);
+        $this->assertTrue($service->receiptWindow(new DateTimeImmutable('2026-09-30 23:00'))['open']);
+        App::settings()->set('allowance_receipts_open_day', '31');
+        $this->assertSame('2026-02-28', $service->receiptWindow(new DateTimeImmutable('2026-02-10'))['opens'], 'short months open on their last day');
+        App::settings()->set('allowance_receipts_open_day', '28');
+
+        // reminder once a month, only to employees paid from receipts
+        $withReceipts = $this->createEmployee('Receipt Holder');
+        $this->give($withReceipts, 'HEALTH', '3000', true);
+        $fixedOnly = $this->createEmployee('Fixed Holder');
+        $this->give($fixedOnly, 'TRAVEL', '3000', false);
+        $this->assertSame(0, $service->remindReceiptWindow(new DateTimeImmutable('2026-09-27 12:00')));
+        $this->assertSame(1, $service->remindReceiptWindow(new DateTimeImmutable('2026-09-28 09:00')));
+        $this->assertSame(0, $service->remindReceiptWindow(new DateTimeImmutable('2026-09-28 10:00')));
+
+        // outside the window the upload is refused
+        $day = (int) date('j');
+        if ($day < (int) date('t')) {
+            App::settings()->set('allowance_receipts_open_day', (string) ($day + 1));
+            try {
+                $this->claim($withReceipts, '500');
+                $this->fail('Receipts before the opening day must be refused');
+            } catch (ValidationException $e) {
+                $this->assertArrayHasKey('receipts', $e->errors);
+            }
+        }
+    }
+
+    public function testPromotionUpdatesDesignationAndKeepsHistory(): void
+    {
+        $id = $this->createEmployee('Rising Star', '40000', '2025-01-01', ['designation' => 'Associate']);
+        $this->give($id, 'HEALTH', '3000', false, '2025-02-01');
+        $salaries = App::get(SalaryService::class);
+        try {
+            $salaries->change($id, ['basic_salary' => '50000'], date('Y-m-d'), null, 1, null, ['change_type' => 'promotion']);
+            $this->fail('A promotion needs the new designation');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('designation', $e->errors);
+        }
+        $salaries->change($id, ['basic_salary' => '50000'], date('Y-m-d'), 'Great year', 1, null, ['change_type' => 'promotion', 'designation' => 'Senior Associate']);
+        $this->assertSame('Senior Associate', $this->db->fetchValue('SELECT designation FROM employees WHERE id = :id', ['id' => $id]));
+        $history = $salaries->history($id);
+        $this->assertSame(['promotion', 'revision', 'initial'], array_column($history, 'change_type'));
+        $this->assertSame('Associate', $history[0]['previous_designation']);
+        $this->assertSame(['Health Allowance'], array_column($history[0]['allowance_lines'], 'type_name'), 'allowances carry over when not changed');
+        $this->assertSame('53000.00', $history[0]['monthly_total']);
+
+        // a future promotion is applied on its date
+        $future = date('Y-m-d', strtotime('+10 days'));
+        $salaries->change($id, ['basic_salary' => '60000'], $future, null, 1, null, ['change_type' => 'promotion', 'designation' => 'Team Lead']);
+        $this->assertSame('Senior Associate', $this->db->fetchValue('SELECT designation FROM employees WHERE id = :id', ['id' => $id]));
+        $this->assertSame(0, $salaries->applyDue());
+        $this->db->query('UPDATE salary_structures SET effective_from = CURDATE() WHERE employee_id = :e AND effective_from = :f', ['e' => $id, 'f' => $future]);
+        $this->assertSame(1, $salaries->applyDue());
+        $this->assertSame('Team Lead', $this->db->fetchValue('SELECT designation FROM employees WHERE id = :id', ['id' => $id]));
+    }
+
+    public function testSalaryFormAllowanceRowsAreValidated(): void
+    {
+        $health = $this->typeId('HEALTH');
+        $travel = $this->typeId('TRAVEL');
+        $rows = SalaryService::allowancesFromInput([
+            $health => ['on' => '1', 'amount' => '2,500', 'mode' => 'fixed'],
+            $travel => ['on' => '1', 'amount' => '', 'mode' => 'receipts'],
+            999 => ['amount' => '100', 'mode' => 'fixed'], // not ticked
+        ]);
+        $this->assertSame([
+            ['allowance_type_id' => $health, 'amount' => '2500.00', 'requires_receipt' => 0],
+            ['allowance_type_id' => $travel, 'amount' => '0.00', 'requires_receipt' => 1],
+        ], $rows);
+        $this->expectException(ValidationException::class);
+        SalaryService::allowancesFromInput([$health => ['on' => '1', 'amount' => '0', 'mode' => 'fixed']]);
     }
 }

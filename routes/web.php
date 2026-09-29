@@ -115,7 +115,6 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/allowances/claims/{id}/receipts/{receipt}', [C\AllowanceController::class, 'receipt'], ['can:allowances.manage']);
         $r->post('/allowances/types', [C\AllowanceController::class, 'storeType'], ['can:allowances.manage']);
         $r->post('/allowances/types/{id}', [C\AllowanceController::class, 'updateType'], ['can:allowances.manage']);
-        $r->post('/employees/{id}/allowances', [C\AllowanceController::class, 'assign'], ['can:allowances.manage']);
 
         // Payslips & email
         $r->get('/payslips', [C\PayslipController::class, 'index'], ['can:payslips.view']);

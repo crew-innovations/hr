@@ -120,7 +120,8 @@ class EmployeeService
         return App::db()->transaction(function (Database $db) use ($data, $salary, $userId) {
             $id = $db->insert('employees', array_intersect_key($data, array_flip(self::FIELDS)) + ['created_by' => $userId, 'updated_by' => $userId]);
             if ($salary !== null) {
-                App::get(SalaryService::class)->change($id, $salary, $salary['effective_from'] ?: $data['joining_date'], 'Initial salary', $userId);
+                App::get(SalaryService::class)->change($id, $salary, $salary['effective_from'] ?: $data['joining_date'], 'Initial salary', $userId,
+                    $salary['_allowances'] ?? [], ['change_type' => 'initial']);
             }
             App::audit()->log('employee.created', 'employee', $id, "Employee {$data['full_name']} ({$data['employee_code']}) created", null, $data);
             return $id;

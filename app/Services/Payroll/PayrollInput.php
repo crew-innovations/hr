@@ -34,6 +34,8 @@ final class PayrollInput
         public readonly array $advances = [],
         public readonly string $deductionBase = 'basic',
         public readonly int $roundNetToMinor = 1,
+        /** fixed allowances of the salary record (paid as separate lines), counted in the 'basic_allowances' deduction base */
+        public readonly int $fixedAllowances = 0,
     ) {
     }
 }

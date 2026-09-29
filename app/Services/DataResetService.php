@@ -27,7 +27,7 @@ class DataResetService
         'slack_messages', 'login_attempts', 'rate_limits',
     ];
 
-    public const EMPLOYEE_TABLES = ['employee_allowances', 'employee_documents', 'salary_structures', 'employees'];
+    public const EMPLOYEE_TABLES = ['employee_allowances', 'employee_documents', 'salary_structure_allowances', 'salary_structures', 'employees'];
 
     /** @return array<string,int> row counts shown before clearing */
     public function counts(): array

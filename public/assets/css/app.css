@@ -616,3 +616,23 @@ body.gated .appbar, body.gated .app-main, body.gated .tabbar { visibility: hidde
 .app-gate-copy { height: 42px; }
 .app-gate-note { color: var(--muted); font-size: 13px; margin: 14px 0 4px; }
 .app-gate-signout { background: none; border: 0; color: var(--muted); text-decoration: underline; font-size: 13px; padding: 6px; cursor: pointer; }
+
+/* Salary: allowances inside the salary record, promotions */
+.text-success { color: var(--green, #1b8a5a); font-weight: 600; }
+.text-danger { color: var(--red, #c0392b); font-weight: 600; }
+.allowance-rows { margin-top: 18px; border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; background: var(--surface-2); }
+.allowance-rows-head { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+.allowance-row { display: grid; grid-template-columns: minmax(160px, 1.2fr) minmax(140px, 1fr) minmax(190px, 1fr); gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); }
+.allowance-row .field-error { grid-column: 1 / -1; }
+.allowance-row:not(.on) .input-prefix, .allowance-row:not(.on) select { opacity: .45; }
+.allowance-name { font-weight: 600; }
+.salary-now { display: grid; grid-template-columns: minmax(200px, 1fr) minmax(260px, 1.4fr); gap: 20px; align-items: start; }
+.salary-now-total { font-size: 28px; font-weight: 700; margin: 4px 0; color: var(--navy, #152a4d); }
+.salary-lines { margin: 0; display: grid; gap: 6px; }
+.salary-lines > div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px dashed var(--border); }
+.salary-lines dt { margin: 0; } .salary-lines dd { margin: 0; font-weight: 600; white-space: nowrap; }
+@media (max-width: 760px) {
+    .allowance-row, .salary-now { grid-template-columns: 1fr; }
+    .allowance-rows-head { flex-direction: column; }
+}
+.receipt-closed { display: flex; gap: 14px; align-items: flex-start; }

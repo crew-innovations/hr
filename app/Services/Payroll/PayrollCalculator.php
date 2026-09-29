@@ -112,7 +112,7 @@ final class PayrollCalculator
 
         $base = match ($in->deductionBase) {
             'basic' => $in->basic,
-            'basic_allowances' => $in->basic + $in->allowances,
+            'basic_allowances' => $in->basic + $in->allowances + $in->fixedAllowances,
             default => throw new InvalidArgumentException("Unknown deduction base [{$in->deductionBase}]."),
         };
         $r->deductionBaseAmount = $base;

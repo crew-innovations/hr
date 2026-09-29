@@ -30,6 +30,12 @@ class Scheduler
                 return "sent {$r['sent']}, failed {$r['failed']}";
             }],
             // sign-in photos are deleted permanently once everyone has signed out (storage)
+            'receipt_window' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
+                return App::get(AllowanceService::class)->remindReceiptWindow() . ' receipt reminder(s) sent';
+            }],
+            'apply_promotions' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
+                return App::get(SalaryService::class)->applyDue() . ' promotion(s) applied';
+            }],
             'selfie_cleanup' => ['interval' => 900, 'web' => true, 'run' => function (): string {
                 return App::get(WebAttendanceService::class)->pruneSelfies() . ' photo(s) deleted';
             }],

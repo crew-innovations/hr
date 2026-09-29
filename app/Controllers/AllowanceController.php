@@ -20,20 +20,32 @@ final class AllowanceController extends Controller
 
     public function index(Request $request): Response
     {
-        $status = in_array($request->query('status'), ['pending', 'approved', 'rejected', 'cancelled', 'all'], true) ? $request->query('status') : 'pending';
+        $auto = App::settings()->bool('allowance_claims_auto_approve');
+        $status = in_array($request->query('status'), ['pending', 'approved', 'rejected', 'cancelled', 'all'], true) ? $request->query('status')
+            : ($auto && $this->service()->pendingCount() === 0 ? 'approved' : 'pending');
         $claims = $this->service()->claims(['status' => $status]);
         $remaining = [];
         $defaults = [];
+        $reversible = [];
+        $locks = App::get(\App\Services\PayrollLockService::class);
         foreach ($claims as $c) {
+            if ($c['status'] === 'approved' && $c['pay_period'] && !$locks->isLocked((string) $c['pay_period'])) {
+                $reversible[$c['id']] = true;
+            }
             if ($c['status'] === 'pending') {
                 $defaults[$c['id']] = $this->service()->defaultPayPeriod($c['expense_date']);
                 $remaining[$c['id']] = $this->service()->remainingLimit($c, $defaults[$c['id']]);
             }
         }
+        // allowances in each employee's salary record that applies today
         $assigned = $this->db()->fetchAll(
-            'SELECT a.*, t.name AS type_name, e.full_name, e.employee_code FROM employee_allowances a
-             JOIN allowance_types t ON t.id = a.allowance_type_id JOIN employees e ON e.id = a.employee_id
-             WHERE a.is_active = 1 AND e.deleted_at IS NULL ORDER BY t.name, e.full_name'
+            "SELECT l.*, l.amount AS monthly_amount, t.name AS type_name, e.id AS employee_id, e.full_name, e.employee_code
+             FROM employees e
+             JOIN salary_structures s ON s.id = (SELECT s2.id FROM salary_structures s2 WHERE s2.employee_id = e.id AND s2.effective_from <= CURDATE()
+                                                 ORDER BY s2.effective_from DESC, s2.id DESC LIMIT 1)
+             JOIN salary_structure_allowances l ON l.salary_structure_id = s.id
+             JOIN allowance_types t ON t.id = l.allowance_type_id
+             WHERE e.deleted_at IS NULL AND e.status = 'active' ORDER BY t.name, e.full_name"
         );
         return $this->view('allowances/index', [
             'title' => 'Allowances',
@@ -41,6 +53,9 @@ final class AllowanceController extends Controller
             'claims' => $claims,
             'receipts' => $this->service()->receiptsFor(array_column($claims, 'id')),
             'remaining' => $remaining,
+            'reversible' => $reversible,
+            'auto' => $auto,
+            'window' => $this->service()->receiptWindow(),
             'defaults' => $defaults,
             'counts' => array_column($this->db()->fetchAll('SELECT status, COUNT(*) c FROM allowance_claims GROUP BY status'), 'c', 'status'),
             'types' => $this->service()->types(),
@@ -56,8 +71,9 @@ final class AllowanceController extends Controller
 
     public function reject(Request $request, string $id): Response
     {
+        $wasApproved = $this->service()->claim($this->intParam($id))['status'] === 'approved';
         $this->service()->reject($this->intParam($id), (string) $request->input('note'), $this->userId());
-        return $this->back($request, 'Claim rejected. The employee has been notified.', '/allowances');
+        return $this->back($request, $wasApproved ? 'Claim reversed: it is removed from the salary. The employee has been notified.' : 'Claim rejected. The employee has been notified.', '/allowances');
     }
 
     public function receipt(Request $request, string $id, string $receipt): Response
@@ -80,12 +96,5 @@ final class AllowanceController extends Controller
     {
         $this->service()->saveType($request->all(), $this->intParam($id), $this->userId());
         return $this->redirect('/allowances#types', 'Allowance type saved.');
-    }
-
-    public function assign(Request $request, string $id): Response
-    {
-        $employeeId = $this->intParam($id);
-        $this->service()->assign($employeeId, $request->all(), $this->userId());
-        return $this->redirect('/employees/' . $employeeId . '?tab=allowances', 'Allowance saved.');
     }
 }

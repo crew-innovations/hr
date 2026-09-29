@@ -85,6 +85,7 @@ final class EmployeeController extends Controller
             'employee' => ['employee_code' => $this->employees->nextCode(), 'status' => 'active', 'employment_type' => 'full_time',
                 'payment_method' => 'bank_transfer', 'attendance_provider' => setting('web_attendance_enabled', '1') ? 'web' : 'manual', 'joining_date' => date('Y-m-d')],
             'salary' => null,
+            'allowanceTypes' => App::get(\App\Services\AllowanceService::class)->types(true),
             'departments' => $this->departments(true),
             'devices' => $this->devices(),
         ]);
@@ -106,10 +107,11 @@ final class EmployeeController extends Controller
         $salary = null;
         if (App::auth()->can('employees.salary')) {
             $salary = Validator::validate($request->all(), [
-                'basic_salary' => 'required|money', 'allowances' => 'nullable|money', 'bonus' => 'nullable|money',
+                'basic_salary' => 'required|money', 'bonus' => 'nullable|money',
                 'commission' => 'nullable|money', 'other_earnings' => 'nullable|money', 'salary_effective_from' => 'nullable|date',
             ]);
             $salary['effective_from'] = $salary['salary_effective_from'] ?? null;
+            $salary['_allowances'] = SalaryService::allowancesFromInput($request->input('allowances'));
         }
         if ($file = $request->file('photo')) {
             $data['photo_path'] = App::get(UploadService::class)->storeImage($file, 'photos');
@@ -151,6 +153,11 @@ final class EmployeeController extends Controller
         switch ($tab) {
             case 'salary':
                 $data['history'] = $canSalary ? App::get(SalaryService::class)->history($employeeId) : [];
+                $latest = App::get(SalaryService::class)->latest($employeeId);
+                $data['latest'] = $latest;
+                $data['lines'] = $latest ? array_column(App::get(SalaryService::class)->allowances((int) $latest['id']), null, 'allowance_type_id') : [];
+                $data['allowanceTypes'] = App::get(\App\Services\AllowanceService::class)->types();
+                $data['departments'] = $this->departments(true);
                 break;
             case 'attendance':
                 $data['grid'] = App::get(\App\Services\AttendanceService::class)->grid($period, ['employee_id' => $employeeId]);
@@ -196,6 +203,7 @@ final class EmployeeController extends Controller
             'employee' => $employee,
             'salary' => null,
             'needsSalary' => App::get(SalaryService::class)->current((int) $employee['id']) === null,
+            'allowanceTypes' => App::get(\App\Services\AllowanceService::class)->types(true),
             'departments' => $this->departments(true),
             'devices' => $this->devices(),
         ]);
@@ -213,13 +221,14 @@ final class EmployeeController extends Controller
         $salary = null;
         if (App::auth()->can('employees.salary') && App::get(SalaryService::class)->current((int) $employee['id']) === null && trim((string) $request->input('basic_salary', '')) !== '') {
             $salary = Validator::validate($request->all(), [
-                'basic_salary' => 'required|money', 'allowances' => 'nullable|money', 'bonus' => 'nullable|money',
+                'basic_salary' => 'required|money', 'bonus' => 'nullable|money',
                 'commission' => 'nullable|money', 'other_earnings' => 'nullable|money', 'salary_effective_from' => 'nullable|date',
             ]);
         }
         $this->employees->update((int) $employee['id'], $data, $this->userId());
         if ($salary !== null) {
-            App::get(SalaryService::class)->change((int) $employee['id'], $salary, $salary['salary_effective_from'] ?: $data['joining_date'], 'Initial salary', $this->userId());
+            App::get(SalaryService::class)->change((int) $employee['id'], $salary, $salary['salary_effective_from'] ?: $data['joining_date'], 'Initial salary', $this->userId(),
+                SalaryService::allowancesFromInput($request->input('allowances')), ['change_type' => 'initial']);
         }
         if (empty($employee['joining_date']) && !empty($data['joining_date'])) {
             App::get(\App\Services\NotifyService::class)->toEmployee((int) $employee['id'], 'Welcome aboard! Your account is fully active',
@@ -241,11 +250,20 @@ final class EmployeeController extends Controller
     {
         $employee = $this->load($id);
         $data = $this->validate($request, [
-            'basic_salary' => 'required|money', 'allowances' => 'nullable|money', 'bonus' => 'nullable|money',
-            'commission' => 'nullable|money', 'other_earnings' => 'nullable|money', 'effective_from' => 'required|date', 'reason' => 'nullable|max:255',
-        ]);
-        App::get(SalaryService::class)->change((int) $employee['id'], $data, $data['effective_from'], $data['reason'], $this->userId());
-        return $this->redirect('/employees/' . $employee['id'] . '?tab=salary', 'Salary updated. Previous salary records are preserved in history.');
+            'basic_salary' => 'required|money', 'bonus' => 'nullable|money', 'commission' => 'nullable|money', 'other_earnings' => 'nullable|money',
+            'effective_from' => 'required|date', 'reason' => 'nullable|max:255',
+            'change_type' => 'required|in:increment,promotion,revision,correction', 'designation' => 'nullable|max:150', 'department_id' => 'nullable|int',
+        ], ['change_type' => 'Type of change']);
+        App::get(SalaryService::class)->change((int) $employee['id'], $data, $data['effective_from'], $data['reason'], $this->userId(),
+            SalaryService::allowancesFromInput($request->input('allowances')),
+            ['change_type' => $data['change_type'], 'designation' => $data['change_type'] === 'promotion' ? $data['designation'] : null,
+             'department_id' => $data['change_type'] === 'promotion' ? $data['department_id'] : null]);
+        $message = match ($data['change_type']) {
+            'promotion' => $employee['full_name'] . ' promoted to ' . $data['designation'] . ' from ' . format_date($data['effective_from']) . '. The employee has been notified.',
+            'increment' => 'Increment saved from ' . format_date($data['effective_from']) . '. The employee has been notified.',
+            default => 'Salary updated from ' . format_date($data['effective_from']) . '. Earlier salary records are kept in history.',
+        };
+        return $this->redirect('/employees/' . $employee['id'] . '?tab=salary', $message);
     }
 
     public function invite(Request $request, string $id): Response

@@ -213,7 +213,7 @@ final class PortalController extends Controller
         $employeeId = $this->employeeId();
         $service = App::get(AllowanceService::class);
         $allowances = $service->activeForEmployee($employeeId);
-        $period = Period::current()->key();
+        $period = $service->defaultPayPeriod(date('Y-m-d'));
         foreach ($allowances as &$a) {
             $a['left'] = null;
             if ((int) $a['requires_receipt'] === 1 && (float) $a['monthly_amount'] > 0) {
@@ -227,13 +227,19 @@ final class PortalController extends Controller
             'allowances' => $allowances,
             'claims' => $claims,
             'receipts' => $service->receiptsFor(array_column($claims, 'id')),
+            'window' => $service->receiptWindow(),
+            'auto' => App::settings()->bool('allowance_claims_auto_approve'),
+            'payPeriod' => $period,
         ]);
     }
 
     public function submitClaim(Request $request): Response
     {
-        App::get(AllowanceService::class)->submitClaim($this->employeeId(), $request->all(), $request->files('receipts'), $this->userId());
-        return $this->redirect('/portal/allowances', 'Claim sent to HR. You will be notified when it is reviewed.');
+        $service = App::get(AllowanceService::class);
+        $claim = $service->claim($service->submitClaim($this->employeeId(), $request->all(), $request->files('receipts'), $this->userId()));
+        return $this->redirect('/portal/allowances', $claim['status'] === 'approved'
+            ? money($claim['approved_amount']) . ' added to your ' . period_label((string) $claim['pay_period']) . ' salary.'
+            : 'Receipts sent to HR. You will be notified when they are reviewed.');
     }
 
     public function cancelClaim(Request $request, string $id): Response

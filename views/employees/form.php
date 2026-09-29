@@ -70,11 +70,12 @@ $select = function (string $name, string $label, array $options, bool $blank = f
         <div class="form-section-title">Salary</div>
         <div class="form-section-desc">Monthly amounts in <?= e(setting('currency', 'PKR')) ?>. Later changes are kept as salary history.</div>
         <div class="form-grid-3">
-            <?php foreach (['basic_salary' => 'Basic salary *', 'allowances' => 'Allowances', 'bonus' => 'Bonus (monthly)', 'commission' => 'Commission (monthly)', 'other_earnings' => 'Other earnings'] as $k => $label): ?>
+            <?php foreach (['basic_salary' => 'Basic salary *', 'bonus' => 'Bonus (monthly)', 'commission' => 'Commission (monthly)', 'other_earnings' => 'Other fixed earnings'] as $k => $label): ?>
                 <div class="field"><label for="<?= $k ?>"><?= e($label) ?></label><div class="input-prefix"><span><?= e(currency_symbol()) ?></span><input type="text" inputmode="decimal" id="<?= $k ?>" name="<?= $k ?>" value="<?= e(old($k, $k === 'basic_salary' ? '' : '0')) ?>" class="<?= has_error($k) ?>"></div><?= error_for($k) ?></div>
             <?php endforeach; ?>
             <?= $field('salary_effective_from', 'Effective from', 'date', ['placeholder' => 'Joining date']) ?>
         </div>
+        <?= \App\Core\View::partial('partials/allowance_rows', ['types' => $allowanceTypes ?? [], 'lines' => []]) ?>
     </div>
     <?php endif; ?>
 
