@@ -44,7 +44,14 @@ $select = function (string $name, string $label, array $options, bool $blank = f
             <?= $select('gender', 'Gender', ['male' => 'Male', 'female' => 'Female', 'other' => 'Other'], true) ?>
             <?= $field('phone', 'Phone', 'tel') ?>
             <?= $field('email', 'Email (payslips are sent here)', 'email') ?>
-            <div class="field"><label for="photo">Profile photo <span class="label-hint">(JPG/PNG/WEBP)</span></label><input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" data-resize="1024" class="<?= has_error('photo') ?>"><?= error_for('photo') ?></div>
+            <?php if (!empty($employee['id']) && !empty($employee['photo_path'])): ?>
+            <div class="field"><label for="photo">Profile photo</label>
+                <div class="photo-current"><img src="<?= e(url('/employees/' . (int) $employee['id'] . '/photo')) ?>" alt="">
+                    <div class="small"><b>Added by the employee</b> — nothing to do here.<br><span class="muted">Only choose a file to replace it:</span>
+                        <input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" data-resize="1024" class="mt-1 <?= has_error('photo') ?>"></div></div><?= error_for('photo') ?></div>
+            <?php else: ?>
+            <div class="field"><label for="photo">Profile photo <span class="label-hint">(optional — the employee adds it in the app)</span></label><input type="file" id="photo" name="photo" accept="image/jpeg,image/png,image/webp" data-resize="1024" class="<?= has_error('photo') ?>"><?= error_for('photo') ?></div>
+            <?php endif; ?>
             <div class="field span-3"><label for="address">Address</label><input type="text" id="address" name="address" value="<?= e($v('address')) ?>" maxlength="500"></div>
             <?= $field('emergency_contact_name', 'Emergency contact name') ?>
             <?= $field('emergency_contact_phone', 'Emergency contact phone', 'tel') ?>

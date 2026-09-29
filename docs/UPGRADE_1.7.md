@@ -31,7 +31,7 @@ Every 15 minutes the system deletes records that are no longer needed:
 
 Never deleted: employees, attendance, leave, payroll, payslips, advances, allowances and the audit log.
 
-Upgrade as usual: upload `crew-hr-1.7.2.zip` to `public_html`, extract and overwrite, then open the site. The
+Upgrade as usual: upload `crew-hr-1.7.3.zip` to `public_html`, extract and overwrite, then open the site. The
 database update runs automatically.
 
 ## 1.7.1 — sign-in closes 3 hours after start
@@ -59,3 +59,16 @@ database update runs automatically.
   Google Chrome (Android) or Safari (iPhone).
 * **Emails:** the footer "This message contains confidential salary information" now appears only on payslip emails.
   All other emails say "This is an automatic message from … HR system. If something is not right, please contact HR."
+
+## 1.7.3 — CNIC front and back, employee photo, employee guide
+* **CNIC:** when the document type is CNIC, the employee (or HR) adds the **front** and the **back** separately. For
+  each side they can **Take photo** with the camera or **Choose photo** from the gallery, and see a preview. Both
+  sides are joined into **one** document (front above back, labelled). A single PDF or scan that already shows both
+  sides still works.
+* **Profile photo:** the HR employee form now shows the photo the employee added in the app ("Added by the employee —
+  nothing to do here"). HR only picks a file to replace it. The employee's photo is used everywhere.
+* **Employee guide — "How to use Crew":** account menu → **How to use Crew** (employees) or **Employee guide (PDF to
+  share)** (HR). It covers installing the app, first sign-in and profile, notifications, daily sign-in / sign-out with
+  the late rules, running late, leave, payslips, allowances and what to do when something does not work.
+  **Download PDF** to share it on WhatsApp or print it. Times and rules are taken from your settings, so the guide
+  always matches the office.

@@ -117,11 +117,7 @@ $detailsFields = function () use ($e, $v, $field, $editable): void { ?>
         <?php endforeach; ?>
         <form method="post" action="<?= e(url('/portal/documents')) ?>" enctype="multipart/form-data" style="margin-top:8px">
             <?= csrf_field() ?>
-            <div class="form-grid">
-                <div class="field"><label for="doc_type">Document type</label><select id="doc_type" name="doc_type"><?php foreach ($docTypes as $k => $l): ?><option value="<?= $k ?>"<?= selected($k, !$p['cnic'] ? 'cnic' : ($p['education'] ? 'other' : 'transcript')) ?>><?= e($l) ?></option><?php endforeach; ?></select></div>
-                <div class="field"><label for="title">Title <span class="label-hint">(optional)</span></label><input id="title" name="title" maxlength="150" placeholder="e.g. CNIC front and back"></div>
-            </div>
-            <div class="field"><label for="document">File <span class="label-hint">(photo or PDF, up to 10 MB — made smaller automatically)</span></label><input type="file" id="document" name="document" accept="application/pdf,image/jpeg,image/png,image/webp" data-resize="1600" required class="<?= has_error('document') ?>"><?= error_for('document') ?></div>
+            <?= \App\Core\View::partial('partials/document_fields', ['docTypes' => $docTypes, 'default' => !$p['cnic'] ? 'cnic' : ($p['education'] ? 'other' : 'transcript'), 'idp' => 'wz']) ?>
             <button class="btn <?= $p['documents'] ? '' : 'btn-primary' ?> btn-block" type="submit"><?= icon('upload', 'icon icon-sm') ?> Upload document</button>
         </form>
         <?= error_for('documents') ?>
@@ -155,10 +151,8 @@ $detailsFields = function () use ($e, $v, $field, $editable): void { ?>
     <?php if (!$documents): ?><div class="card-body muted">No documents.</div><?php endif; ?>
     <form class="card-body" style="border-top:1px solid var(--border)" method="post" action="<?= e(url('/portal/documents')) ?>" enctype="multipart/form-data">
         <?= csrf_field() ?>
-        <div class="form-grid">
-            <div class="field"><label for="doc_type">Add a document</label><select id="doc_type" name="doc_type"><?php foreach ($docTypes as $k => $l): ?><option value="<?= $k ?>"><?= e($l) ?></option><?php endforeach; ?></select></div>
-            <div class="field"><label for="document">File</label><input type="file" id="document" name="document" accept="application/pdf,image/jpeg,image/png,image/webp" data-resize="1600" required></div>
-        </div>
+        <h3 class="mb-2">Add a document</h3>
+        <?= \App\Core\View::partial('partials/document_fields', ['docTypes' => $docTypes, 'default' => 'other', 'idp' => 'add']) ?>
         <button class="btn btn-block" type="submit"><?= icon('upload', 'icon icon-sm') ?> Upload</button>
     </form>
 </div>

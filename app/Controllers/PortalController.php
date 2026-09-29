@@ -310,13 +310,10 @@ final class PortalController extends Controller
 
     public function uploadDocument(Request $request): Response
     {
-        $file = $request->file('document');
-        if ($file === null) {
-            throw \App\Core\ValidationException::withMessage('document', 'Choose a file to upload.');
-        }
         $employee = $this->employee();
         App::get(OnboardingService::class)->assertCanUploadDocuments($employee);
-        App::get(OnboardingService::class)->addDocument((int) $employee['id'], $file, (string) $request->input('doc_type'), $request->input('title'), $this->userId());
+        App::get(OnboardingService::class)->addDocumentFromForm((int) $employee['id'], (string) $request->input('doc_type'), $request->input('title'),
+            fn (string $name) => $request->file($name), $this->userId());
         if ($employee['profile_status'] === 'approved') {
             App::get(\App\Services\NotifyService::class)->toPermission('employees.review', $employee['full_name'] . ' uploaded a new document', null, '/employees/' . $employee['id'] . '?tab=onboarding');
         }

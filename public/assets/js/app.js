@@ -152,6 +152,18 @@
             el.classList.toggle('hidden', !values.split(',').includes(val));
         });
     }
+    // ---- CNIC front / back: preview the chosen photo; camera and gallery replace each other ----
+    document.addEventListener('change', (e) => {
+        if (!e.target.matches('[data-cnic-input]')) return;
+        const side = e.target.closest('[data-cnic-side]');
+        const file = e.target.files && e.target.files[0];
+        side.querySelectorAll('[data-cnic-input]').forEach((other) => { if (other !== e.target) other.value = ''; });
+        const img = side.querySelector('[data-cnic-preview]');
+        if (file && /^image\//.test(file.type)) { img.src = URL.createObjectURL(file); img.hidden = false; } else { img.hidden = true; }
+        side.querySelector('[data-cnic-done]').hidden = !file;
+        side.classList.toggle('done', !!file);
+    });
+
     // ---- Salary form: a Correction starts when the current salary started ----
     document.addEventListener('change', (e) => {
         if (!e.target.matches('select[name="change_type"]')) return;

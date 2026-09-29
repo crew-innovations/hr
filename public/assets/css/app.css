@@ -642,3 +642,31 @@ body.gated .appbar, body.gated .app-main, body.gated .tabbar { visibility: hidde
 .push-gate-icon { display: inline-flex; width: 76px; height: 76px; border-radius: 22px; align-items: center; justify-content: center; background: var(--blue-soft, #eef3ff); }
 .push-gate-icon .icon { width: 36px; height: 36px; color: var(--blue, #2554c7); }
 .push-gate-status { color: var(--red, #c0362c); min-height: 1em; margin: 4px 0 10px; }
+/* CNIC front + back */
+.sr-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.cnic-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 8px; }
+.cnic-side { border: 1px dashed var(--border); border-radius: 12px; padding: 12px; background: var(--surface-2); }
+.cnic-side.done { border-style: solid; border-color: var(--green, #12805c); }
+.cnic-title { font-weight: 600; font-size: 14px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.cnic-done { color: var(--green, #12805c); font-weight: 600; display: inline-flex; gap: 3px; align-items: center; }
+.cnic-preview { display: block; width: 100%; max-height: 160px; object-fit: contain; border-radius: 8px; margin: 8px 0; background: #fff; }
+.cnic-buttons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.cnic-buttons label { position: relative; cursor: pointer; margin: 0; }
+@media (max-width: 520px) { .cnic-sides { grid-template-columns: 1fr; } }
+.photo-current { display: flex; gap: 12px; align-items: flex-start; }
+.photo-current img { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; border: 1px solid var(--border); flex: none; }
+/* Employee guide */
+.guide-head { display: flex; gap: 12px; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; margin-bottom: 12px; }
+.guide-head h1 { margin: 0 0 4px; }
+.guide h2 { font-size: 17px; margin: 22px 0 8px; color: var(--navy, #152a4d); }
+.guide h2:first-of-type { margin-top: 14px; }
+.guide ul, .guide ol { padding-left: 20px; line-height: 1.6; }
+.guide li { margin-bottom: 4px; }
+.g-rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.g-rules div { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface-2); }
+.g-rules b { display: block; font-size: 18px; color: var(--blue, #2554c7); }
+.g-rules span { font-size: 12.5px; color: var(--muted); }
+.g-table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+.g-table th, .g-table td { border: 1px solid var(--border); padding: 8px 10px; text-align: left; vertical-align: top; }
+.g-table th { background: var(--surface-2); }
+.guide-app .guide-head { flex-direction: column; }

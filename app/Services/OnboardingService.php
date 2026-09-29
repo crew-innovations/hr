@@ -265,6 +265,118 @@ $company");
         return $id;
     }
 
+    /**
+     * Saves what the document form sent: for a CNIC the two photos (front/back, each from the
+     * camera or the gallery) or one scan; otherwise one file.
+     *
+     * @param callable(string):?array $file returns the uploaded file of a form field (or null)
+     */
+    public function addDocumentFromForm(int $employeeId, string $type, ?string $title, callable $file, ?int $userId): int
+    {
+        if ($type === 'cnic') {
+            $front = $file('cnic_front') ?? $file('cnic_front_file');
+            $back = $file('cnic_back') ?? $file('cnic_back_file');
+            if ($front !== null || $back !== null) {
+                return $this->addCnic($employeeId, $front, $back, $userId);
+            }
+            $scan = $file('cnic_scan') ?? $file('document');
+            if ($scan === null) {
+                throw ValidationException::withMessage('cnic', 'Add a photo of the front and the back of the CNIC.');
+            }
+            return $this->addDocument($employeeId, $scan, 'cnic', $title ?: 'CNIC', $userId);
+        }
+        $document = $file('document');
+        if ($document === null) {
+            throw ValidationException::withMessage('document', 'Choose a file to upload.');
+        }
+        return $this->addDocument($employeeId, $document, $type, $title, $userId);
+    }
+
+    /**
+     * CNIC front and back (two photos, taken with the camera or chosen from the phone) are joined
+     * into ONE image, front on top and back below, and stored as a single CNIC document.
+     *
+     * @param array<string,mixed> $front
+     * @param array<string,mixed> $back
+     */
+    public function addCnic(int $employeeId, ?array $front, ?array $back, ?int $userId): int
+    {
+        if ($front === null || $back === null) {
+            throw ValidationException::withMessage('cnic', 'Add a photo of both sides of the CNIC (front and back).');
+        }
+        if (!function_exists('imagecreatefromstring') || !function_exists('imagejpeg')) {
+            throw ValidationException::withMessage('cnic', 'This server cannot join photos. Upload one PDF or photo that shows both sides instead.');
+        }
+        $compressor = App::get(FileCompressor::class);
+        $images = [];
+        foreach (['front' => $front, 'back' => $back] as $side => $file) {
+            if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || (int) $file['size'] > 10 * 1024 * 1024) {
+                throw ValidationException::withMessage('cnic', 'The ' . $side . ' photo could not be uploaded (max 10 MB). Please try again.');
+            }
+            if (PHP_SAPI !== 'cli' && !is_uploaded_file($file['tmp_name'])) {
+                throw ValidationException::withMessage('cnic', 'Invalid upload.');
+            }
+            $mime = (string) (new \finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']);
+            if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
+                throw ValidationException::withMessage('cnic', 'The ' . $side . ' of the CNIC must be a photo (JPG, PNG or WEBP).');
+            }
+            $compressor->image($file['tmp_name'], $mime, FileCompressor::DOCUMENT_MAX_PX, FileCompressor::DOCUMENT_QUALITY); // turns it upright, makes it smaller
+            $img = @imagecreatefromstring((string) file_get_contents($file['tmp_name']));
+            if ($img === false) {
+                throw ValidationException::withMessage('cnic', 'The ' . $side . ' photo could not be read. Please take it again.');
+            }
+            $images[$side] = $img;
+        }
+
+        // same width for both sides, a labelled strip above each
+        $width = min(1400, max(imagesx($images['front']), imagesx($images['back'])));
+        $label = 30;
+        $gap = 16;
+        $parts = [];
+        $height = 0;
+        foreach ($images as $side => $img) {
+            $h = (int) round(imagesy($img) * $width / imagesx($img));
+            $parts[$side] = [$img, $h];
+            $height += $label + $h;
+        }
+        $height += $gap;
+        $canvas = imagecreatetruecolor($width, $height);
+        imagefill($canvas, 0, 0, imagecolorallocate($canvas, 255, 255, 255));
+        $ink = imagecolorallocate($canvas, 21, 42, 77);
+        $y = 0;
+        foreach ($parts as $side => [$img, $h]) {
+            imagestring($canvas, 5, 8, $y + 8, 'CNIC - ' . strtoupper($side), $ink);
+            imagecopyresampled($canvas, $img, 0, $y + $label, 0, 0, $width, $h, imagesx($img), imagesy($img));
+            $y += $label + $h + $gap;
+        }
+        $dir = storage_path('uploads/documents/' . $employeeId);
+        if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
+            throw new \RuntimeException('Document directory is not writable.');
+        }
+        $name = bin2hex(random_bytes(16)) . '.jpg';
+        if (!imagejpeg($canvas, "$dir/$name", 78)) {
+            throw new \RuntimeException('Unable to store the document.');
+        }
+        foreach ([$front, $back] as $file) {
+            @unlink($file['tmp_name']);
+        }
+        @chmod("$dir/$name", 0640);
+        clearstatcache(true, "$dir/$name");
+        $id = App::db()->insert('employee_documents', [
+            'employee_id' => $employeeId,
+            'doc_type' => 'cnic',
+            'title' => 'CNIC front and back',
+            'file_path' => $employeeId . '/' . $name,
+            'original_name' => 'CNIC front and back.jpg',
+            'mime_type' => 'image/jpeg',
+            'file_size' => (int) filesize("$dir/$name"),
+            'stored_gzip' => FileCompressor::GZIP_CHECKED,
+            'uploaded_by' => $userId,
+        ]);
+        App::audit()->log('employee.document_uploaded', 'employee', $employeeId, 'CNIC (front and back) uploaded', null, null, $userId);
+        return $id;
+    }
+
     public function deleteDocument(int $documentId, int $employeeId, ?int $userId): void
     {
         $doc = App::db()->fetch('SELECT * FROM employee_documents WHERE id = :id AND employee_id = :e AND deleted_at IS NULL', ['id' => $documentId, 'e' => $employeeId]);

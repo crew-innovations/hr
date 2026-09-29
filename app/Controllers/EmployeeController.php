@@ -305,11 +305,8 @@ final class EmployeeController extends Controller
     public function uploadDocument(Request $request, string $id): Response
     {
         $employee = $this->load($id);
-        $file = $request->file('document');
-        if ($file === null) {
-            throw \App\Core\ValidationException::withMessage('document', 'Choose a file to upload.');
-        }
-        App::get(OnboardingService::class)->addDocument((int) $employee['id'], $file, (string) $request->input('doc_type'), $request->input('title'), $this->userId());
+        App::get(OnboardingService::class)->addDocumentFromForm((int) $employee['id'], (string) $request->input('doc_type'), $request->input('title'),
+            fn (string $name) => $request->file($name), $this->userId());
         return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', 'Document uploaded.');
     }
 

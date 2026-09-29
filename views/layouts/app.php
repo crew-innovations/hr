@@ -147,6 +147,7 @@ foreach ($nav as $item) {
                         <div class="dropdown-head"><?= e($user['email'] ?? '') ?></div>
                         <a href="<?= e(url('/profile')) ?>"><?= icon('user', 'icon icon-sm') ?> My account</a>
                         <button type="button" data-push-enable data-push-test><?= icon('bell', 'icon icon-sm') ?> Phone notifications (turn on / test)</button>
+                        <a href="<?= e(url('/guide')) ?>"><?= icon('info', 'icon icon-sm') ?> Employee guide (PDF to share)</a>
                         <?php if (can('settings.manage')): ?><a href="<?= e(url('/settings')) ?>"><?= icon('settings', 'icon icon-sm') ?> Settings</a><?php endif; ?>
                         <div class="divider"></div>
                         <form method="post" action="<?= e(url('/logout')) ?>"><?= csrf_field() ?><button type="submit"><?= icon('logout', 'icon icon-sm') ?> Sign out</button></form>

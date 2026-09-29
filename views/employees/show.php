@@ -129,11 +129,10 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
         </tbody></table>
         <?php endif; ?>
         <?php if (can('employees.review')): ?>
-        <form class="card-body" style="border-top:1px solid var(--border);display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end" method="post" action="<?= e(url($base . '/documents')) ?>" enctype="multipart/form-data">
+        <form class="card-body doc-upload-hr" style="border-top:1px solid var(--border)" method="post" action="<?= e(url($base . '/documents')) ?>" enctype="multipart/form-data">
             <?= csrf_field() ?>
-            <div><label for="doc_type">Type</label><select id="doc_type" name="doc_type"><?php foreach ($docTypes as $k => $l): ?><option value="<?= $k ?>"><?= e($l) ?></option><?php endforeach; ?></select></div>
-            <div><label for="doc_title">Title</label><input id="doc_title" name="title" maxlength="150"></div>
-            <div style="flex:1;min-width:220px"><label for="document">File (PDF/JPG/PNG, 5 MB)</label><input type="file" id="document" name="document" required></div>
+            <h3 class="mb-2">Add a document</h3>
+            <?= \App\Core\View::partial('partials/document_fields', ['docTypes' => $docTypes, 'default' => 'other', 'idp' => 'hr']) ?>
             <button class="btn" type="submit"><?= icon('upload', 'icon icon-sm') ?> Upload</button>
         </form>
         <?php endif; ?>
