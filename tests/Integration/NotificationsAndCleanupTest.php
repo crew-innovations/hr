@@ -179,4 +179,28 @@ final class NotificationsAndCleanupTest extends DatabaseTestCase
         $this->assertSame(0, $this->rows('SELECT COUNT(*) FROM login_attempts'));
         $this->assertSame(['pending'], $this->db->fetchColumn('SELECT status FROM email_logs'), 'unsent emails are never deleted');
     }
+
+    public function testTestButtonSendsNowAndReportsWhatThePushServiceSaid(): void
+    {
+        [, $user] = $this->employeeWithLogin();
+        $push = App::get(PushService::class);
+        $this->assertSame([], $push->sendTestNow($user), 'no device yet');
+        [, , $sub] = $this->browser();
+        $push->subscribe($user, $sub, 'Mozilla/5.0 (Linux; Android 14; Pixel 7) Chrome/141.0 Mobile Safari/537.36');
+        $ok = $push->sendTestNow($user, fn () => 201);
+        $this->assertSame([['device' => 'Android (Google push)', 'ok' => true, 'status' => 201, 'answer' => '']], $ok);
+        $this->assertSame(0, $this->rows("SELECT COUNT(*) FROM push_messages"), 'the test is sent directly, not queued');
+        $gone = $push->sendTestNow($user, fn () => 410);
+        $this->assertFalse($gone[0]['ok']);
+        $this->assertFalse($push->isSubscribed($user), 'an expired registration is removed');
+    }
+
+    public function testOnlyPayslipEmailsCarryTheSalaryNote(): void
+    {
+        $mail = App::get(\App\Services\MailService::class);
+        $html = new \ReflectionMethod($mail, 'htmlBody');
+        $this->assertStringNotContainsString('salary', $html->invoke($mail, 'You were marked absent.', false));
+        $this->assertStringContainsString('automatic message', $html->invoke($mail, 'You were marked absent.', false));
+        $this->assertStringContainsString('confidential salary information', $html->invoke($mail, 'Your payslip is attached.', true));
+    }
 }

@@ -7,7 +7,6 @@ namespace App\Controllers;
 use App\Core\App;
 use App\Core\Request;
 use App\Core\Response;
-use App\Services\NotifyService;
 use App\Services\PushService;
 
 /** Registers phones / browsers for push notifications. */
@@ -28,10 +27,18 @@ final class PushController extends Controller
 
     public function test(Request $request): Response
     {
-        if (!App::get(PushService::class)->isSubscribed((int) $this->userId())) {
-            return $this->json(['ok' => false, 'message' => 'Notifications are not turned on on this device yet.'], 409);
+        $results = App::get(PushService::class)->sendTestNow((int) $this->userId());
+        if ($results === []) {
+            return $this->json(['ok' => false, 'message' => 'No phone or browser is registered for your account yet. Press "Turn on notifications" and choose Allow first.'], 409);
         }
-        App::get(NotifyService::class)->toUser((int) $this->userId(), 'Notifications are working', 'You will get alerts like this on this device.', '/notifications');
-        return $this->json(['ok' => true, 'message' => 'Test notification sent. It should appear within a few seconds.']);
+        $lines = [];
+        foreach ($results as $r) {
+            $lines[] = $r['device'] . ': ' . ($r['ok'] ? 'sent ✓'
+                : (in_array($r['status'], [404, 410], true) ? 'this registration has expired and was removed — press "Turn on notifications" again'
+                : 'failed (' . ($r['status'] ?: 'no connection') . ($r['answer'] !== '' ? ' — ' . $r['answer'] : '') . ')'));
+        }
+        $ok = (bool) array_filter($results, fn ($r) => $r['ok']);
+        return $this->json(['ok' => $ok, 'message' => ($ok ? "Test sent. It should appear within a few seconds.\n\n" : "The test could not be delivered.\n\n") . implode("\n", $lines)
+            . ($ok ? "\n\nNothing on the phone? Check that notifications for Crew / Chrome are allowed and Do Not Disturb or battery saver is off." : '')], $ok ? 200 : 502);
     }
 }

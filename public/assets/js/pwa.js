@@ -110,11 +110,15 @@
         })]);
     }
     // registers this device with the server (re-subscribes if the server key changed)
-    function subscribe() {
+    // fresh = true (button pressed): replace this device's registration, in case the old one expired
+    function subscribe(fresh) {
         var key = keyBytes(pushKey);
         return swReady().then(function (reg) {
             return reg.pushManager.getSubscription().then(function (sub) {
-                if (sub && !sameKey(sub.options && sub.options.applicationServerKey, key)) return sub.unsubscribe().then(function () { return null; });
+                if (sub && (fresh || !sameKey(sub.options && sub.options.applicationServerKey, key))) {
+                    var old = sub.endpoint;
+                    return sub.unsubscribe().then(function () { return post('/unsubscribe', { endpoint: old }).catch(function () {}); }).then(function () { return null; });
+                }
                 return sub;
             }).then(function (sub) {
                 return sub || reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
@@ -127,7 +131,7 @@
         if (!pushSupported) return Promise.reject(new Error('unsupported'));
         return Promise.resolve(Notification.requestPermission()).then(function (p) {
             if (p !== 'granted') throw new Error(p === 'denied' ? 'denied' : 'dismissed');
-            return subscribe();
+            return subscribe(true);
         });
     }
     function pushHelp(which) {

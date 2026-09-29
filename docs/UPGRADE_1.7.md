@@ -31,7 +31,7 @@ Every 15 minutes the system deletes records that are no longer needed:
 
 Never deleted: employees, attendance, leave, payroll, payslips, advances, allowances and the audit log.
 
-Upgrade as usual: upload `crew-hr-1.7.1.zip` to `public_html`, extract and overwrite, then open the site. The
+Upgrade as usual: upload `crew-hr-1.7.2.zip` to `public_html`, extract and overwrite, then open the site. The
 database update runs automatically.
 
 ## 1.7.1 — sign-in closes 3 hours after start
@@ -46,3 +46,16 @@ database update runs automatically.
   until work end).
 * Fixed: an employee marked absent automatically got a second, older "Marked absent" notice on top of the new absence
   alert.
+
+## 1.7.2 — push test shows the real result; email footer
+* **Test notifications** (account menu, or **Settings → Employee portal → Phone notifications → Turn on & send a
+  test to me**) now sends straight away and shows what Google / Apple answered for each registered device, e.g.
+  "Android (Google push): sent ✓", or the exact reason it failed.
+* Pressing **Turn on notifications** always creates a fresh registration for the device, which fixes phones whose
+  earlier registration had expired.
+* **Settings → Employee portal** has a **Phone notifications** panel: server checks, how many devices are
+  registered, and the last notifications with Delivered / Failed and the reason.
+* If a phone's browser uses a notification service Crew does not support, the message names it and says to use
+  Google Chrome (Android) or Safari (iPhone).
+* **Emails:** the footer "This message contains confidential salary information" now appears only on payslip emails.
+  All other emails say "This is an automatic message from … HR system. If something is not right, please contact HR."

@@ -60,6 +60,7 @@ final class SettingsController extends Controller
             'currentIp' => $request->ip(),
             'proxy' => $request->proxyDiagnostics(),
             'behindProxy' => $request->proxyDiagnostics()['warning'],
+            'pushStatus' => $group === 'portal' ? App::get(\App\Services\PushService::class)->status() : null,
             'currentAllowed' => $group === 'sign_in' ? App::get(\App\Services\WebAttendanceService::class)->ipAllowed($request->ip()) : false,
             'otherNetworks' => $group === 'sign_in' ? App::get(\App\Services\WebAttendanceService::class)->otherNetworks() : [],
             'resolvedHosts' => $group === 'sign_in' ? $this->resolvedHosts() : [],

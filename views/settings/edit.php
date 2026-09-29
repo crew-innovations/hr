@@ -107,6 +107,25 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
         <div class="form-actions"><button class="btn btn-primary" type="submit">Save settings</button></div>
     </form>
 </div>
+<?php if ($group === 'portal' && $pushStatus): ?>
+<div class="card mt-3" id="push-status">
+    <div class="card-head"><div><h2><?= icon('bell', 'icon') ?> Phone notifications</h2><p class="small muted"><?= (int) $pushStatus['devices'] ?> device(s) of <?= (int) $pushStatus['users'] ?> user(s) can receive notifications.</p></div>
+        <button class="btn btn-sm btn-primary" type="button" data-push-enable data-push-test><?= icon('send', 'icon icon-sm') ?> Turn on &amp; send a test to me</button></div>
+    <div class="card-body">
+        <div class="push-checks"><?php foreach ($pushStatus['checks'] as $label => $ok): ?><span class="badge badge-<?= $ok ? 'green' : 'red' ?>"><?= $ok ? '✓' : '✗' ?> <?= e($label) ?></span> <?php endforeach; ?></div>
+        <?php if ($pushStatus['recent']): ?>
+        <div class="table-wrap mt-2"><table class="table table-compact">
+            <thead><tr><th>Sent</th><th>To</th><th>Notification</th><th>Result</th></tr></thead>
+            <tbody><?php foreach ($pushStatus['recent'] as $m): ?>
+                <tr><td class="nowrap small"><?= e(format_datetime($m['created_at'])) ?></td><td class="small"><?= e($m['name']) ?></td><td class="small"><?= e($m['title']) ?></td>
+                    <td class="small"><?= $m['status'] === 'sent' ? '<span class="badge badge-green">Delivered</span>' : ($m['status'] === 'pending' ? '<span class="badge badge-amber">Waiting</span>' : '<span class="badge badge-red">Failed</span>') ?><?php if ($m['error']): ?><div class="muted"><?= e($m['error']) ?></div><?php endif; ?></td></tr>
+            <?php endforeach; ?></tbody>
+        </table></div>
+        <?php else: ?><p class="small muted mt-2">No notifications sent to phones yet.</p><?php endif; ?>
+        <p class="small muted mt-2">The test is sent straight away and shows what Google / Apple answered. "Delivered" means the phone's push service accepted it; if it still does not appear, notifications for Crew (or Chrome) are turned off on that phone, or battery saver / Do Not Disturb is on.</p>
+    </div>
+</div>
+<?php endif; ?>
 <?php if ($group === 'integrations'): ?>
 <form class="card mt-3" method="post" action="<?= e(url('/settings/test-slack')) ?>">
     <?= csrf_field() ?>

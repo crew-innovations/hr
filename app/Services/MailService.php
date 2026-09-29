@@ -69,7 +69,7 @@ class MailService
             $mail->addAddress($toEmail, (string) $toName);
             $mail->Subject = $subject;
             $mail->isHTML(true);
-            $mail->Body = $this->htmlBody($body);
+            $mail->Body = $this->htmlBody($body, $attachments !== []);
             $mail->AltBody = $body;
             foreach ($attachments as $attachment) {
                 if (!is_file($attachment['path'])) {
@@ -83,16 +83,20 @@ class MailService
         }
     }
 
-    private function htmlBody(string $text): string
+    /** @param bool $confidential payslip emails (with a PDF) get the confidentiality note, others a plain one */
+    private function htmlBody(string $text, bool $confidential = false): string
     {
         $company = e((string) App::settings()->get('company_name', ''));
+        $footer = $confidential
+            ? 'This message contains confidential salary information intended only for the named recipient.'
+            : 'This is an automatic message from ' . ($company !== '' ? $company : 'the') . ' HR system. If something is not right, please contact HR.';
         $paragraphs = array_map(fn ($p) => '<p style="margin:0 0 14px">' . nl2br(e(trim($p))) . '</p>', preg_split("/\n\s*\n/", trim($text)) ?: []);
         return '<!doctype html><html><body style="margin:0;background:#f4f6fa;padding:24px 12px;font-family:Arial,Helvetica,sans-serif;color:#1f2a44;font-size:14px;line-height:1.55">'
             . '<table role="presentation" width="100%" style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e3e7ef;border-radius:8px">'
             . '<tr><td style="height:4px;background:#2553c7;border-radius:8px 8px 0 0"></td></tr>'
             . '<tr><td style="padding:24px 28px 10px;font-weight:bold;font-size:16px;color:#152a4d">' . $company . '</td></tr>'
             . '<tr><td style="padding:6px 28px 18px">' . implode('', $paragraphs) . '</td></tr>'
-            . '<tr><td style="padding:14px 28px;border-top:1px solid #e3e7ef;color:#8a93a6;font-size:12px">This message contains confidential salary information intended only for the named recipient.</td></tr>'
+            . '<tr><td style="padding:14px 28px;border-top:1px solid #e3e7ef;color:#8a93a6;font-size:12px">' . $footer . '</td></tr>'
             . '</table></body></html>';
     }
 

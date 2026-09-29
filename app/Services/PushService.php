@@ -50,7 +50,7 @@ class PushService
             $allowed = $allowed || preg_match($pattern, $host) === 1;
         }
         if (!str_starts_with($endpoint, 'https://') || strlen($endpoint) > 1000 || !$allowed) {
-            throw ValidationException::withMessage('endpoint', 'This browser\'s notification service is not supported.');
+            throw ValidationException::withMessage('endpoint', 'This browser\'s notification service (' . ($host ?: 'unknown') . ') is not supported. Please install and open Crew with Google Chrome (Android) or Safari (iPhone).');
         }
         try {
             if (strlen(WebPush::unb64($p256dh)) !== 65 || strlen(WebPush::unb64($auth)) !== 16) {
@@ -158,7 +158,7 @@ class PushService
                 } elseif (in_array($status, [404, 410], true)) {
                     $db->delete('push_subscriptions', ['id' => $sub['id']]); // the phone unsubscribed / app removed
                 } else {
-                    $error ??= 'Push service answered ' . $status;
+                    $error ??= 'Push service answered ' . $status . ($this->lastAnswer !== '' ? ': ' . $this->lastAnswer : '');
                     $db->query('UPDATE push_subscriptions SET failures = failures + 1 WHERE id = :id', ['id' => $sub['id']]);
                 }
             }
@@ -175,6 +175,80 @@ class PushService
         return $delivered;
     }
 
+    /** @var string last answer of the push service (for the diagnostics) */
+    private string $lastAnswer = '';
+
+    /**
+     * Sends a test straight away to every device of the user and reports what each push service answered.
+     *
+     * @return list<array{device:string,ok:bool,status:int,answer:string}>
+     */
+    public function sendTestNow(int $userId, ?callable $transport = null): array
+    {
+        $payload = json_encode(['title' => 'Notifications are working', 'body' => 'You will get alerts like this on this device.', 'url' => url('/notifications'), 'tag' => 'crew-test'], JSON_UNESCAPED_SLASHES);
+        $publicKey = $this->publicKey();
+        $privateKey = (string) App::settings()->get('vapid_private_key');
+        $subject = 'mailto:' . (setting('mail_from_address') ?: 'hr@crewinnovations.tech');
+        $transport ??= fn (string $endpoint, array $headers, string $body): int => $this->post($endpoint, $headers, $body);
+        $results = [];
+        foreach (App::db()->fetchAll('SELECT * FROM push_subscriptions WHERE user_id = :u ORDER BY id DESC', ['u' => $userId]) as $sub) {
+            $this->lastAnswer = '';
+            try {
+                $status = $transport($sub['endpoint'], [
+                    'Authorization: ' . WebPush::vapidAuthorization($sub['endpoint'], $privateKey, $publicKey, $subject),
+                    'Content-Encoding: aes128gcm', 'Content-Type: application/octet-stream', 'TTL: 3600', 'Urgency: high',
+                ], WebPush::encrypt((string) $payload, $sub['p256dh'], $sub['auth']));
+            } catch (\Throwable $e) {
+                $status = 0;
+                $this->lastAnswer = $e->getMessage();
+            }
+            $ok = $status >= 200 && $status < 300;
+            if ($ok) {
+                App::db()->update('push_subscriptions', ['failures' => 0, 'last_success_at' => date('Y-m-d H:i:s')], ['id' => $sub['id']]);
+            } elseif (in_array($status, [404, 410], true)) {
+                App::db()->delete('push_subscriptions', ['id' => $sub['id']]);
+            }
+            $results[] = ['device' => self::deviceName((string) $sub['user_agent'], (string) $sub['endpoint']), 'ok' => $ok, 'status' => $status, 'answer' => $this->lastAnswer];
+        }
+        return $results;
+    }
+
+    /** "Android · Chrome"-style label for a subscription. */
+    public static function deviceName(string $userAgent, string $endpoint): string
+    {
+        $os = match (true) {
+            str_contains($userAgent, 'Android') => 'Android',
+            (bool) preg_match('/iPhone|iPad/', $userAgent) => 'iPhone',
+            str_contains($userAgent, 'Windows') => 'Windows',
+            str_contains($userAgent, 'Mac OS') => 'Mac',
+            default => 'Device',
+        };
+        $service = match (true) {
+            str_contains($endpoint, 'googleapis.com') => 'Google',
+            str_contains($endpoint, 'apple.com') => 'Apple',
+            str_contains($endpoint, 'mozilla.com') => 'Firefox',
+            str_contains($endpoint, 'windows.com') => 'Microsoft',
+            default => 'other',
+        };
+        return "$os ($service push)";
+    }
+
+    /** @return array{checks:array<string,bool>,devices:int,users:int,recent:list<array<string,mixed>>} for the settings page */
+    public function status(): array
+    {
+        $checks = [
+            'OpenSSL with P-256 keys' => function_exists('openssl_pkey_derive') && defined('OPENSSL_KEYTYPE_EC'),
+            'cURL (to reach the push services)' => function_exists('curl_init'),
+            'Push keys created' => (string) App::settings()->get('vapid_public_key', '') !== '',
+        ];
+        return [
+            'checks' => $checks,
+            'devices' => (int) App::db()->fetchValue('SELECT COUNT(*) FROM push_subscriptions'),
+            'users' => (int) App::db()->fetchValue('SELECT COUNT(DISTINCT user_id) FROM push_subscriptions'),
+            'recent' => App::db()->fetchAll('SELECT m.*, u.name FROM push_messages m JOIN users u ON u.id = m.user_id ORDER BY m.id DESC LIMIT 8'),
+        ];
+    }
+
     private function post(string $endpoint, array $headers, string $body): int
     {
         $ch = curl_init($endpoint);
@@ -188,8 +262,9 @@ class PushService
             CURLOPT_FOLLOWLOCATION => false,
             CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
         ]);
-        curl_exec($ch);
+        $answer = curl_exec($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $this->lastAnswer = $status === 0 ? 'no connection: ' . curl_error($ch) : trim(mb_substr((string) $answer, 0, 200));
         curl_close($ch);
         return $status;
     }
