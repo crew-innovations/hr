@@ -9,8 +9,9 @@
     h2 { font-size: 12.5pt; color: #152a4d; margin: 16px 0 6px; page-break-after: avoid; }
     ul, ol { margin: 4px 0 6px 18px; padding: 0; }
     li { margin-bottom: 3px; }
-    .g-rules { width: 100%; margin: 6px 0 8px; }
-    .g-rules div { display: inline-block; width: 23%; margin-right: 1.5%; border: 1px solid #d9dfeb; border-radius: 6px; padding: 6px 8px; vertical-align: top; }
+    .g-rules { width: 100%; margin: 6px 0 8px; display: table; table-layout: fixed; border-spacing: 6px 0; }
+    .g-rules div { display: table-cell; border: 1px solid #d9dfeb; border-radius: 6px; padding: 6px 8px; vertical-align: top; }
+    .g-note { margin: 6px 0 0; font-size: 9.5pt; }
     .g-rules b { display: block; font-size: 13pt; color: #2553c7; }
     .g-rules span { font-size: 8.5pt; color: #5b6478; }
     .g-table { width: 100%; border-collapse: collapse; margin: 6px 0 4px; font-size: 9.5pt; page-break-inside: avoid; }
