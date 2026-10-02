@@ -59,6 +59,10 @@ class Scheduler
             'selfie_cleanup' => ['interval' => 900, 'web' => true, 'run' => function (): string {
                 return App::get(WebAttendanceService::class)->pruneSelfies() . ' photo(s) deleted';
             }],
+            'signout_check' => ['interval' => 60, 'web' => true, 'run' => function (): string {
+                ['reminded' => $r, 'marked' => $m] = App::get(WebAttendanceService::class)->checkMissingSignOuts();
+                return "$r reminder(s), $m day(s) marked for no sign-out";
+            }],
             'auto_absent' => ['interval' => 900, 'web' => true, 'run' => function (): string {
                 $n = App::get(WebAttendanceService::class)->markAbsentees();
                 return "$n absence(s) marked";

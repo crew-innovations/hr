@@ -49,3 +49,20 @@ database update runs automatically.
   profile and set the joining date.
 
 Upgrade: upload `crew-hr-1.8.1.zip` to `public_html`, extract and overwrite. No database change.
+
+## 1.8.2 — Leaving without signing out
+
+* **15 minutes after the office closes** (e.g. 05:15 PM when it closes at 05:00 PM), employees who signed in but not
+  out get a **"Please sign out"** notification on the phone.
+* **Still not signed out 60 minutes after closing** (06:00 PM):
+  * an on-time (**Present**) day becomes **Half Day Absent**;
+  * a **late** day (Half Day Absent, or a paid half day from a late notice) becomes **Absent** (full day).
+  The employee gets a notification and email; HR gets a notification (and an email when the day becomes Absent).
+* If the employee was really still in the office (overtime) and signs out from the office later that day, the day
+  goes back to what it was. HR can always correct a day under Attendance.
+* Settings → **Attendance sign-in**: *Remind employees to sign out this many minutes after office end* (15) and
+  *No sign-out this many minutes after office end counts against the day* (60). 0 switches either off.
+* The employee guide explains the rule.
+
+Upgrade: upload `crew-hr-1.8.2.zip` to `public_html`, extract and overwrite, then open the site once (the database
+update runs automatically).

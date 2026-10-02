@@ -37,6 +37,7 @@ $where = $g['location'] && !$g['wifi'] ? 'inside the office (within ' . (int) $g
     <?php if ($g['face']): ?><li>The camera opens: look straight at it in good light, then <b>turn your head</b> when asked. No glasses or mask.</li><?php endif; ?>
     <li>You see <b>Present</b> (or late) straight away.</li>
     <li>Before leaving (after <?= e($g['end']) ?>), open Crew and tap <b>Sign out</b> the same way.</li>
+    <?php if (!empty($g['no_signout_by'])): ?><li><b>Always sign out.</b><?= $g['remind_after'] ? ' If you forget, Crew reminds you ' . (int) $g['remind_after'] . ' minutes after the office closes.' : '' ?> Not signed out by <b><?= e($g['no_signout_by']) ?></b>: a Present day becomes <b>Half Day Absent</b>, and a late day becomes <b>Absent</b>. If you are still in the office, signing out later that day puts it back.</li><?php endif; ?>
 </ol>
 <table class="g-table">
     <thead><tr><th>You sign in</th><th>Your attendance</th></tr></thead>

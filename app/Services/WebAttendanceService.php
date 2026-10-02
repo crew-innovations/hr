@@ -474,6 +474,14 @@ class WebAttendanceService
             $worked = max(0, intdiv($now->getTimestamp() - strtotime($date . ' ' . $record['check_in']), 60));
             $extra = ['check_out' => $time, 'worked_minutes' => $worked];
             $status = $record['status'];
+            $leaveTypeId = $record['leave_type_id'] ? (int) $record['leave_type_id'] : null;
+            // signed out from the office after the "no sign-out" deadline: they were there, the day goes back
+            if (!empty($record['missing_signout_at']) && !empty($record['status_before_missing_signout'])) {
+                $status = $record['status_before_missing_signout'];
+                $leaveTypeId = $record['leave_type_before_missing_signout'] ? (int) $record['leave_type_before_missing_signout'] : null;
+                $extra['remarks'] = trim(($record['remarks'] ? $record['remarks'] . ' · ' : '') . 'Signed out late at ' . $now->format('h:i A') . ' (restored)');
+                App::db()->update('attendance_records', ['missing_signout_at' => null, 'status_before_missing_signout' => null, 'leave_type_before_missing_signout' => null], ['id' => $record['id']]);
+            }
             // leaving before the office ends without HR's approval: a Present day becomes Half Day Absent
             $allowedFrom = $this->signOutAllowedFrom($employeeId, $date);
             $early = $now < $allowedFrom && $record['status'] === AttendanceStatus::PRESENT;
@@ -481,7 +489,7 @@ class WebAttendanceService
                 $status = AttendanceStatus::HALF_DAY_ABSENT;
                 $extra['remarks'] = trim(($record['remarks'] ? $record['remarks'] . ' · ' : '') . 'Left early at ' . $now->format('h:i A') . ' without approval (was: present)');
             }
-            $saved = $attendance->mark($employeeId, $date, $status, $record['leave_type_id'] ? (int) $record['leave_type_id'] : null, $extra, $record['source'], $userId);
+            $saved = $attendance->mark($employeeId, $date, $status, $leaveTypeId, $extra, $record['source'], $userId);
             $this->logPunch($employeeId, 'out', $now, $ip, $userAgent, $selfiePath, $distance, 'accepted', $early ? 'Left early without approval' : null, (int) $saved['id']);
             if ($early) {
                 $mins = intdiv($allowedFrom->getTimestamp() - $now->getTimestamp(), 60);
@@ -660,6 +668,92 @@ class WebAttendanceService
             App::get(NotifyService::class)->toPermission('attendance.edit', 'Face verification failed 3 times: ' . $employee['full_name'],
                 'Check the sign-in photos in the sign-in log. Mark attendance manually if appropriate.', '/attendance/sign-ins?employee_id=' . $employee['id']);
         }
+    }
+
+    /**
+     * Employees who signed in but left without signing out: a "Please sign out" reminder
+     * some minutes after office end, and later the day counts against them
+     * (Present → Half Day Absent; late → Absent). Covers yesterday too in case a run was missed.
+     *
+     * @return array{reminded:int,marked:int}
+     */
+    public function checkMissingSignOuts(?DateTimeImmutable $now = null): array
+    {
+        $now ??= new DateTimeImmutable();
+        $remindAfter = max(0, $this->settings()->int('signout_reminder_minutes', 15));
+        $markAfter = max(0, $this->settings()->int('missing_signout_after_minutes', 60));
+        $done = ['reminded' => 0, 'marked' => 0];
+        if ($remindAfter === 0 && $markAfter === 0) {
+            return $done;
+        }
+        $notify = App::get(NotifyService::class);
+        $today = $now->format('Y-m-d');
+        $rows = App::db()->fetchAll(
+            "SELECT a.*, e.full_name FROM attendance_records a JOIN employees e ON e.id = a.employee_id
+             WHERE a.attendance_date BETWEEN :from AND :to AND a.source = 'web' AND a.check_in IS NOT NULL AND a.check_out IS NULL
+               AND a.missing_signout_at IS NULL AND a.status IN ('present','half_day_absent','half_day_leave') AND e.deleted_at IS NULL",
+            ['from' => $now->modify('-1 day')->format('Y-m-d'), 'to' => $today]
+        );
+        foreach ($rows as $r) {
+            $date = $r['attendance_date'];
+            $end = $this->time($date, 'work_end_time', '18:00');
+            $penalty = $this->missingSignOutStatus($r);
+            $deadline = $markAfter > 0 ? $end->modify("+$markAfter minutes") : null;
+
+            if ($deadline !== null && $now >= $deadline) {
+                $label = $penalty ? AttendanceStatus::meta($penalty)['label'] : null;
+                try {
+                    App::db()->update('attendance_records', [
+                        'missing_signout_at' => $now->format('Y-m-d H:i:s'),
+                        'status_before_missing_signout' => $penalty ? $r['status'] : null,
+                        'leave_type_before_missing_signout' => $penalty ? $r['leave_type_id'] : null,
+                        // this message replaces the general "marked absent" one
+                        'absence_alert_at' => $r['absence_alert_at'] ?? $now->format('Y-m-d H:i:s'),
+                    ], ['id' => $r['id']]);
+                    if ($penalty) {
+                        App::get(AttendanceService::class)->mark((int) $r['employee_id'], $date, $penalty, null, [
+                            'remarks' => trim(($r['remarks'] ? $r['remarks'] . ' · ' : '') . 'No sign-out (was: ' . strtolower(AttendanceStatus::meta($r['status'])['label']) . ')'),
+                        ], 'web', null);
+                    }
+                } catch (BusinessRuleException) {
+                    continue; // payroll month finalized
+                }
+                $day = format_date($date, 'D, d M');
+                if ($penalty) {
+                    $notify->toEmployee((int) $r['employee_id'], 'No sign-out — ' . $day . ' is now ' . $label,
+                        'You signed in at ' . date('h:i A', strtotime($r['check_in'])) . ' but did not sign out by ' . $deadline->format('h:i A') . ', so the day counts as ' . $label . '. If you were still in the office, sign out now from the office or tell HR.',
+                        '/portal/attendance', true);
+                    $notify->toPermission('attendance.edit', $r['full_name'] . ' did not sign out (' . $day . ')',
+                        'Signed in at ' . date('h:i A', strtotime($r['check_in'])) . ', no sign-out by ' . $deadline->format('h:i A') . ' → ' . $label . '.', '/attendance/day?date=' . $date, $penalty === AttendanceStatus::ABSENT);
+                } else {
+                    $notify->toPermission('attendance.edit', $r['full_name'] . ' did not sign out (' . $day . ')',
+                        'Half-day leave day: signed in at ' . date('h:i A', strtotime($r['check_in'])) . ' but no sign-out. Please check.', '/attendance/day?date=' . $date);
+                }
+                $done['marked']++;
+                continue;
+            }
+            if ($remindAfter > 0 && $r['signout_reminder_at'] === null && $date === $today && $now >= $end->modify("+$remindAfter minutes")) {
+                App::db()->update('attendance_records', ['signout_reminder_at' => $now->format('Y-m-d H:i:s')], ['id' => $r['id']]);
+                $notify->toEmployee((int) $r['employee_id'], 'Please sign out',
+                    'The office closed at ' . $end->format('h:i A') . '. Open Crew and tap Sign out.'
+                    . ($deadline && $penalty ? ' Not signed out by ' . $deadline->format('h:i A') . ' → today becomes ' . AttendanceStatus::meta($penalty)['label'] . '.' : ''),
+                    '/portal', false);
+                $done['reminded']++;
+            }
+        }
+        return $done;
+    }
+
+    /** What a day becomes without a sign-out: Present → Half Day Absent; a late day → Absent; null = unchanged. */
+    private function missingSignOutStatus(array $record): ?string
+    {
+        return match (true) {
+            $record['status'] === AttendanceStatus::PRESENT => AttendanceStatus::HALF_DAY_ABSENT,
+            $record['status'] === AttendanceStatus::HALF_DAY_ABSENT => AttendanceStatus::ABSENT,
+            // late with a late notice (paid half day): came late as well
+            $record['status'] === AttendanceStatus::HALF_DAY_LEAVE && str_contains((string) $record['remarks'], 'Late arrival') => AttendanceStatus::ABSENT,
+            default => null,
+        };
     }
 
     /**

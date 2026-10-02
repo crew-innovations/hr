@@ -36,6 +36,9 @@ final class HelpController extends Controller
             'closes' => $closes?->format('h:i A'),
             'end' => $fmt(\App\Services\WorkHours::end($weekday)),
             'saturday' => \App\Services\WorkHours::saturdayLabel(),
+            'remind_after' => max(0, $s->int('signout_reminder_minutes', 15)),
+            'no_signout_by' => ($m = max(0, $s->int('missing_signout_after_minutes', 60))) > 0
+                ? $fmt(date('H:i', strtotime('2000-01-01 ' . \App\Services\WorkHours::end($weekday) . " +$m minutes"))) : null,
             'paid_leave' => rtrim(rtrim((string) $s->get('monthly_paid_leave', '2'), '0'), '.'),
             'casual' => $casual['name'] ?? 'Casual Leave',
             'casual_hours' => (int) ($casual['min_notice_hours'] ?? 12),

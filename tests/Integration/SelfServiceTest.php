@@ -328,4 +328,52 @@ final class SelfServiceTest extends DatabaseTestCase
         App::settings()->set('saturday_hours_enabled', '0');
         $this->assertSame('18:00', \App\Services\WorkHours::end($sat));
     }
+
+    // ------------------------------------------------------------------ no sign-out (v1.8.2)
+    public function testNoSignOutRemindsThenCountsAgainstTheDay(): void
+    {
+        $this->createAdmin();
+        App::settings()->set('work_end_time', '17:00');
+        App::settings()->set('signout_reminder_minutes', '15');
+        App::settings()->set('missing_signout_after_minutes', '60');
+        $svc = App::get(WebAttendanceService::class);
+        $d = '2026-09-28';
+        $onTime = $this->enrolledEmployee('On Time Forgot');
+        $late = $this->enrolledEmployee('Late Forgot');
+        $notified = $this->enrolledEmployee('Notified Late Forgot');
+        $good = $this->enrolledEmployee('Signed Out');
+        $this->punch($onTime, "$d 09:00:00");
+        $this->punch($late, "$d 09:40:00");
+        App::get(LeaveRequestService::class)->createLateNotice($notified, ['date' => $d, 'expected_arrival' => '10:30', 'reason' => 'Traffic'], null, null, new DateTimeImmutable("$d 07:00:00"));
+        $this->assertSame('half_day_leave', $this->punch($notified, "$d 10:20:00")['status']);
+        $this->punch($good, "$d 09:00:00");
+        $this->punch($good, "$d 17:05:00", 'out');
+
+        $this->assertSame(['reminded' => 0, 'marked' => 0], $svc->checkMissingSignOuts(new DateTimeImmutable("$d 17:10:00")));
+        $this->assertSame(['reminded' => 3, 'marked' => 0], $svc->checkMissingSignOuts(new DateTimeImmutable("$d 17:15:00")));
+        $this->assertSame(['reminded' => 0, 'marked' => 0], $svc->checkMissingSignOuts(new DateTimeImmutable("$d 17:30:00")), 'reminded once');
+        $this->assertSame(['reminded' => 0, 'marked' => 3], $svc->checkMissingSignOuts(new DateTimeImmutable("$d 18:00:00")));
+        $this->assertSame(['reminded' => 0, 'marked' => 0], $svc->checkMissingSignOuts(new DateTimeImmutable("$d 18:30:00")), 'marked once');
+
+        $this->assertSame('half_day_absent', $this->record($onTime, $d)['status']);
+        $this->assertStringContainsString('No sign-out (was: present)', $this->record($onTime, $d)['remarks']);
+        $this->assertSame('absent', $this->record($late, $d)['status'], 'late and no sign-out = full day absent');
+        $this->assertSame('absent', $this->record($notified, $d)['status']);
+        $this->assertNull($this->record($notified, $d)['leave_type_id']);
+        $this->assertSame('present', $this->record($good, $d)['status']);
+
+        // still in the office (overtime) and signs out later that day: the day goes back
+        $out = $this->punch($onTime, "$d 18:40:00", 'out');
+        $this->assertSame('present', $out['status']);
+        $this->assertStringContainsString('Signed out late at 06:40 PM (restored)', $this->record($onTime, $d)['remarks']);
+        $this->assertSame('half_day_leave', $this->punch($notified, "$d 19:00:00", 'out')['status']);
+        $this->assertNotNull($this->record($notified, $d)['leave_type_id']);
+
+        // switched off
+        App::settings()->set('signout_reminder_minutes', '0');
+        App::settings()->set('missing_signout_after_minutes', '0');
+        $x = $this->enrolledEmployee('Off Switch');
+        $this->punch($x, '2026-09-29 09:00:00');
+        $this->assertSame(['reminded' => 0, 'marked' => 0], $svc->checkMissingSignOuts(new DateTimeImmutable('2026-09-29 20:00:00')));
+    }
 }
