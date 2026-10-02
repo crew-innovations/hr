@@ -119,9 +119,11 @@ Migrations are tracked in the `migrations` table, so running the command again i
 
 To improve deliverability, make sure SPF/DKIM are enabled for the domain under hPanel → Emails → **DNS records**.
 
-## Step 9 — Cron job (email queue, backups, biometric sync)
+## Step 9 — Cron job (email queue, push notifications, sign-out reminders, absences, backups)
 
-hPanel → **Advanced → Cron Jobs** → *Custom*, **every 5 minutes** (`*/5 * * * *`):
+hPanel → **Advanced → Cron Jobs** → *Custom*, **every minute** (`* * * * *`), or every 5 minutes (`*/5 * * * *`)
+if your plan does not allow every minute. With every 5 minutes, timed actions such as the "Please sign out"
+reminder and the no sign-out rule can arrive up to 5 minutes late:
 
 ```
 /usr/bin/php /home/u123456789/domains/crewinnovations.tech/public_html/hr/bin/cron.php
