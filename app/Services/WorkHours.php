@@ -58,6 +58,37 @@ final class WorkHours
         return new DateTimeImmutable($date . ' ' . $time);
     }
 
+    /** The day's break (e.g. lunch 13:00–14:00) when it falls inside office hours, else null. @return array{0:DateTimeImmutable,1:DateTimeImmutable}|null */
+    public static function breakWindow(string $date): ?array
+    {
+        if (!App::settings()->bool('break_enabled')) {
+            return null;
+        }
+        $from = new DateTimeImmutable($date . ' ' . self::hm((string) App::settings()->get('break_start_time', '13:00')));
+        $to = new DateTimeImmutable($date . ' ' . self::hm((string) App::settings()->get('break_end_time', '14:00')));
+        $from = max($from, self::at($date, 'start'));
+        $to = min($to, self::at($date, 'end'));
+        return $to > $from ? [$from, $to] : null;
+    }
+
+    /** Seconds between two moments, without the part that falls in the day's break. */
+    public static function secondsOutsideBreak(DateTimeImmutable $from, DateTimeImmutable $to): int
+    {
+        $total = max(0, $to->getTimestamp() - $from->getTimestamp());
+        $break = self::breakWindow($from->format('Y-m-d'));
+        if ($break === null || $total === 0) {
+            return $total;
+        }
+        $overlap = min($to->getTimestamp(), $break[1]->getTimestamp()) - max($from->getTimestamp(), $break[0]->getTimestamp());
+        return $total - max(0, $overlap);
+    }
+
+    /** Working minutes of the day: office hours minus the break. */
+    public static function workMinutes(string $date): int
+    {
+        return intdiv(self::secondsOutsideBreak(self::at($date, 'start'), self::at($date, 'end')), 60);
+    }
+
     /** "09:00 AM – 02:00 PM" for Saturdays, or null when Saturdays follow the normal hours. */
     public static function saturdayLabel(): ?string
     {

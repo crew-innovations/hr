@@ -13,7 +13,10 @@ $notify = App\Core\App::get(App\Services\NotifyService::class);
 $unread = $notify->unreadCount((int) $user['id']);
 $flash = App\Core\Session::pullFlash();
 $employeeId = App\Core\App::auth()->employeeId();
-$me = $employeeId ? App\Core\App::db()->fetch('SELECT photo_path, profile_status, joining_date FROM employees WHERE id = :id', ['id' => $employeeId]) : null;
+$me = $employeeId ? App\Core\App::db()->fetch('SELECT photo_path, profile_status, joining_date, attendance_provider FROM employees WHERE id = :id', ['id' => $employeeId]) : null;
+if (($me['attendance_provider'] ?? null) === 'remote') {
+    $tabs[1] = ['/portal/tracker', 'monitor', 'Tracker', false]; // remote workers track time on their PC
+}
 $hasPhoto = !empty($me['photo_path']);
 $locked = $me !== null && App\Services\OnboardingService::stage($me) !== 'active';
 $requireApp = App\Services\PortalAppGate::required();

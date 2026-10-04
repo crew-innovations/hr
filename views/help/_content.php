@@ -50,13 +50,30 @@ $where = $g['location'] && !$g['wifi'] ? 'inside the office (within ' . (int) $g
     </tbody>
 </table>
 
-<h2>5. Running late</h2>
+<?php if (!empty($g['break'])): ?><p><b>Daily break:</b> <?= e($g['break']) ?> (not counted as work).</p><?php endif; ?>
+
+<h2>5. Fix my attendance</h2>
+<p>Forgot to sign out, or a phone problem stopped you signing in? Open <b>Leave</b> → <b>Fix attendance</b>, choose the day and the correct times, and send it. Nothing changes until HR approves; then the normal rules apply to those times.</p>
+
+<?php if (!empty($g['remote'])): ?>
+<h2>6. Working from home (time tracker)</h2>
+<p>If you are a remote worker, or HR approved a <b>work-from-home</b> day for you, you track time on your <b>computer</b> (Google Chrome or Microsoft Edge), not your phone:</p>
+<ol>
+    <li>Open Crew on the computer → <b>Time tracker</b> → <b>Start work</b>.</li>
+    <li>Choose <b>Entire screen</b> and press <b>Share</b>, and allow the activity check. Keep the tab open (you can minimise it).</li>
+    <li>Screenshots of your screen are taken at random moments while you work. Time without keyboard or mouse, and the daily break, do not count.</li>
+    <li>A full day is about <?= e(rtrim(rtrim(number_format((float) $g['remote_hours'], 1), '0'), '.')) ?> hours of active time. Less than that is Half Day Absent; much less is Absent.</li>
+    <li>If you stop sharing or close the tab, HR is told and that time does not count. If you are away for more than an hour you get a reminder.</li>
+</ol>
+<?php endif; ?>
+
+<h2>7. Running late</h2>
 <p>Before <?= e($g['start']) ?>: <b>Leave</b> → <b>I'll be late</b> → add a short reason and send it. Then a late sign-in counts as a paid half day instead of Half Day Absent.</p>
 
-<h2>6. Leaving early</h2>
+<h2>8. Leaving early</h2>
 <p>Need to go before <?= e($g['end']) ?>? <b>Ask HR first:</b> <b>Leave</b> → <b>Leave early</b> → choose the time and give a reason. Only when HR <b>approves</b> can you sign out early and stay <b>Present</b>. Signing out early without approval makes the day <b>Half Day Absent</b> (the app warns you before you sign out). If HR approves later the same day, it becomes Present again.</p>
 
-<h2>7. Leave</h2>
+<h2>9. Leave</h2>
 <ul>
     <li>You get <b><?= e($g['paid_leave']) ?> paid leave days every month</b>. See how many are left under <b>Leave</b>.</li>
     <li><b>Apply:</b> <b>Leave</b> → <b>Apply</b> → choose the type, the date(s), full or half day, and a reason → <b>Send request</b>. You get a notification when HR approves or rejects it.</li>
@@ -65,20 +82,20 @@ $where = $g['location'] && !$g['wifi'] ? 'inside the office (within ' . (int) $g
     <li>A day with a <b>pending</b> request is not marked Absent while HR decides.</li>
 </ul>
 
-<h2>8. Payslips</h2>
+<h2>10. Payslips</h2>
 <p><b>Payslips</b> tab → tap the month to download the PDF. You also get it by email when payroll is finalised.</p>
 
-<h2>9. Allowances (if you have one)</h2>
+<h2>11. Allowances (if you have one)</h2>
 <p><b>Home</b> → <b>Allowances</b>. Receipts can be uploaded from the <b><?= (int) $g['receipts_day'] ?>th</b> until the end of each month (you get a reminder): choose the allowance, the date and amount, add a clear photo of the receipt → <b>Submit</b>.<?= $g['receipts_auto'] ? ' Within your monthly amount it is added to that month\'s salary straight away.' : ' HR reviews it and you are notified.' ?></p>
 
-<h2>10. Your account</h2>
+<h2>12. Your account</h2>
 <ul>
     <li><b>Profile</b> tab: your details and documents. If HR asks you for a document (or to upload one again), you get a notification — open <b>Profile</b> and tap <b>Upload now</b>.</li>
     <li><b>Change password:</b> account menu → <b>Change password</b>. Forgot it? On the sign-in page tap <b>Forgot password?</b>.</li>
     <li>Never share your password. Every sign-in is recorded.</li>
 </ul>
 
-<h2>11. If something does not work</h2>
+<h2>13. If something does not work</h2>
 <table class="g-table">
     <thead><tr><th>Problem</th><th>What to do</th></tr></thead>
     <tbody>

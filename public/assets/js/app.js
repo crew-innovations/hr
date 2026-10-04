@@ -133,6 +133,9 @@
             updateSelectedCount(e.target.name);
         }
         if (e.target.matches('[data-autosubmit]')) e.target.form.submit();
+        if (e.target.matches('[data-reload-param]') && e.target.value) {
+            const u = new URL(location.href); u.searchParams.set(e.target.dataset.reloadParam, e.target.value); location.href = u.toString();
+        }
     });
     function updateSelectedCount(name) {
         const n = $$('input[type=checkbox][name="' + name + '"]:checked').length;

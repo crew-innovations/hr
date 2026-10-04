@@ -1,3 +1,4 @@
+<?php if (!empty($remoteToday)): ?><div class="alert alert-info"><?= icon('monitor') ?><div><b>You work from home today.</b> Open Crew on your computer (Google Chrome or Microsoft Edge) and use the <a href="<?= e(url('/portal/tracker')) ?>"><b>Time tracker</b></a> instead of signing in here.</div></div><?php endif; ?>
 <?= \App\Core\View::partial('portal/_punch', ['ctx' => $ctx, 'employee' => $employee]) ?>
 
 <h2 class="section" style="display:flex;justify-content:space-between;align-items:center">
@@ -8,6 +9,7 @@
     <div class="tile"><div class="t-label">Paid leave used</div><div class="t-value"><?= e(days($leave['used'])) ?></div><div class="t-sub">of <?= e(days($leave['available'])) ?></div></div>
     <div class="tile"><div class="t-label">Unpaid leave</div><div class="t-value"><?= e(days($leave['unpaid'])) ?></div><div class="t-sub">days</div></div>
 </div>
+<p class="small muted" style="margin:0 4px 8px">Forgot to sign out, or something is wrong? <a href="<?= e(url('/portal/leave?tab=fix')) ?>"><b>Fix my attendance</b></a></p>
 <div class="card"><?= \App\Core\View::partial('partials/employee-month', ['period' => $period, 'records' => $records, 'employee' => $employee]) ?></div>
 
 <?php if ($punches): ?>

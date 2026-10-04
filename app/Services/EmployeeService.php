@@ -45,7 +45,7 @@ class EmployeeService
         'biometric_id' => 'nullable|max:50',
         'slack_user_id' => 'nullable|max:40',
         'biometric_device_id' => 'nullable|int',
-        'attendance_provider' => 'required|in:manual,csv,biometric,web',
+        'attendance_provider' => 'required|in:manual,csv,biometric,web,remote',
         'notes' => 'nullable|max:5000',
     ];
 

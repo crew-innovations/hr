@@ -19,6 +19,7 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
     </div>
     <div class="page-actions">
         <a class="btn" href="<?= e(url($base . '/profile.pdf')) ?>"><?= icon('download', 'icon icon-sm') ?> Profile PDF</a>
+        <?php if (can('attendance.edit') && $e['attendance_provider'] !== 'remote' && setting('remote_tracking_enabled', '1')): ?><button class="btn" type="button" data-open-dialog="remote-day-dialog"><?= icon('monitor', 'icon icon-sm') ?> Allow work from home</button><?php endif; ?>
         <?php if (can('employees.deactivate')): ?><button class="btn" type="button" data-open-dialog="status-dialog"><?= icon('user', 'icon icon-sm') ?> Change status</button><?php endif; ?>
         <?php if (can('employees.edit')): ?><a class="btn btn-primary" href="<?= e(url($base . '/edit')) ?>"><?= icon('edit', 'icon icon-sm') ?> Edit</a><?php endif; ?>
     </div>
@@ -383,6 +384,20 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
             <p class="help">The employee gets a notification in the app, on the phone and by email. When they upload it you are notified; a re-uploaded document replaces the old one.</p>
         </div>
         <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit"><?= icon('send', 'icon icon-sm') ?> Send request</button></div>
+    </form>
+</dialog>
+<?php endif; ?>
+<?php if (can('attendance.edit') && $e['attendance_provider'] !== 'remote'): ?>
+<dialog class="modal" id="remote-day-dialog">
+    <form method="post" action="<?= e(url($base . '/remote-days')) ?>">
+        <?= csrf_field() ?>
+        <div class="modal-head"><h2>Allow <?= e($e['full_name']) ?> to work from home</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
+        <div class="modal-body">
+            <div class="field"><label for="rd_date">Day</label><input type="date" id="rd_date" name="date" required min="<?= e(date('Y-m-d')) ?>" value="<?= e(date('Y-m-d')) ?>"></div>
+            <div class="field"><label for="rd_note">Note <span class="label-hint">(optional)</span></label><input type="text" id="rd_note" name="note" maxlength="200" placeholder="e.g. Internet engineer visit at home"></div>
+            <p class="help">On that day the employee uses the time tracker on a computer (Chrome / Edge, entire screen shared, random screenshots) instead of signing in at the office. The tracked hours decide the day. They get a notification and an email.</p>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit"><?= icon('check', 'icon icon-sm') ?> Allow</button></div>
     </form>
 </dialog>
 <?php endif; ?>

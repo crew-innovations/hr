@@ -63,6 +63,14 @@ class Scheduler
                 ['reminded' => $r, 'marked' => $m] = App::get(WebAttendanceService::class)->checkMissingSignOuts();
                 return "$r reminder(s), $m day(s) marked for no sign-out";
             }],
+            'remote_tracker' => ['interval' => 300, 'web' => true, 'run' => function (): string {
+                $t = App::get(TimeTrackerService::class);
+                $stale = $t->closeStale();
+                $days = $t->finalize();
+                $purged = $t->purgeScreenshots();
+                $away = $t->warnAway();
+                return "$stale lost session(s) closed, $days day(s) decided, $purged screenshot(s) deleted, $away away warning(s)";
+            }],
             'auto_absent' => ['interval' => 900, 'web' => true, 'run' => function (): string {
                 $n = App::get(WebAttendanceService::class)->markAbsentees();
                 return "$n absence(s) marked";

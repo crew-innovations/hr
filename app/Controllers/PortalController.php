@@ -92,6 +92,7 @@ final class PortalController extends Controller
             'records' => $grid['records'][(int) $employee['id']] ?? [],
             'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], $period),
             'punches' => App::get(WebAttendanceService::class)->log(['employee_id' => $employee['id']], 6),
+            'remoteToday' => App::get(LeaveRequestService::class)->remoteDay((int) $employee['id'], date('Y-m-d')) !== null,
         ]);
     }
 
@@ -154,7 +155,11 @@ final class PortalController extends Controller
             'workStart' => \App\Services\WorkHours::start(date('Y-m-d')),
             'workEnd' => \App\Services\WorkHours::end(date('Y-m-d')),
             'saturdayHours' => \App\Services\WorkHours::saturdayLabel(),
-            'tab' => in_array($request->query('tab'), ['apply', 'late', 'early', 'history'], true) ? $request->query('tab') : 'apply',
+            'tab' => in_array($request->query('tab'), ['apply', 'late', 'early', 'fix', 'remote', 'history'], true) ? $request->query('tab') : 'apply',
+            'remoteAllowed' => App::settings()->bool('remote_tracking_enabled') && $employee['attendance_provider'] !== 'remote',
+            'fixDays' => $fixDays = max(1, App::settings()->int('correction_days_back', 7)),
+            'fixDate' => $fixDate = (is_string($d = $request->query('date')) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) && $d <= date('Y-m-d') && $d >= date('Y-m-d', strtotime("-$fixDays days"))) ? $d : date('Y-m-d'),
+            'fixRecord' => App::db()->fetch('SELECT status, check_in, check_out FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employee['id'], 'd' => $fixDate]),
         ]);
     }
 
@@ -184,6 +189,19 @@ final class PortalController extends Controller
         $this->assertRequestsEnabled();
         App::get(LeaveRequestService::class)->createEarlyLeave($this->employeeId(), $request->all(), $this->userId(), $request->ip());
         return $this->redirect('/portal/leave?tab=history', 'Request sent to HR. You will be notified when HR decides; only then can you sign out early and stay Present.');
+    }
+
+    public function fixAttendance(Request $request): Response
+    {
+        App::get(LeaveRequestService::class)->createCorrection($this->employeeId(), $request->all(), $this->userId(), $request->ip());
+        return $this->redirect('/portal/leave?tab=history', 'Sent to HR. Your attendance changes once HR approves it; you will get a notification.');
+    }
+
+    public function remoteDay(Request $request): Response
+    {
+        $this->assertRequestsEnabled();
+        App::get(LeaveRequestService::class)->createRemoteDay($this->employeeId(), $request->all(), $this->userId(), $request->ip());
+        return $this->redirect('/portal/leave?tab=history', 'Sent to HR. Once approved, open Crew on your computer on that day and use the time tracker.');
     }
 
     public function cancelRequest(Request $request, string $id): Response
@@ -359,5 +377,77 @@ final class PortalController extends Controller
             throw new HttpException(404);
         }
         return Response::download($path, 'photo', (new \finfo(FILEINFO_MIME_TYPE))->file($path) ?: 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=600');
+    }
+
+    // ------------------------------------------------------------------ remote time tracker
+    public function tracker(Request $request): Response
+    {
+        $employee = $this->employee();
+        $tracker = App::get(\App\Services\TimeTrackerService::class);
+        $date = date('Y-m-d');
+        if (!$tracker->canTrack($employee, $date)) {
+            Session::flash('error', 'The time tracker is only for remote workers, or on a work-from-home day approved by HR (Leave → Work from home).');
+            return $this->redirect('/portal/attendance');
+        }
+        return $this->page('portal/tracker', [
+            'title' => 'Time tracker',
+            'employee' => $employee,
+            'today' => $tracker->today((int) $employee['id'], $date),
+            'shots' => array_reverse($tracker->screenshots((int) $employee['id'], $date)),
+            'block' => $tracker->blockReason($employee, new \DateTimeImmutable()),
+            'fullDay' => $tracker->fullDayMinutes($date),
+            'record' => $this->db()->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employee['id'], 'd' => $date]),
+            'hours' => [\App\Services\WorkHours::at($date, 'opens')->format('h:i A'), \App\Services\WorkHours::at($date, 'start')->format('h:i A'), \App\Services\WorkHours::at($date, 'end')->format('h:i A')],
+            'requireActivity' => App::settings()->bool('remote_require_activity_check'),
+        ]);
+    }
+
+    public function trackerStart(Request $request): Response
+    {
+        try {
+            $r = App::get(\App\Services\TimeTrackerService::class)->start($this->employeeId(), $request->input('activity_check') === '1', $request->ip(), $request->userAgent());
+        } catch (\App\Exceptions\BusinessRuleException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        return $this->json(['ok' => true] + $r);
+    }
+
+    public function trackerBeat(Request $request): Response
+    {
+        try {
+            $r = App::get(\App\Services\TimeTrackerService::class)->beat($this->employeeId(), (string) $request->input('token'), (string) $request->input('state', 'active'));
+        } catch (\App\Exceptions\BusinessRuleException $e) {
+            return $this->json(['ok' => false, 'stop' => true, 'reason' => $e->getMessage()], 422);
+        }
+        return $this->json($r);
+    }
+
+    public function trackerShot(Request $request): Response
+    {
+        $file = $request->file('screenshot');
+        $binary = $file && ($file['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file($file['tmp_name']) ? (string) file_get_contents($file['tmp_name']) : '';
+        try {
+            $id = App::get(\App\Services\TimeTrackerService::class)->screenshot($this->employeeId(), (string) $request->input('token'), $binary, (string) $request->input('activity', 'active'));
+        } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        return $this->json(['ok' => true, 'id' => $id, 'url' => url('/portal/tracker/shots/' . $id), 'time' => date('h:i A')]);
+    }
+
+    public function trackerStop(Request $request): Response
+    {
+        try {
+            App::get(\App\Services\TimeTrackerService::class)->stop($this->employeeId(), (string) $request->input('token'), in_array($request->input('reason'), ['stopped', 'share_stopped', 'closed'], true) ? (string) $request->input('reason') : 'stopped');
+        } catch (\App\Exceptions\BusinessRuleException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        return $this->json(['ok' => true, 'today' => App::get(\App\Services\TimeTrackerService::class)->today($this->employeeId(), date('Y-m-d'))]);
+    }
+
+    public function trackerImage(Request $request, string $id): Response
+    {
+        $shot = $this->findOrFail('SELECT * FROM time_screenshots WHERE id = :id AND employee_id = :e', ['id' => $this->intParam($id), 'e' => $this->employeeId()]);
+        $path = App::get(\App\Services\TimeTrackerService::class)->screenshotPath($shot) ?? throw new HttpException(404);
+        return Response::download($path, 'screenshot.jpg', 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=600');
     }
 }

@@ -36,6 +36,9 @@ final class HelpController extends Controller
             'closes' => $closes?->format('h:i A'),
             'end' => $fmt(\App\Services\WorkHours::end($weekday)),
             'saturday' => \App\Services\WorkHours::saturdayLabel(),
+            'remote' => $s->bool('remote_tracking_enabled'),
+            'remote_hours' => \App\Services\WorkHours::workMinutes($weekday) / 60,
+            'break' => ($b = \App\Services\WorkHours::breakWindow($weekday)) ? $b[0]->format('h:i A') . ' – ' . $b[1]->format('h:i A') : null,
             'remind_after' => max(0, $s->int('signout_reminder_minutes', 15)),
             'no_signout_by' => ($m = max(0, $s->int('missing_signout_after_minutes', 60))) > 0
                 ? $fmt(date('H:i', strtotime('2000-01-01 ' . \App\Services\WorkHours::end($weekday) . " +$m minutes"))) : null,

@@ -18,7 +18,15 @@ final class PortalAppGate
         if (App::auth()->user() === null || App::auth()->can('dashboard.view')) {
             return false;
         }
-        return App::get(SettingsService::class)->bool('require_installed_app');
+        if (!App::get(SettingsService::class)->bool('require_installed_app')) {
+            return false;
+        }
+        // remote workers use Crew on their computer (time tracker in the browser)
+        $employeeId = App::auth()->employeeId();
+        if ($employeeId && App::db()->fetchValue('SELECT attendance_provider FROM employees WHERE id = :id', ['id' => $employeeId]) === 'remote') {
+            return false;
+        }
+        return !($employeeId && App::get(LeaveRequestService::class)->remoteDay($employeeId, date('Y-m-d')) !== null);
     }
 
     /** Whether the signed-in employee must allow push notifications before using the app. */

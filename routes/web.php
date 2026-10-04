@@ -56,6 +56,7 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/employees/{id}/documents', [C\EmployeeController::class, 'uploadDocument'], ['can:employees.review']);
         $r->post('/employees/{id}/documents/{doc}/delete', [C\EmployeeController::class, 'deleteDocument'], ['can:employees.review']);
         $r->post('/employees/{id}/document-requests', [C\EmployeeController::class, 'requestDocument'], ['can:employees.review']);
+        $r->post('/employees/{id}/remote-days', [C\EmployeeController::class, 'grantRemoteDay'], ['can:attendance.edit']);
         $r->post('/employees/{id}/document-requests/{req}/cancel', [C\EmployeeController::class, 'cancelDocumentRequest'], ['can:employees.review']);
         $r->get('/employees/{id}/profile.pdf', [C\EmployeeController::class, 'profilePdf'], ['can:employees.view']);
         $r->get('/employees/{id}/documents/{doc}', [C\EmployeeController::class, 'document'], ['can:employees.review']);
@@ -81,6 +82,9 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/attendance/import/template', [C\AttendanceController::class, 'template'], ['can:attendance.import']);
         $r->get('/attendance/sign-ins', [C\AttendanceController::class, 'signIns'], ['can:attendance.view']);
         $r->get('/attendance/sign-ins/{id}/selfie', [C\AttendanceController::class, 'punchSelfie'], ['can:attendance.view']);
+        $r->get('/tracker', [C\TrackerController::class, 'index'], ['can:attendance.view']);
+        $r->get('/tracker/zip', [C\TrackerController::class, 'zip'], ['can:attendance.view']);
+        $r->get('/tracker/shots/{id}', [C\TrackerController::class, 'image'], ['can:attendance.view']);
         $r->get('/leave-requests', [C\LeaveRequestController::class, 'index'], ['can:leaves.view|leave_requests.manage']);
         $r->post('/leave-requests/{id}/approve', [C\LeaveRequestController::class, 'approve'], ['can:leave_requests.manage']);
         $r->post('/leave-requests/{id}/reject', [C\LeaveRequestController::class, 'reject'], ['can:leave_requests.manage']);
@@ -186,6 +190,8 @@ $router->group('', ['csrf'], function ($r): void {
             $r->post('/leave', [C\PortalController::class, 'requestLeave'], ['throttle:20,10']);
             $r->post('/leave/late', [C\PortalController::class, 'lateNotice'], ['throttle:20,10']);
             $r->post('/leave/early', [C\PortalController::class, 'earlyLeave'], ['throttle:20,10']);
+            $r->post('/leave/fix', [C\PortalController::class, 'fixAttendance'], ['throttle:20,10']);
+            $r->post('/leave/remote', [C\PortalController::class, 'remoteDay'], ['throttle:20,10']);
             $r->post('/leave/{id}/cancel', [C\PortalController::class, 'cancelRequest']);
             $r->get('/payslips', [C\PortalController::class, 'payslips']);
             $r->get('/payslips/{id}/download', [C\PortalController::class, 'download']);
@@ -203,6 +209,12 @@ $router->group('', ['csrf'], function ($r): void {
             $r->post('/documents/{id}/delete', [C\PortalController::class, 'deleteDocument']);
             $r->get('/documents/{id}', [C\PortalController::class, 'document']);
             $r->get('/photo', [C\PortalController::class, 'photo']);
+            $r->get('/tracker', [C\PortalController::class, 'tracker']);
+            $r->post('/tracker/start', [C\PortalController::class, 'trackerStart'], ['throttle:30,10']);
+            $r->post('/tracker/beat', [C\PortalController::class, 'trackerBeat'], ['throttle:200,60']);
+            $r->post('/tracker/shot', [C\PortalController::class, 'trackerShot'], ['throttle:100,60']);
+            $r->post('/tracker/stop', [C\PortalController::class, 'trackerStop'], ['throttle:60,10']);
+            $r->get('/tracker/shots/{id}', [C\PortalController::class, 'trackerImage']);
         });
     });
 });

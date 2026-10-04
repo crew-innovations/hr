@@ -102,7 +102,7 @@ $select = function (string $name, string $label, array $options, bool $blank = f
         <div class="form-section-title">Attendance integration</div>
         <div class="form-section-desc">Map the employee to a biometric device for automatic attendance (optional).</div>
         <div class="form-grid-3">
-            <?= $select('attendance_provider', 'Attendance source', ['web' => 'Portal sign-in (office Wi-Fi + selfie)', 'manual' => 'Manual entry by HR', 'csv' => 'CSV / Excel import', 'biometric' => 'Biometric device']) ?>
+            <?= $select('attendance_provider', 'Attendance source', ['web' => 'Portal sign-in (office Wi-Fi + selfie)', 'remote' => 'Remote (time tracker on PC)', 'manual' => 'Manual entry by HR', 'csv' => 'CSV / Excel import', 'biometric' => 'Biometric device']) ?>
             <?= $field('biometric_id', 'Biometric employee ID', 'text', ['placeholder' => 'ID enrolled on the device, e.g. 102']) ?>
             <?= $select('biometric_device_id', 'Biometric device', array_column($devices, 'name', 'id'), true) ?>
             <?= $field('slack_user_id', 'Slack member ID (optional)', 'text', ['placeholder' => 'e.g. U04ABC123 — for “you are late” DMs']) ?>

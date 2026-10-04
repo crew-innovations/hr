@@ -32,6 +32,7 @@ $nav = [
     ['url' => '/leave-requests', 'icon' => 'send', 'label' => 'Leave Requests', 'can' => 'leave_requests.manage', 'count' => $pendingRequests],
     ['url' => '/leaves', 'icon' => 'leave', 'label' => 'Leaves', 'can' => 'leaves.view'],
     ['url' => '/attendance/sign-ins', 'icon' => 'fingerprint', 'label' => 'Sign-in Log', 'can' => 'attendance.view'],
+    ['url' => '/tracker', 'icon' => 'monitor', 'label' => 'Remote Workers', 'can' => 'attendance.view'],
     ['section' => 'Payroll'],
     ['url' => '/payroll', 'icon' => 'wallet', 'label' => 'Payroll', 'can' => 'payroll.view'],
     ['url' => '/advances', 'icon' => 'coins', 'label' => 'Salary Advances', 'can' => 'advances.view'],

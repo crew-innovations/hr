@@ -674,3 +674,25 @@ body.gated .appbar, body.gated .app-main, body.gated .tabbar { visibility: hidde
 .doc-request { padding: 8px 0; border-top: 1px dashed var(--border); }
 .doc-request:first-of-type { border-top: 0; }
 .g-note { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); font-size: 14px; }
+
+/* remote time tracker */
+.tracker-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.tracker-clock { font-size: 34px; font-weight: 700; color: var(--primary); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.tracker-state { padding: 4px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+.tracker-state.on { background: #e5f6ee; border-color: #9fd9bd; color: #12805c; }
+.tracker-actions { display: flex; gap: 10px; flex-wrap: wrap; margin: 6px 0 10px; }
+.tracker-last { margin-top: 12px; }
+.tracker-last img { display: block; max-width: 100%; max-height: 260px; border: 1px solid var(--border); border-radius: 8px; margin-top: 6px; }
+.shot-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.shot-grid-lg { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.shot { margin: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-2); }
+.shot img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; }
+.shot figcaption { padding: 4px 8px; font-size: 12px; color: var(--muted); }
+.shot-idle { border-color: #f0b44c; }
+.shot-gone { aspect-ratio: 16 / 10; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+.meter { height: 4px; background: var(--surface-2); border-radius: 2px; margin-top: 4px; min-width: 80px; }
+.meter span { display: block; height: 100%; background: var(--primary); border-radius: 2px; }
+.row-selected td { background: var(--surface-2); }
+.plain-list { margin: 0; padding-left: 18px; }
+.plain-list li { margin-bottom: 6px; }
+.btn-lg { padding: 11px 20px; font-size: 15px; }

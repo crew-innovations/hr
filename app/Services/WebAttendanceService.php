@@ -617,6 +617,8 @@ class WebAttendanceService
             $extra['worked_minutes'] = intdiv(strtotime($date . ' ' . $checkOut) - strtotime($date . ' ' . $effectiveIn), 60);
         }
         $saved = App::get(AttendanceService::class)->mark($employeeId, $date, $status, $leaveTypeId, $extra, 'manual', $userId);
+        // HR decided this day: the "no sign-out" rule no longer applies to it
+        $db->update('attendance_records', ['missing_signout_at' => null, 'status_before_missing_signout' => null, 'leave_type_before_missing_signout' => null], ['id' => $saved['id']]);
         foreach (['in' => $checkIn, 'out' => $checkOut] as $type => $time) {
             if ($time !== null) {
                 $db->insert('attendance_punches', [
@@ -726,8 +728,9 @@ class WebAttendanceService
                     $notify->toPermission('attendance.edit', $r['full_name'] . ' did not sign out (' . $day . ')',
                         'Signed in at ' . date('h:i A', strtotime($r['check_in'])) . ', no sign-out by ' . $deadline->format('h:i A') . ' → ' . $label . '.', '/attendance/day?date=' . $date, $penalty === AttendanceStatus::ABSENT);
                 } else {
-                    $notify->toPermission('attendance.edit', $r['full_name'] . ' did not sign out (' . $day . ')',
-                        'Half-day leave day: signed in at ' . date('h:i A', strtotime($r['check_in'])) . ' but no sign-out. Please check.', '/attendance/day?date=' . $date);
+                    // a half-day leave day: the leave half stands, the day stays Half Day Leave (decided automatically)
+                    $notify->toEmployee((int) $r['employee_id'], 'Remember to sign out',
+                        'You did not sign out on ' . $day . '. Your half-day leave stays as it is; please sign out every day.', '/portal/attendance', false);
                 }
                 $done['marked']++;
                 continue;
@@ -786,7 +789,7 @@ class WebAttendanceService
             }
             $employees = $db->fetchAll(
                 "SELECT e.id, e.full_name FROM employees e
-                 WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider = 'web' AND e.profile_status = 'approved'
+                 WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider IN ('web','remote') AND e.profile_status = 'approved'
                    AND e.joining_date <= :d AND (e.exit_date IS NULL OR e.exit_date >= :d2)
                    AND NOT EXISTS (SELECT 1 FROM attendance_records a WHERE a.employee_id = e.id AND a.attendance_date = :d3)",
                 ['d' => $date, 'd2' => $date, 'd3' => $date]

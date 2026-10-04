@@ -17,6 +17,8 @@ $tomorrow = date('Y-m-d', strtotime('+1 day'));
         <a href="<?= e(url('/portal/leave?tab=apply')) ?>" class="<?= $tab === 'apply' ? 'active' : '' ?>">Request leave</a>
         <a href="<?= e(url('/portal/leave?tab=late')) ?>" class="<?= $tab === 'late' ? 'active' : '' ?>">I'll be late</a>
         <a href="<?= e(url('/portal/leave?tab=early')) ?>" class="<?= $tab === 'early' ? 'active' : '' ?>">Leave early</a>
+        <a href="<?= e(url('/portal/leave?tab=fix')) ?>" class="<?= $tab === 'fix' ? 'active' : '' ?>">Fix attendance</a>
+        <?php if (!empty($remoteAllowed)): ?><a href="<?= e(url('/portal/leave?tab=remote')) ?>" class="<?= $tab === 'remote' ? 'active' : '' ?>">Work from home</a><?php endif; ?>
         <a href="<?= e(url('/portal/leave?tab=history')) ?>" class="<?= $tab === 'history' ? 'active' : '' ?>">My requests</a>
     </nav>
 
@@ -63,12 +65,35 @@ $tomorrow = date('Y-m-d', strtotime('+1 day'));
             <div class="field"><label for="early_reason">Reason</label><textarea id="early_reason" name="reason" rows="3" required maxlength="1000" placeholder="e.g. Doctor's appointment at 5 PM"><?= e(old('reason')) ?></textarea><?= error_for('reason') ?></div>
             <button class="btn btn-primary btn-block" type="submit"><?= icon('send', 'icon icon-sm') ?> Ask HR</button>
         </form>
+    <?php elseif ($tab === 'remote' && !empty($remoteAllowed)): ?>
+        <form method="post" action="<?= e(url('/portal/leave/remote')) ?>" class="card-body">
+            <?= csrf_field() ?>
+            <p class="text-2">Need to work from home on a day? Ask HR here. When HR <b>approves</b>, open Crew on your <b>computer</b> (Google Chrome or Microsoft Edge) that day and use the <b>Time tracker</b>: share your entire screen and press Start work. Screenshots are taken at random moments and only active time counts (a full day needs <?= intdiv(App\Core\App::get(App\Services\TimeTrackerService::class)->fullDayMinutes(date('Y-m-d')), 60) ?> hours).</p>
+            <div class="form-grid">
+                <div class="field"><label for="remote_date">Date</label><input type="date" id="remote_date" name="date" required min="<?= e(date('Y-m-d')) ?>" value="<?= e(old('date', date('Y-m-d', strtotime('+1 day')))) ?>" class="<?= has_error('date') ?>"><?= error_for('date') ?></div>
+            </div>
+            <div class="field"><label for="remote_reason">Reason</label><textarea id="remote_reason" name="reason" rows="3" required maxlength="1000" placeholder="e.g. Waiting at home for a repair visit"><?= e(old('reason')) ?></textarea><?= error_for('reason') ?></div>
+            <button class="btn btn-primary btn-block" type="submit"><?= icon('send', 'icon icon-sm') ?> Ask HR</button>
+        </form>
+    <?php elseif ($tab === 'fix'): ?>
+        <form method="post" action="<?= e(url('/portal/leave/fix')) ?>" class="card-body">
+            <?= csrf_field() ?>
+            <p class="text-2">Forgot to sign out, or could not sign in because of a phone problem? Tell HR the correct times. Nothing changes until HR <b>approves</b>; then the normal rules apply to those times (late after <?= e(date('h:i A', strtotime($workStart . ' +' . (int) App\Core\App::settings()->int('grace_minutes', 15) . ' minutes'))) ?>, leaving before the office ends counts as leaving early). You can ask for the last <?= (int) $fixDays ?> days.</p>
+            <?php if ($fixRecord): ?><div class="alert alert-info" style="margin-bottom:12px">Recorded for <?= e(format_date($fixDate, 'D, d M')) ?>: <b><?= e(App\Models\AttendanceStatus::meta($fixRecord['status'])['label']) ?></b><?= $fixRecord['check_in'] ? ' · in ' . e(date('h:i A', strtotime($fixRecord['check_in']))) : '' ?><?= $fixRecord['check_out'] ? ' · out ' . e(date('h:i A', strtotime($fixRecord['check_out']))) : ' · no sign-out' ?></div><?php endif; ?>
+            <div class="form-grid">
+                <div class="field"><label for="fix_date">Date</label><input type="date" id="fix_date" name="date" required max="<?= e(date('Y-m-d')) ?>" min="<?= e(date('Y-m-d', strtotime('-' . (int) $fixDays . ' days'))) ?>" value="<?= e(old('date', $fixDate)) ?>" class="<?= has_error('date') ?>" data-reload-param="date"><?= error_for('date') ?></div>
+                <div class="field"><label for="fix_in">I signed in at</label><input type="time" id="fix_in" name="check_in" value="<?= e(old('check_in', ($fixRecord['check_in'] ?? '') ? substr((string) $fixRecord['check_in'], 0, 5) : '')) ?>" class="<?= has_error('check_in') ?>"><?= error_for('check_in') ?><span class="help">Leave as it is if the sign-in was right.</span></div>
+                <div class="field"><label for="fix_out">I signed out / left at</label><input type="time" id="fix_out" name="check_out" value="<?= e(old('check_out', ($fixRecord['check_out'] ?? '') ? substr((string) $fixRecord['check_out'], 0, 5) : '')) ?>" class="<?= has_error('check_out') ?>"><?= error_for('check_out') ?></div>
+            </div>
+            <div class="field"><label for="fix_reason">What happened?</label><textarea id="fix_reason" name="reason" rows="3" required maxlength="1000" placeholder="e.g. I forgot to sign out, I left at 5:10 PM"><?= e(old('reason')) ?></textarea><?= error_for('reason') ?></div>
+            <button class="btn btn-primary btn-block" type="submit"><?= icon('send', 'icon icon-sm') ?> Send to HR</button>
+        </form>
     <?php else: ?>
         <?php if (!$requests): ?><div class="card-body muted">No requests yet.</div><?php endif; ?>
         <?php foreach ($requests as $r): ?>
             <div class="list-item">
                 <span class="li-main">
-                    <span class="li-title"><?= e(match ($r['kind']) { 'late_arrival' => 'Late arrival · ~' . substr((string) $r['expected_arrival'], 0, 5), 'early_leave' => 'Leave early · ' . substr((string) $r['leave_at'], 0, 5), default => ($r['leave_type_name'] ?? 'Leave') . ' · ' . days($r['working_days']) . ' day' }) ?></span>
+                    <span class="li-title"><?= e(match ($r['kind']) { 'late_arrival' => 'Late arrival · ~' . substr((string) $r['expected_arrival'], 0, 5), 'early_leave' => 'Leave early · ' . substr((string) $r['leave_at'], 0, 5), 'remote_day' => 'Work from home', 'correction' => 'Fix attendance · ' . trim(($r['corr_check_in'] ? 'in ' . substr((string) $r['corr_check_in'], 0, 5) : '') . ' ' . ($r['corr_check_out'] ? 'out ' . substr((string) $r['corr_check_out'], 0, 5) : '')), default => ($r['leave_type_name'] ?? 'Leave') . ' · ' . days($r['working_days']) . ' day' }) ?></span>
                     <span class="li-sub"><?= e(format_date($r['start_date'], 'D, d M')) ?><?= $r['end_date'] !== $r['start_date'] ? ' – ' . e(format_date($r['end_date'], 'D, d M')) : '' ?> · <?= e(mb_strimwidth($r['reason'], 0, 70, '…')) ?>
                         <?php if ($r['review_note']): ?><br>HR: <?= e($r['review_note']) ?><?php endif; ?></span>
                 </span>

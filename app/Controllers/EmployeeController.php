@@ -372,6 +372,13 @@ final class EmployeeController extends Controller
         return $this->redirect('/employees/' . $employee['id'] . '?tab=onboarding', $employee['full_name'] . ' has been asked by app notification and email. You will be notified when it is uploaded.');
     }
 
+    public function grantRemoteDay(Request $request, string $id): Response
+    {
+        $employee = $this->load($id);
+        App::get(\App\Services\LeaveRequestService::class)->grantRemoteDay((int) $employee['id'], (string) $request->input('date'), (string) $request->input('note', ''), $this->userId());
+        return $this->redirect('/employees/' . $employee['id'], $employee['full_name'] . ' may work from home on ' . format_date((string) $request->input('date')) . ' and has been notified.');
+    }
+
     public function cancelDocumentRequest(Request $request, string $id, string $req): Response
     {
         $employee = $this->load($id);

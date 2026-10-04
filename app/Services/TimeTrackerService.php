@@ -1,0 +1,581 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use App\Core\App;
+use App\Core\ValidationException;
+use App\Exceptions\BusinessRuleException;
+use App\Models\AttendanceStatus;
+use DateTimeImmutable;
+
+/**
+ * Time tracker for remote workers (like Upwork's): the employee opens the portal on a PC
+ * (Chrome / Edge), shares the entire screen and presses Start work. The browser then
+ *  - sends a heartbeat every minute with the computer's activity (keyboard / mouse used or idle,
+ *    screen locked), and only active time counts;
+ *  - takes screenshots at random moments (one in each block of 60 / shots-per-hour minutes).
+ * Tracking only runs inside office hours. After the office closes the tracked time decides
+ * the day: full day → as signed in (Present, or Half Day Absent when late), at least half → Half Day
+ * Absent, less → Absent. Screenshots are deleted after 48 hours (HR can download a ZIP).
+ */
+final class TimeTrackerService
+{
+    /** Seconds between heartbeats the browser sends. */
+    public const BEAT_SECONDS = 60;
+    /** A gap longer than this between heartbeats is not counted (the PC was off / offline). */
+    private const MAX_GAP = 150;
+    private const MAX_BYTES = 2_500_000;
+
+    private function settings(): SettingsService
+    {
+        return App::get(SettingsService::class);
+    }
+
+    public function enabled(): bool
+    {
+        return $this->settings()->bool('remote_tracking_enabled');
+    }
+
+    public function shotsPerHour(): int
+    {
+        return max(1, min(30, $this->settings()->int('remote_shots_per_hour', 6)));
+    }
+
+    public function idleMinutes(): int
+    {
+        return max(1, min(60, $this->settings()->int('remote_idle_minutes', 5)));
+    }
+
+    public function fullDayMinutes(string $date): int
+    {
+        $setting = $this->settings()->int('remote_full_day_minutes', 0);
+        if ($setting <= 0) {
+            return max(30, WorkHours::workMinutes($date)); // office hours minus the break
+        }
+        // a shorter day (e.g. Saturday) needs proportionally less
+        $normal = max(1, WorkHours::workMinutes('2000-01-03'));
+        return max(30, WorkHours::isShortDay($date) ? intdiv($setting * WorkHours::workMinutes($date), $normal) : $setting);
+    }
+
+    public function keepHours(): int
+    {
+        return max(1, $this->settings()->int('remote_screenshot_keep_hours', 48));
+    }
+
+    private function employee(int $employeeId): array
+    {
+        return App::db()->fetch('SELECT * FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $employeeId])
+            ?? throw new BusinessRuleException('Employee not found.');
+    }
+
+    /** Remote workers always; office staff only on a work-from-home day approved by HR. */
+    public function canTrack(array $employee, string $date): bool
+    {
+        return $employee['attendance_provider'] === 'remote'
+            || App::get(LeaveRequestService::class)->remoteDay((int) $employee['id'], $date) !== null;
+    }
+
+    /** Why tracking cannot start right now, or null. */
+    public function blockReason(array $employee, DateTimeImmutable $now): ?string
+    {
+        $date = $now->format('Y-m-d');
+        if (!$this->enabled()) {
+            return 'The time tracker is switched off. Please contact HR.';
+        }
+        if (!$this->canTrack($employee, $date)) {
+            return 'The time tracker is only for remote workers, or for a work-from-home day approved by HR (Leave → Work from home).';
+        }
+        if ($employee['profile_status'] !== 'approved' || empty($employee['joining_date'])) {
+            return 'Your profile must be approved by HR first.';
+        }
+        if (!App::get(CalendarService::class)->isWorkingDate($date)) {
+            return 'Today is not a working day.';
+        }
+        if ($date < $employee['joining_date'] || (!empty($employee['exit_date']) && $date > $employee['exit_date'])) {
+            return 'You are not employed on this date.';
+        }
+        $record = App::db()->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employee['id'], 'd' => $date]);
+        if ($record && in_array($record['status'], [AttendanceStatus::LEAVE, AttendanceStatus::UNPAID_LEAVE, AttendanceStatus::HOLIDAY, AttendanceStatus::WEEKLY_OFF], true)) {
+            return 'You are on ' . strtolower(AttendanceStatus::meta($record['status'])['label']) . ' today.';
+        }
+        if ($record && $record['status'] === AttendanceStatus::ABSENT && $record['source'] !== 'remote') {
+            return 'Today is already marked Absent. Please contact HR.';
+        }
+        if ($now < WorkHours::at($date, 'opens')) {
+            return 'Tracking starts at ' . WorkHours::at($date, 'opens')->format('h:i A') . '.';
+        }
+        if ($now >= WorkHours::at($date, 'end')) {
+            return 'Office hours are over (' . WorkHours::at($date, 'end')->format('h:i A') . '). Tracking runs only during office hours.';
+        }
+        $closes = App::get(WebAttendanceService::class)->signInClosesAt($date);
+        if ($closes && $now >= $closes && !$record) {
+            return 'Starting closed at ' . $closes->format('h:i A') . ' (more than ' . App::get(WebAttendanceService::class)->lateLimitLabel() . ' late). Today is marked Absent.';
+        }
+        return null;
+    }
+
+    /** @return array{token:string,session_id:int,shots_per_hour:int,idle_minutes:int,beat_seconds:int,ends_at:string,message:string,break_from:?string,break_to:?string} */
+    public function start(int $employeeId, bool $activityCheck, ?string $ip, ?string $userAgent, ?DateTimeImmutable $now = null): array
+    {
+        $now ??= new DateTimeImmutable();
+        $employee = $this->employee($employeeId);
+        if (($reason = $this->blockReason($employee, $now)) !== null) {
+            throw new BusinessRuleException($reason);
+        }
+        if (!$activityCheck && $this->settings()->bool('remote_require_activity_check')) {
+            throw new BusinessRuleException('Allow the activity check first (Google Chrome or Microsoft Edge on a computer).');
+        }
+        $date = $now->format('Y-m-d');
+        $db = App::db();
+        // one tracker at a time: another open window / PC stops
+        $db->query("UPDATE time_sessions SET ended_at = last_beat_at, end_reason = 'replaced' WHERE employee_id = :e AND ended_at IS NULL", ['e' => $employeeId]);
+        $token = bin2hex(random_bytes(16));
+        $id = $db->insert('time_sessions', [
+            'employee_id' => $employeeId, 'work_date' => $date, 'token' => $token, 'started_at' => $now->format('Y-m-d H:i:s'),
+            'last_beat_at' => $now->format('Y-m-d H:i:s'), 'last_active_at' => $now->format('Y-m-d H:i:s'), 'activity_check' => $activityCheck ? 1 : 0,
+            'ip_address' => $ip, 'user_agent' => $userAgent !== null ? mb_substr($userAgent, 0, 255) : null,
+        ]);
+        $message = 'Tracking started at ' . $now->format('h:i A') . '.';
+        $record = $db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employeeId, 'd' => $date]);
+        if ($record === null || empty($record['check_in'])) {
+            // the first start of the day is the sign-in: same late rules as the office
+            $web = App::get(WebAttendanceService::class);
+            $d = $web->decideSignIn($employeeId, $date, $now, $record);
+            App::get(AttendanceService::class)->mark($employeeId, $date, $d['status'], $d['leave_type_id'], [
+                'check_in' => $now->format('H:i:s'), 'late_minutes' => $d['late_minutes'], 'remarks' => $d['remarks'], 'worked_minutes' => 0,
+            ], 'remote', App::auth()->id());
+            $message = $d['message'];
+            if ($d['status'] !== AttendanceStatus::PRESENT && $d['late_minutes'] > 0) {
+                App::get(NotifyService::class)->toPermission('attendance.edit', $employee['full_name'] . ' started work late (' . $d['late_minutes'] . ' min)',
+                    'Remote worker · ' . AttendanceStatus::meta($d['status'])['label'], '/tracker?date=' . $date);
+            }
+        }
+        return [
+            'token' => $token, 'session_id' => $id, 'shots_per_hour' => $this->shotsPerHour(), 'idle_minutes' => $this->idleMinutes(),
+            'beat_seconds' => self::BEAT_SECONDS, 'ends_at' => WorkHours::at($date, 'end')->format('c'), 'message' => $message,
+            'break_from' => ($b = WorkHours::breakWindow($date)) ? $b[0]->format('c') : null, 'break_to' => $b ? $b[1]->format('c') : null,
+        ];
+    }
+
+    private function session(int $employeeId, string $token): array
+    {
+        $s = App::db()->fetch('SELECT * FROM time_sessions WHERE token = :t AND employee_id = :e', ['t' => $token, 'e' => $employeeId]);
+        if ($s === null) {
+            throw new BusinessRuleException('Tracking session not found. Press Start work again.');
+        }
+        return $s;
+    }
+
+    /**
+     * Heartbeat: adds the time since the last one as active or idle.
+     * @return array{ok:bool,stop:bool,reason:?string,today:array<string,int>}
+     */
+    public function beat(int $employeeId, string $token, string $state, ?DateTimeImmutable $now = null): array
+    {
+        $now ??= new DateTimeImmutable();
+        $s = $this->session($employeeId, $token);
+        if ($s['ended_at'] !== null) {
+            return ['ok' => false, 'stop' => true, 'reason' => $s['end_reason'] === 'replaced' ? 'Tracking continues in another window or computer.' : 'Tracking has stopped.', 'today' => $this->today($employeeId, $s['work_date'])];
+        }
+        $end = WorkHours::at($s['work_date'], 'end');
+        $at = min($now, $end);
+        $last = new DateTimeImmutable($s['last_beat_at']);
+        $gap = $at->getTimestamp() - $last->getTimestamp();
+        // the break (e.g. lunch 13:00–14:00) is never counted
+        $counted = $gap > 0 && $gap <= self::MAX_GAP ? WorkHours::secondsOutsideBreak($last, $at) : 0;
+        $active = $state === 'active';
+        App::db()->query(
+            'UPDATE time_sessions SET last_beat_at = :b, active_seconds = active_seconds + :a, idle_seconds = idle_seconds + :i,
+                    last_active_at = IF(:act = 1, :b2, last_active_at) WHERE id = :id',
+            ['b' => $at->format('Y-m-d H:i:s'), 'a' => $active ? $counted : 0, 'i' => $active ? 0 : $counted, 'act' => $active ? 1 : 0, 'b2' => $at->format('Y-m-d H:i:s'), 'id' => $s['id']]
+        );
+        $this->syncRecord($employeeId, $s['work_date'], $at);
+        if ($now >= $end) {
+            $this->stop($employeeId, $token, 'office_end', $now);
+            return ['ok' => true, 'stop' => true, 'reason' => 'Office hours are over — tracking stopped. Have a good evening!', 'today' => $this->today($employeeId, $s['work_date'])];
+        }
+        return ['ok' => true, 'stop' => false, 'reason' => null, 'today' => $this->today($employeeId, $s['work_date'])];
+    }
+
+    public function stop(int $employeeId, string $token, string $reason = 'stopped', ?DateTimeImmutable $now = null): void
+    {
+        $now ??= new DateTimeImmutable();
+        $s = $this->session($employeeId, $token);
+        if ($s['ended_at'] !== null) {
+            return;
+        }
+        $at = min($now, WorkHours::at($s['work_date'], 'end'));
+        $last = new DateTimeImmutable($s['last_beat_at']);
+        $gap = $at->getTimestamp() - $last->getTimestamp();
+        // the last part-minute counts when the tracker was alive until now (never the break)
+        $extra = $gap > 0 && $gap <= self::MAX_GAP ? WorkHours::secondsOutsideBreak($last, $at) : 0;
+        App::db()->query(
+            'UPDATE time_sessions SET ended_at = :t, end_reason = :r, last_beat_at = :b, active_seconds = active_seconds + :a WHERE id = :id AND ended_at IS NULL',
+            ['t' => $at->format('Y-m-d H:i:s'), 'r' => mb_substr($reason, 0, 40), 'b' => $extra ? $at->format('Y-m-d H:i:s') : $s['last_beat_at'], 'a' => $extra, 'id' => $s['id']]
+        );
+        $this->syncRecord($employeeId, $s['work_date'], $at);
+        $this->alertStopped($employeeId, $s, $reason, $at);
+    }
+
+    /** HR is told when a tracker is stopped before the end of office hours (not the normal office-end stop). */
+    private function alertStopped(int $employeeId, array $session, string $reason, DateTimeImmutable $at): void
+    {
+        if (in_array($reason, ['office_end', 'replaced'], true) || $at >= WorkHours::at($session['work_date'], 'end')) {
+            return;
+        }
+        $name = (string) App::db()->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $employeeId]);
+        $why = match ($reason) {
+            'share_stopped' => 'stopped sharing the screen',
+            'closed' => 'closed the Crew tab',
+            'lost' => 'went offline (computer off or no internet)',
+            default => 'stopped the tracker',
+        };
+        App::get(NotifyService::class)->toPermission('attendance.view', $name . ' stopped tracking at ' . $at->format('h:i A'),
+            'Remote worker ' . $why . ' during office hours. Time away does not count; they are reminded and the day follows the tracked hours.',
+            '/tracker?date=' . $session['work_date'] . '&employee_id=' . $employeeId);
+    }
+
+    /** Keeps the day's attendance record up to date: last activity as sign-out, tracked minutes as worked. */
+    private function syncRecord(int $employeeId, string $date, DateTimeImmutable $at): void
+    {
+        $t = $this->today($employeeId, $date);
+        App::db()->query(
+            "UPDATE attendance_records SET check_out = :o, worked_minutes = :w WHERE employee_id = :e AND attendance_date = :d AND source = 'remote'",
+            ['o' => $at->format('H:i:s'), 'w' => intdiv($t['active_seconds'], 60), 'e' => $employeeId, 'd' => $date]
+        );
+    }
+
+    /** @return array{active_seconds:int,idle_seconds:int,sessions:int,screenshots:int,first_start:?string,last_beat:?string,online:bool} */
+    public function today(int $employeeId, string $date, ?DateTimeImmutable $now = null): array
+    {
+        $now ??= new DateTimeImmutable();
+        $row = App::db()->fetch(
+            'SELECT COALESCE(SUM(active_seconds),0) a, COALESCE(SUM(idle_seconds),0) i, COUNT(*) n, MIN(started_at) f, MAX(last_beat_at) l,
+                    SUM(ended_at IS NULL) open_sessions
+             FROM time_sessions WHERE employee_id = :e AND work_date = :d',
+            ['e' => $employeeId, 'd' => $date]
+        );
+        $shots = (int) App::db()->fetchValue('SELECT COUNT(*) FROM time_screenshots WHERE employee_id = :e AND work_date = :d', ['e' => $employeeId, 'd' => $date]);
+        return [
+            'active_seconds' => (int) $row['a'], 'idle_seconds' => (int) $row['i'], 'sessions' => (int) $row['n'], 'screenshots' => $shots,
+            'first_start' => $row['f'], 'last_beat' => $row['l'],
+            'online' => (int) $row['open_sessions'] > 0 && $row['l'] && $now->getTimestamp() - strtotime($row['l']) <= self::MAX_GAP,
+        ];
+    }
+
+    /** Stores one screenshot (JPEG / PNG / WebP upload or data URL), re-encoded as JPEG. */
+    public function screenshot(int $employeeId, string $token, string $binary, string $activity, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= new DateTimeImmutable();
+        $s = $this->session($employeeId, $token);
+        if ($s['ended_at'] !== null) {
+            throw new BusinessRuleException('Tracking has stopped.');
+        }
+        $break = WorkHours::breakWindow($s['work_date']);
+        if ($break && $now >= $break[0] && $now < $break[1]) {
+            throw new BusinessRuleException('Break time — no screenshots.');
+        }
+        if (strlen($binary) < 1000 || strlen($binary) > self::MAX_BYTES) {
+            throw ValidationException::withMessage('screenshot', 'The screenshot is missing or too large.');
+        }
+        $info = @getimagesizefromstring($binary);
+        if ($info === false || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true) || $info[0] < 200 || $info[1] < 150 || $info[0] > 8000 || $info[1] > 8000) {
+            throw ValidationException::withMessage('screenshot', 'The screenshot could not be read.');
+        }
+        $hourly = (int) App::db()->fetchValue('SELECT COUNT(*) FROM time_screenshots WHERE employee_id = :e AND taken_at > :t', ['e' => $employeeId, 't' => $now->modify('-1 hour')->format('Y-m-d H:i:s')]);
+        if ($hourly >= $this->shotsPerHour() * 2 + 2) {
+            throw new BusinessRuleException('Too many screenshots.');
+        }
+        if (function_exists('imagecreatefromstring')) {
+            $img = @imagecreatefromstring($binary);
+            if ($img === false) {
+                throw ValidationException::withMessage('screenshot', 'The screenshot could not be read.');
+            }
+            if (imagesx($img) > 1600) {
+                $small = imagecreatetruecolor(1600, (int) round(imagesy($img) * 1600 / imagesx($img)));
+                imagecopyresampled($small, $img, 0, 0, 0, 0, imagesx($small), imagesy($small), imagesx($img), imagesy($img));
+                imagedestroy($img);
+                $img = $small;
+            }
+            ob_start();
+            imagejpeg($img, null, 70);
+            $binary = (string) ob_get_clean();
+            imagedestroy($img);
+        }
+        $dir = $s['work_date'];
+        if (!is_dir(storage_path('uploads/screens/' . $dir)) && !mkdir(storage_path('uploads/screens/' . $dir), 0750, true) && !is_dir(storage_path('uploads/screens/' . $dir))) {
+            throw new \RuntimeException('Screenshot directory is not writable.');
+        }
+        $relative = $dir . '/' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.jpg';
+        file_put_contents(storage_path('uploads/screens/' . $relative), $binary, LOCK_EX);
+        return App::db()->insert('time_screenshots', [
+            'employee_id' => $employeeId, 'session_id' => $s['id'], 'work_date' => $s['work_date'], 'taken_at' => $now->format('Y-m-d H:i:s'),
+            'file_path' => $relative, 'file_size' => strlen($binary), 'activity' => in_array($activity, ['active', 'idle', 'locked'], true) ? $activity : 'active',
+        ]);
+    }
+
+    public function screenshotPath(array $shot): ?string
+    {
+        if (empty($shot['file_path']) || $shot['deleted_at'] !== null) {
+            return null;
+        }
+        $path = storage_path('uploads/screens/' . $shot['file_path']);
+        return is_file($path) && !str_contains((string) $shot['file_path'], '..') ? $path : null;
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function screenshots(int $employeeId, string $date): array
+    {
+        return App::db()->fetchAll(
+            'SELECT * FROM time_screenshots WHERE employee_id = :e AND work_date = :d ORDER BY taken_at', ['e' => $employeeId, 'd' => $date]
+        );
+    }
+
+    /** @return list<array<string,mixed>> */
+    public function sessions(int $employeeId, string $date): array
+    {
+        return App::db()->fetchAll('SELECT * FROM time_sessions WHERE employee_id = :e AND work_date = :d ORDER BY started_at', ['e' => $employeeId, 'd' => $date]);
+    }
+
+    /** @return list<array<string,mixed>> every remote worker with the day's totals (HR overview) */
+    public function overview(string $date, ?DateTimeImmutable $now = null): array
+    {
+        $rows = App::db()->fetchAll(
+            "SELECT e.id, e.full_name, e.employee_code, e.designation, e.attendance_provider, a.status, a.check_in, a.check_out, a.worked_minutes
+             FROM employees e LEFT JOIN attendance_records a ON a.employee_id = e.id AND a.attendance_date = :d
+             WHERE e.deleted_at IS NULL AND e.status = 'active' AND (e.attendance_provider = 'remote'
+                OR EXISTS (SELECT 1 FROM leave_requests r WHERE r.employee_id = e.id AND r.kind = 'remote_day' AND r.status = 'approved' AND r.start_date = :d2))
+             ORDER BY e.full_name",
+            ['d' => $date, 'd2' => $date]
+        );
+        foreach ($rows as &$r) {
+            $r['today'] = $this->today((int) $r['id'], $date, $now);
+        }
+        return $rows;
+    }
+
+    /**
+     * Remote workers (and office staff on a work-from-home day) who have not been active for over an hour
+     * during office hours — not started, tracker off, or idle — get a warning on the phone, once per stretch.
+     * @return int warnings sent
+     */
+    public function warnAway(?DateTimeImmutable $now = null): int
+    {
+        $now ??= new DateTimeImmutable();
+        $minutes = $this->settings()->int('remote_away_alert_minutes', 60);
+        $date = $now->format('Y-m-d');
+        if ($minutes <= 0 || !$this->enabled() || !App::get(CalendarService::class)->isWorkingDate($date)) {
+            return 0;
+        }
+        $start = WorkHours::at($date, 'start');
+        $end = WorkHours::at($date, 'end');
+        $break = WorkHours::breakWindow($date);
+        if ($now <= $start || $now >= $end || ($break && $now >= $break[0] && $now < $break[1])) {
+            return 0;
+        }
+        $people = App::db()->fetchAll(
+            "SELECT e.id, e.full_name, e.joining_date, e.exit_date, a.status, a.source FROM employees e
+             LEFT JOIN attendance_records a ON a.employee_id = e.id AND a.attendance_date = :d
+             WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.profile_status = 'approved' AND e.joining_date <= :d2
+               AND (e.exit_date IS NULL OR e.exit_date >= :d3)
+               AND (e.attendance_provider = 'remote' OR EXISTS (SELECT 1 FROM leave_requests r WHERE r.employee_id = e.id AND r.kind = 'remote_day' AND r.status = 'approved' AND r.start_date = :d4))",
+            ['d' => $date, 'd2' => $date, 'd3' => $date, 'd4' => $date]
+        );
+        $sent = 0;
+        foreach ($people as $p) {
+            // on leave, or already decided as absent / by HR: nothing to warn about
+            if ($p['status'] !== null && ($p['source'] !== 'remote' || !in_array($p['status'], [AttendanceStatus::PRESENT, AttendanceStatus::HALF_DAY_ABSENT, AttendanceStatus::HALF_DAY_LEAVE], true))) {
+                continue;
+            }
+            $last = App::db()->fetchValue('SELECT MAX(last_active_at) FROM time_sessions WHERE employee_id = :e AND work_date = :d', ['e' => $p['id'], 'd' => $date]);
+            $since = $last ? new DateTimeImmutable((string) $last) : $start;
+            if ($since < $start) {
+                $since = $start;
+            }
+            if (WorkHours::secondsOutsideBreak($since, $now) < $minutes * 60) {
+                continue;
+            }
+            $exists = App::db()->fetchValue('SELECT id FROM remote_availability_alerts WHERE employee_id = :e AND work_date = :d AND away_since = :s',
+                ['e' => $p['id'], 'd' => $date, 's' => $since->format('Y-m-d H:i:s')]);
+            if ($exists) {
+                continue;
+            }
+            App::db()->insert('remote_availability_alerts', ['employee_id' => $p['id'], 'work_date' => $date, 'away_since' => $since->format('Y-m-d H:i:s'), 'sent_at' => $now->format('Y-m-d H:i:s')]);
+            $full = $this->fullDayMinutes($date);
+            App::get(NotifyService::class)->toEmployee((int) $p['id'],
+                $last ? 'You have not been active since ' . $since->format('h:i A') : 'You have not started work yet',
+                ($last ? 'Crew has not seen any work from you for over ' . $this->hoursLabel($minutes) . '.' : 'Office started at ' . $start->format('h:i A') . ' and your time tracker is not on.')
+                . ' Open Crew on your computer and press Start work. Time away does not count: without ' . intdiv($full, 60) . ' hours of active time today the day is marked Half Day Absent, and you will be marked ABSENT if you are not available.',
+                '/portal/tracker', false);
+            $sent++;
+        }
+        App::db()->query('DELETE FROM remote_availability_alerts WHERE work_date < :d', ['d' => $now->modify('-7 days')->format('Y-m-d')]);
+        return $sent;
+    }
+
+    private function hoursLabel(int $minutes): string
+    {
+        return $minutes % 60 === 0 ? ($minutes / 60) . ' hour' . ($minutes === 60 ? '' : 's') : $minutes . ' minutes';
+    }
+
+    /** Closes sessions whose browser stopped sending heartbeats (PC off, tab closed, offline). */
+    public function closeStale(?DateTimeImmutable $now = null): int
+    {
+        $now ??= new DateTimeImmutable();
+        $stale = App::db()->fetchAll(
+            'SELECT * FROM time_sessions WHERE ended_at IS NULL AND last_beat_at < :t', ['t' => $now->modify('-5 minutes')->format('Y-m-d H:i:s')]
+        );
+        foreach ($stale as $s) {
+            $at = new DateTimeImmutable($s['last_beat_at']);
+            App::db()->query("UPDATE time_sessions SET ended_at = last_beat_at, end_reason = 'lost' WHERE id = :id AND ended_at IS NULL", ['id' => $s['id']]);
+            $this->alertStopped((int) $s['employee_id'], $s, 'lost', $at);
+        }
+        return count($stale);
+    }
+
+    /** What the tracked time makes of the day. */
+    public function statusFor(array $record, int $activeMinutes, string $date): string
+    {
+        $full = $this->fullDayMinutes($date);
+        if ($record['status'] === AttendanceStatus::HALF_DAY_LEAVE) {
+            // half the day is leave: half the hours are needed
+            return $activeMinutes >= intdiv($full, 2) ? AttendanceStatus::HALF_DAY_LEAVE : AttendanceStatus::ABSENT;
+        }
+        return match (true) {
+            $activeMinutes >= $full => $record['status'] === AttendanceStatus::HALF_DAY_ABSENT ? AttendanceStatus::HALF_DAY_ABSENT : AttendanceStatus::PRESENT,
+            $activeMinutes >= intdiv($full, 2) => AttendanceStatus::HALF_DAY_ABSENT,
+            default => AttendanceStatus::ABSENT,
+        };
+    }
+
+    /**
+     * After office hours: the tracked time decides each remote worker's day (today and yesterday, in case a
+     * run was missed). Days HR changed by hand are left alone. HR is told once per day that the screenshots
+     * can be downloaded before they are deleted.
+     * @return int days decided
+     */
+    public function finalize(?DateTimeImmutable $now = null): int
+    {
+        $now ??= new DateTimeImmutable();
+        $count = 0;
+        $attendance = App::get(AttendanceService::class);
+        foreach ([$now->modify('-1 day')->format('Y-m-d'), $now->format('Y-m-d')] as $date) {
+            if ($now < WorkHours::at($date, 'end')->modify('+10 minutes')) {
+                continue;
+            }
+            $records = App::db()->fetchAll(
+                "SELECT a.* FROM attendance_records a WHERE a.attendance_date = :d AND a.source = 'remote'",
+                ['d' => $date]
+            );
+            foreach ($records as $r) {
+                $t = $this->today((int) $r['employee_id'], $date, $now);
+                $minutes = intdiv($t['active_seconds'], 60);
+                $base = $r;
+                // the status the sign-in gave is kept in the remark, so a re-run decides from it again
+                if (preg_match('/\[start: ([a-z_]+)\]/', (string) $r['remarks'], $m)) {
+                    $base['status'] = $m[1];
+                }
+                $status = $this->statusFor($base, $minutes, $date);
+                $remark = preg_replace('/\s*·?\s*Tracked \d+h \d+m.*$/u', '', (string) $r['remarks']);
+                $remark = trim(preg_replace('/\s*\[start: [a-z_]+\]/', '', $remark));
+                $remark = trim(($remark !== '' ? $remark . ' · ' : '') . 'Tracked ' . intdiv($minutes, 60) . 'h ' . ($minutes % 60) . 'm of ' . intdiv($this->fullDayMinutes($date), 60) . 'h [start: ' . $base['status'] . ']');
+                try {
+                    $saved = $attendance->mark((int) $r['employee_id'], $date, $status, $status === $base['status'] ? ($base['leave_type_id'] ? (int) $base['leave_type_id'] : null) : null,
+                        ['remarks' => $remark, 'worked_minutes' => $minutes], 'remote', null);
+                } catch (BusinessRuleException) {
+                    continue; // payroll finalized
+                }
+                if ($saved['status'] !== $r['status']) {
+                    $count++;
+                    if ($status !== $base['status']) {
+                        App::get(NotifyService::class)->toEmployee((int) $r['employee_id'], 'Tracked ' . intdiv($minutes, 60) . 'h ' . ($minutes % 60) . 'm on ' . format_date($date, 'D, d M'),
+                            'A full day needs ' . intdiv($this->fullDayMinutes($date), 60) . ' hours of active time, so the day is ' . AttendanceStatus::meta($status)['label'] . '. Tell HR if something went wrong.', '/portal/tracker', false);
+                    }
+                }
+            }
+            $this->zipNotice($date);
+        }
+        return $count;
+    }
+
+    /** Once per day: HR may download the screenshots as a ZIP before they are deleted. */
+    private function zipNotice(string $date): void
+    {
+        $settings = $this->settings();
+        if ($settings->get('remote_zip_notice_date') >= $date) {
+            return;
+        }
+        $settings->set('remote_zip_notice_date', $date);
+        $n = (int) App::db()->fetchValue('SELECT COUNT(*) FROM time_screenshots WHERE work_date = :d AND deleted_at IS NULL', ['d' => $date]);
+        if ($n === 0) {
+            return;
+        }
+        $until = (new DateTimeImmutable($date . ' ' . WorkHours::end($date)))->modify('+' . $this->keepHours() . ' hours');
+        App::get(NotifyService::class)->toPermission('attendance.view', 'Remote screenshots of ' . format_date($date, 'D, d M') . ' — download the ZIP',
+            $n . ' screenshot(s). They are deleted automatically around ' . $until->format('D, d M h:i A') . ' to keep the server light. Download the ZIP if you want to keep them.',
+            '/tracker?date=' . $date, true);
+    }
+
+    /** Permanently deletes screenshot files older than the keep time. */
+    public function purgeScreenshots(?DateTimeImmutable $now = null): int
+    {
+        $now ??= new DateTimeImmutable();
+        $rows = App::db()->fetchAll(
+            'SELECT id, file_path FROM time_screenshots WHERE deleted_at IS NULL AND taken_at < :t ORDER BY id LIMIT 5000',
+            ['t' => $now->modify('-' . $this->keepHours() . ' hours')->format('Y-m-d H:i:s')]
+        );
+        foreach ($rows as $r) {
+            if ($r['file_path'] && !str_contains($r['file_path'], '..')) {
+                @unlink(storage_path('uploads/screens/' . $r['file_path']));
+            }
+            App::db()->update('time_screenshots', ['file_path' => null, 'deleted_at' => $now->format('Y-m-d H:i:s')], ['id' => $r['id']]);
+        }
+        foreach (glob(storage_path('uploads/screens/*'), GLOB_ONLYDIR) ?: [] as $dir) {
+            if (count(scandir($dir) ?: []) <= 2) {
+                @rmdir($dir); // empty day folder
+            }
+        }
+        // session rows are small; keep 90 days for the hours history
+        App::db()->query('DELETE FROM time_sessions WHERE work_date < :d', ['d' => $now->modify('-90 days')->format('Y-m-d')]);
+        return count($rows);
+    }
+
+    /**
+     * Builds a ZIP of the day's screenshots (one folder per employee) with a summary CSV.
+     * @return string|null temporary file path (the caller deletes it), null when there is nothing to download
+     */
+    public function zip(string $date, ?int $employeeId = null): ?string
+    {
+        $where = 's.work_date = :d AND s.deleted_at IS NULL' . ($employeeId ? ' AND s.employee_id = :e' : '');
+        $params = ['d' => $date] + ($employeeId ? ['e' => $employeeId] : []);
+        $shots = App::db()->fetchAll("SELECT s.*, e.full_name, e.employee_code FROM time_screenshots s JOIN employees e ON e.id = s.employee_id WHERE $where ORDER BY e.full_name, s.taken_at", $params);
+        if (!$shots || !class_exists(\ZipArchive::class)) {
+            return null;
+        }
+        $tmp = tempnam(sys_get_temp_dir(), 'shots');
+        $zip = new \ZipArchive();
+        $zip->open($tmp, \ZipArchive::OVERWRITE);
+        $folder = static fn (array $s) => preg_replace('/[^A-Za-z0-9 _-]/', '', $s['full_name']) . ($s['employee_code'] ? ' (' . preg_replace('/[^A-Za-z0-9_-]/', '', (string) $s['employee_code']) . ')' : '');
+        $people = [];
+        foreach ($shots as $s) {
+            $path = $this->screenshotPath($s);
+            if ($path !== null) {
+                $zip->addFile($path, $folder($s) . '/' . date('H-i-s', strtotime($s['taken_at'])) . ($s['activity'] !== 'active' ? '-' . $s['activity'] : '') . '.jpg');
+                $zip->setCompressionName($folder($s) . '/' . date('H-i-s', strtotime($s['taken_at'])) . ($s['activity'] !== 'active' ? '-' . $s['activity'] : '') . '.jpg', \ZipArchive::CM_STORE);
+            }
+            $people[(int) $s['employee_id']] = $s;
+        }
+        $csv = "Employee,Code,Started,Last activity,Active time,Idle time,Screenshots\r\n";
+        foreach ($people as $id => $p) {
+            $t = $this->today($id, $date);
+            $csv .= sprintf("\"%s\",\"%s\",%s,%s,%s,%s,%d\r\n", str_replace('"', '""', $p['full_name']), $p['employee_code'] ?? '',
+                $t['first_start'] ? date('H:i', strtotime($t['first_start'])) : '', $t['last_beat'] ? date('H:i', strtotime($t['last_beat'])) : '',
+                gmdate('G\h i\m', $t['active_seconds']), gmdate('G\h i\m', $t['idle_seconds']), $t['screenshots']);
+        }
+        $zip->addFromString('summary.csv', $csv);
+        $zip->close();
+        return $tmp;
+    }
+}

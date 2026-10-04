@@ -232,6 +232,118 @@ class LeaveRequestService
         );
     }
 
+    /**
+     * "Fix my attendance": the employee tells HR the correct sign-in / sign-out times of a recent day
+     * (forgot to sign out, phone problem, ...). Nothing changes until HR approves; then the same rules
+     * as the app apply to the corrected times (late, leaving early).
+     */
+    public function createCorrection(int $employeeId, array $input, ?int $userId, ?string $ip, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= $this->now();
+        $employee = $this->employee($employeeId);
+        $data = Validator::validate($input, ['date' => 'required|date', 'check_in' => 'nullable|time', 'check_out' => 'nullable|time', 'reason' => 'required|max:1000'],
+            ['check_in' => 'Signed in at', 'check_out' => 'Signed out at']);
+        $in = !empty($data['check_in']) ? substr($data['check_in'], 0, 5) : null;
+        $out = !empty($data['check_out']) ? substr($data['check_out'], 0, 5) : null;
+        $days = max(1, App::settings()->int('correction_days_back', 7));
+        if ($data['date'] > $now->format('Y-m-d')) {
+            throw ValidationException::withMessage('date', 'Choose today or an earlier day.');
+        }
+        if ($data['date'] < $now->modify("-$days days")->format('Y-m-d')) {
+            throw ValidationException::withMessage('date', "Only the last $days days can be corrected. Please talk to HR.");
+        }
+        if (!$this->workingDates($employee, $data['date'], $data['date'])) {
+            throw ValidationException::withMessage('date', 'That day is not a working day.');
+        }
+        if ($in === null && $out === null) {
+            throw ValidationException::withMessage('check_out', 'Enter the time you signed in, signed out, or both.');
+        }
+        $record = App::db()->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employeeId, 'd' => $data['date']]);
+        if ($in === null && empty($record['check_in'])) {
+            throw ValidationException::withMessage('check_in', 'There is no sign-in on that day: enter the time you arrived as well.');
+        }
+        $effectiveIn = $in ?? substr((string) $record['check_in'], 0, 5);
+        if ($out !== null && $out <= $effectiveIn) {
+            throw ValidationException::withMessage('check_out', 'The sign-out time must be after the sign-in time (' . $effectiveIn . ').');
+        }
+        if ($data['date'] === $now->format('Y-m-d') && max($effectiveIn, (string) $out) > $now->format('H:i')) {
+            throw ValidationException::withMessage('check_out', 'That time has not come yet today.');
+        }
+        if (App::db()->fetchValue("SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'correction' AND start_date = :d AND status = 'pending'", ['e' => $employeeId, 'd' => $data['date']])) {
+            throw ValidationException::withMessage('date', 'You already asked HR to fix this day. Wait for the answer or cancel it first.');
+        }
+        $id = App::db()->insert('leave_requests', [
+            'employee_id' => $employeeId, 'kind' => 'correction', 'start_date' => $data['date'], 'end_date' => $data['date'],
+            'day_part' => 'full', 'working_days' => '0.0', 'corr_check_in' => $in, 'corr_check_out' => $out, 'reason' => $data['reason'],
+            'submitted_by' => $userId, 'submitted_ip' => $ip,
+        ]);
+        $what = trim(($in ? 'in ' . $in : '') . ($in && $out ? ', ' : '') . ($out ? 'out ' . $out : ''));
+        App::audit()->log('leave_request.correction', 'leave_request', $id, $employee['full_name'] . ' asks to fix attendance of ' . format_date($data['date']) . ' (' . $what . ')', $record, $data, $userId);
+        App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Fix attendance: ' . $employee['full_name'],
+            format_date($data['date'], 'D, d M') . ' — ' . $what . ' — ' . mb_substr($data['reason'], 0, 120), '/leave-requests');
+        return $id;
+    }
+
+    /** "Work from home": the employee asks to work remotely on a day (time tracker on the PC). HR approves. */
+    public function createRemoteDay(int $employeeId, array $input, ?int $userId, ?string $ip, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= $this->now();
+        $employee = $this->employee($employeeId);
+        $data = Validator::validate($input, ['date' => 'required|date', 'reason' => 'required|max:1000']);
+        $this->assertRemoteDay($employee, $data['date'], $now);
+        $id = App::db()->insert('leave_requests', [
+            'employee_id' => $employeeId, 'kind' => 'remote_day', 'start_date' => $data['date'], 'end_date' => $data['date'],
+            'day_part' => 'full', 'working_days' => '0.0', 'reason' => $data['reason'], 'submitted_by' => $userId, 'submitted_ip' => $ip,
+        ]);
+        App::audit()->log('leave_request.remote_day', 'leave_request', $id, $employee['full_name'] . ' asks to work from home on ' . format_date($data['date']), null, $data, $userId);
+        App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Work from home: ' . $employee['full_name'],
+            format_date($data['date'], 'D, d M') . ' — ' . mb_substr($data['reason'], 0, 120), '/leave-requests');
+        return $id;
+    }
+
+    /** HR allows an office employee to work from home on a day (approved straight away). */
+    public function grantRemoteDay(int $employeeId, string $date, string $note, ?int $hrUserId, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= $this->now();
+        $employee = $this->employee($employeeId);
+        $data = Validator::validate(['date' => $date, 'reason' => $note], ['date' => 'required|date', 'reason' => 'max:1000']);
+        $this->assertRemoteDay($employee, $data['date'], $now);
+        $id = App::db()->insert('leave_requests', [
+            'employee_id' => $employeeId, 'kind' => 'remote_day', 'start_date' => $data['date'], 'end_date' => $data['date'],
+            'day_part' => 'full', 'working_days' => '0.0', 'reason' => trim((string) $data['reason']) ?: 'Allowed by HR', 'status' => 'approved',
+            'submitted_by' => $hrUserId, 'reviewed_by' => $hrUserId, 'reviewed_at' => $now->format('Y-m-d H:i:s'),
+        ]);
+        App::audit()->log('leave_request.remote_day_granted', 'leave_request', $id, $employee['full_name'] . ' may work from home on ' . format_date($data['date']), null, $data, $hrUserId);
+        App::get(NotifyService::class)->toEmployee($employeeId, 'Work from home on ' . format_date($data['date'], 'D, d M'),
+            'HR allowed you to work from home. Open Crew on your computer (Chrome or Edge) → Time tracker → Start work.', '/portal/tracker', true);
+        return $id;
+    }
+
+    private function assertRemoteDay(array $employee, string $date, DateTimeImmutable $now): void
+    {
+        if ($employee['attendance_provider'] === 'remote') {
+            throw ValidationException::withMessage('date', 'You are a remote worker already; the time tracker is available every working day.');
+        }
+        if ($date < $now->format('Y-m-d')) {
+            throw ValidationException::withMessage('date', 'Choose today or a later day.');
+        }
+        if (!$this->workingDates($employee, $date, $date)) {
+            throw ValidationException::withMessage('date', 'That day is not a working day.');
+        }
+        if (App::db()->fetchValue("SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'remote_day' AND start_date = :d AND status IN ('pending','approved')", ['e' => $employee['id'], 'd' => $date])) {
+            throw ValidationException::withMessage('date', 'There is already a work-from-home request for this day.');
+        }
+    }
+
+    /** @return array<string,mixed>|null the approved work-from-home day */
+    public function remoteDay(int $employeeId, string $date): ?array
+    {
+        return App::db()->fetch(
+            "SELECT * FROM leave_requests WHERE employee_id = :e AND kind = 'remote_day' AND start_date = :d AND status = 'approved' ORDER BY id DESC LIMIT 1",
+            ['e' => $employeeId, 'd' => $date]
+        );
+    }
+
     public function cancel(int $requestId, int $employeeId, ?int $userId): void
     {
         $r = App::db()->fetch('SELECT * FROM leave_requests WHERE id = :id AND employee_id = :e', ['id' => $requestId, 'e' => $employeeId]);
@@ -288,6 +400,9 @@ class LeaveRequestService
                     $note = trim('Approved as exception leave (paid, not from your balance): ' . $exceptionReason . '. ' . (string) $note);
                 }
             }
+            if ($r['kind'] === 'correction') {
+                $this->applyCorrection($r, $reviewerId);
+            }
             // late notice: nothing to write — the sign-in already used (or will use) the notice
             if ($r['kind'] === 'early_leave') {
                 // signed out early before HR answered: the Half Day Absent penalty is lifted
@@ -303,6 +418,8 @@ class LeaveRequestService
                 match ($r['kind']) {
                     'leave' => 'Leave approved: ' . $r['leave_type_name'],
                     'early_leave' => 'You may leave early at ' . date('h:i A', strtotime('2000-01-01 ' . $r['leave_at'])),
+                    'correction' => 'Attendance fixed',
+                    'remote_day' => 'Work from home approved — use the time tracker on your computer',
                     default => 'Late arrival accepted',
                 } . ' (' . format_date($r['start_date'], 'd M') . ($r['end_date'] !== $r['start_date'] ? ' – ' . format_date($r['end_date'], 'd M') : '') . ')',
                 $note ?: null, '/portal/leave');
@@ -334,14 +451,34 @@ class LeaveRequestService
             $db->update('leave_requests', ['status' => 'rejected', 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'), 'review_note' => $note], ['id' => $requestId]);
             App::audit()->log('leave_request.rejected', 'leave_request', $requestId, 'Request of ' . $r['full_name'] . ' rejected', null, ['note' => $note], $reviewerId);
             App::get(NotifyService::class)->toEmployee((int) $r['employee_id'],
-                match ($r['kind']) { 'leave' => 'Leave not approved', 'early_leave' => 'Leaving early not approved', default => 'Late arrival notice not accepted' }
+                match ($r['kind']) { 'leave' => 'Leave not approved', 'early_leave' => 'Leaving early not approved', 'correction' => 'Attendance not changed', 'remote_day' => 'Work from home not approved', default => 'Late arrival notice not accepted' }
                     . ' (' . format_date($r['start_date'], 'd M') . ')',
                 ($note ? $note . ' ' : '') . match ($r['kind']) {
                     'leave' => 'Days without a sign-in are marked absent.',
                     'early_leave' => 'Please stay until the end of office time; signing out early counts as Half Day Absent.',
+                    'correction' => 'HR kept the attendance as it was.',
+                    'remote_day' => 'Please come to the office and sign in as usual.',
                     default => 'The late sign-in counts as Half Day Absent.',
                 }, '/portal/leave');
         });
+    }
+
+    /** Writes the corrected times with the app's rules: late from the sign-in time, Half Day Absent for leaving early. */
+    private function applyCorrection(array $r, ?int $reviewerId): void
+    {
+        $web = App::get(WebAttendanceService::class);
+        $date = $r['start_date'];
+        $in = $r['corr_check_in'] ? substr($r['corr_check_in'], 0, 5) : null;
+        $out = $r['corr_check_out'] ? substr($r['corr_check_out'], 0, 5) : null;
+        $reason = 'Fix request #' . $r['id'] . ': ' . mb_substr((string) $r['reason'], 0, 120);
+        $saved = $web->manualEntry((int) $r['employee_id'], $date, $in, $out, 'auto', $reason, $reviewerId);
+        // signing out before the office ended (and before any approved early-leave time) still counts as leaving early
+        if ($out !== null && $saved['status'] === AttendanceStatus::PRESENT
+            && new DateTimeImmutable($date . ' ' . $out) < $web->signOutAllowedFrom((int) $r['employee_id'], $date)) {
+            App::get(AttendanceService::class)->mark((int) $r['employee_id'], $date, AttendanceStatus::HALF_DAY_ABSENT, null, [
+                'remarks' => trim($saved['remarks'] . ' · Left early at ' . date('h:i A', strtotime('2000-01-01 ' . $out)) . ' without approval (was: present)'),
+            ], 'manual', $reviewerId);
+        }
     }
 
     /** A pending leave request covers the date (auto-absent waits for HR). */

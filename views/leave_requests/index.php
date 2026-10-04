@@ -1,4 +1,4 @@
-<div class="page-head"><div><h1>Leave requests</h1><p>Requests and late-arrival notices sent from the employee portal.</p></div></div>
+<div class="page-head"><div><h1>Leave requests</h1><p>Leave, late-arrival, leave-early and fix-attendance requests sent from the employee portal.</p></div></div>
 <div class="card">
     <nav class="tabs">
         <?php foreach (['pending' => 'Pending', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled', 'all' => 'All'] as $k => $l): ?>
@@ -14,6 +14,10 @@
             <tr>
                 <td><a class="strong" href="<?= e(url('/employees/' . $r['employee_id'])) ?>"><?= e($r['full_name']) ?></a><div class="small muted"><?= e($r['employee_code']) ?> · <?= e($r['department'] ?? '') ?></div></td>
                 <td><?php if ($r['kind'] === 'early_leave'): ?><span class="badge badge-purple">Leave early</span><div class="small muted">At <?= e(substr((string) $r['leave_at'], 0, 5)) ?></div>
+                    <?php elseif ($r['kind'] === 'correction'): $t = static fn ($v) => $v ? date('h:i A', strtotime((string) $v)) : '—'; ?><span class="badge badge-green">Fix attendance</span>
+                        <div class="small">Asks: <?= $r['corr_check_in'] ? 'in <b>' . e($t($r['corr_check_in'])) . '</b> ' : '' ?><?= $r['corr_check_out'] ? 'out <b>' . e($t($r['corr_check_out'])) . '</b>' : '' ?></div>
+                        <div class="small muted">Recorded: <?= $r['rec_status'] ? e(App\Models\AttendanceStatus::meta($r['rec_status'])['label']) . ' · in ' . e($t($r['rec_in'])) . ' · out ' . e($t($r['rec_out'])) : 'nothing' ?></div>
+                    <?php elseif ($r['kind'] === 'remote_day'): ?><span class="badge badge-teal">Work from home</span><div class="small muted">Time tracker on PC</div>
                     <?php elseif ($r['kind'] === 'late_arrival'): ?><span class="badge badge-amber">Late arrival</span><div class="small muted">Expected ~<?= e(substr((string) $r['expected_arrival'], 0, 5)) ?></div>
                     <?php else: ?><span class="badge badge-blue"><?= e($r['leave_type_name'] ?? 'Leave') ?></span><div class="small muted"><?= $r['day_part'] === 'half' ? 'Half day' : e(days($r['working_days'])) . ' working day(s)' ?><?= $r['uses_balance'] ? '' : ' · unpaid' ?></div><?php endif; ?></td>
                 <td class="nowrap"><?= e(format_date($r['start_date'], 'D, d M')) ?><?= $r['end_date'] !== $r['start_date'] ? '<br>→ ' . e(format_date($r['end_date'], 'D, d M')) : '' ?><div class="small muted">sent <?= e(format_datetime($r['created_at'])) ?></div></td>
