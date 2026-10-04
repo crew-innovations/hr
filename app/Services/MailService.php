@@ -19,7 +19,7 @@ class MailService
     /**
      * @param list<array{path:string,name:string}> $attachments
      */
-    public function send(string $toEmail, ?string $toName, string $subject, string $body, array $attachments = []): void
+    public function send(string $toEmail, ?string $toName, string $subject, string $body, array $attachments = [], ?bool $confidential = null): void
     {
         $settings = App::settings();
         $driver = (string) $settings->get('mail_driver', 'smtp');
@@ -69,13 +69,13 @@ class MailService
             $mail->addAddress($toEmail, (string) $toName);
             $mail->Subject = $subject;
             $mail->isHTML(true);
-            $mail->Body = $this->htmlBody($body, $attachments !== []);
+            $mail->Body = $this->htmlBody($body, $confidential ?? ($attachments !== []));
             $mail->AltBody = $body;
             foreach ($attachments as $attachment) {
                 if (!is_file($attachment['path'])) {
                     throw new \RuntimeException('Attachment not found: ' . $attachment['name']);
                 }
-                $mail->addAttachment($attachment['path'], $attachment['name'], PHPMailer::ENCODING_BASE64, 'application/pdf');
+                $mail->addAttachment($attachment['path'], $attachment['name'], PHPMailer::ENCODING_BASE64, $attachment['type'] ?? '');
             }
             $mail->send();
         } catch (MailException $e) {

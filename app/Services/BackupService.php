@@ -129,6 +129,69 @@ class BackupService
         return $file;
     }
 
+    /**
+     * Emails a fresh database backup off the server (so a Hostinger failure does not take the
+     * backups with it). The DB dump (.sql.gz) is small and fits email; stored files are not attached.
+     * @return array{sent:bool,reason:string,recipients:list<string>,size:int}
+     */
+    public function emailBackup(): array
+    {
+        $settings = App::settings();
+        $recipients = [];
+        foreach (preg_split('/[,;\s]+/', (string) $settings->get('backup_email_to', '')) as $addr) {
+            if (filter_var($addr, FILTER_VALIDATE_EMAIL)) {
+                $recipients[] = $addr;
+            }
+        }
+        if (!$recipients) {
+            foreach (App::db()->fetchAll("SELECT u.email FROM users u JOIN roles r ON r.id = u.role_id WHERE u.status = 'active' AND r.slug IN ('super_admin','admin')") as $u) {
+                if (filter_var($u['email'], FILTER_VALIDATE_EMAIL)) {
+                    $recipients[] = $u['email'];
+                }
+            }
+        }
+        $recipients = array_values(array_unique($recipients));
+        if (!$recipients) {
+            return ['sent' => false, 'reason' => 'no recipient', 'recipients' => [], 'size' => 0];
+        }
+        $file = $this->run();
+        $size = (int) filesize($file);
+        $limitMb = max(1, $settings->int('backup_email_max_mb', 20));
+        $company = (string) $settings->get('company_name', 'Crew HR');
+        $mail = App::get(MailService::class);
+        $date = date('D, d M Y');
+        if ($size > $limitMb * 1024 * 1024) {
+            // too big to email: tell them to download it from Settings > Backups instead
+            $body = "The $company database backup for $date is " . round($size / 1048576, 1) . " MB, larger than the $limitMb MB email limit,
+"
+                . "so it was not attached. Please download it from the HR system: Settings > Backups.
+
+The backup was still created on the server.";
+            foreach ($recipients as $to) {
+                $mail->send($to, null, "[$company] Backup too large to email ($date)", $body, [], false);
+            }
+            App::audit()->log('backup.email_skipped', 'backup', basename($file), 'Backup too large to email (' . round($size / 1048576, 1) . ' MB)');
+            return ['sent' => false, 'reason' => 'too large', 'recipients' => $recipients, 'size' => $size];
+        }
+        $body = "Attached is the $company database backup for $date (" . round($size / 1024) . " KB, gzip-compressed SQL).
+
+"
+            . "Keep it somewhere safe off the server. To restore: import it with phpMyAdmin, or
+"
+            . "gunzip -c " . basename($file) . " | mysql -u USER -p DBNAME
+
+"
+            . "Note: this is the database only. For the full backup with documents and photos, use Settings > Backups.
+"
+            . "Your .env file (APP_KEY) is needed to read encrypted settings — keep a copy of it too.";
+        $attachment = [['path' => $file, 'name' => basename($file), 'type' => 'application/gzip']];
+        foreach ($recipients as $to) {
+            $mail->send($to, null, "[$company] Database backup — $date", $body, $attachment, false);
+        }
+        App::audit()->log('backup.emailed', 'backup', basename($file), 'Database backup emailed to ' . implode(', ', $recipients));
+        return ['sent' => true, 'reason' => 'ok', 'recipients' => $recipients, 'size' => $size];
+    }
+
     /** @return list<array{name:string,size:int,time:int,full:bool}> */
     public function list(): array
     {

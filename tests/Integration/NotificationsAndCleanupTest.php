@@ -224,4 +224,48 @@ final class NotificationsAndCleanupTest extends DatabaseTestCase
         $this->db->update('employees', ['profile_status' => 'pending'], ['id' => $id]);
         $this->assertTrue(\App\Services\PortalAppGate::pushRequired(), 'asked straight away when the option is off');
     }
+
+    public function testBackupIsEmailedOffServer(): void
+    {
+        App::settings()->set('backup_email_to', 'owner@example.com, bad-addr, boss@example.com');
+        $r = App::get(\App\Services\BackupService::class)->emailBackup();
+        $this->assertTrue($r['sent']);
+        $this->assertSame(['owner@example.com', 'boss@example.com'], $r['recipients'], 'valid addresses only');
+        $this->assertGreaterThan(0, $r['size']);
+        $this->assertSame(1, $this->rows("SELECT COUNT(*) FROM audit_logs WHERE action = 'backup.emailed'"));
+
+        // no address set -> falls back to admin accounts
+        App::settings()->set('backup_email_to', '');
+        $r = App::get(\App\Services\BackupService::class)->emailBackup();
+        $this->assertTrue($r['sent']);
+        $this->assertContains((string) $this->db->fetchValue('SELECT email FROM users WHERE id = :id', ['id' => $this->admin]), $r['recipients']);
+    }
+
+    public function testCronStaleRaisesOneAlertForAdmins(): void
+    {
+        $sched = App::get(\App\Services\Scheduler::class);
+        App::settings()->set('cron_alert_enabled', '1');
+        App::settings()->set('cron_alert_minutes', '30');
+        $alerts = fn () => $this->rows("SELECT COUNT(*) FROM notifications WHERE title = 'Background jobs are not running'");
+
+        // nothing has ever run -> not flagged (fresh install / no visitors yet)
+        $this->db->query('DELETE FROM scheduled_tasks');
+        $this->assertFalse($sched->cronStale());
+
+        // last run 45 minutes ago -> stale, one alert
+        $this->db->query("INSERT INTO scheduled_tasks (task_name, last_run_at) VALUES ('x', :t)", ['t' => date('Y-m-d H:i:s', time() - 45 * 60)]);
+        $this->assertTrue($sched->cronStale());
+        $this->assertSame(1, $alerts());
+        $this->assertTrue($sched->cronStale(), 'still stale');
+        $this->assertSame(1, $alerts(), 'but only one alert per stretch');
+
+        // cron recovers -> not stale, no banner
+        $this->db->query("UPDATE scheduled_tasks SET last_run_at = NOW()");
+        $this->assertFalse($sched->cronStale());
+
+        // switched off -> never flagged
+        $this->db->query("UPDATE scheduled_tasks SET last_run_at = :t", ['t' => date('Y-m-d H:i:s', time() - 120 * 60)]);
+        App::settings()->set('cron_alert_enabled', '0');
+        $this->assertFalse($sched->cronStale());
+    }
 }

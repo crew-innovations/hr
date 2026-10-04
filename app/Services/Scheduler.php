@@ -85,6 +85,23 @@ class Scheduler
                 $processed = $service->process();
                 return count($pulled) . " device(s) pulled, {$processed['imported']} day(s) processed";
             }],
+            'backup_email' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
+                $settings = App::settings();
+                if (!$settings->bool('backup_email_enabled')) {
+                    return 'off';
+                }
+                $today = date('Y-m-d');
+                $weekly = $settings->get('backup_email_frequency', 'weekly') !== 'daily';
+                if ($weekly && (int) date('N') !== 1 && $settings->get('backup_email_last') !== '') {
+                    return 'not due';
+                }
+                if ($settings->get('backup_email_last') === $today) {
+                    return 'already sent today';
+                }
+                $r = App::get(BackupService::class)->emailBackup();
+                $settings->set('backup_email_last', $today);
+                return $r['sent'] ? 'emailed to ' . count($r['recipients']) : 'not sent (' . $r['reason'] . ')';
+            }],
             'backup' => ['interval' => 86400, 'web' => false, 'run' => function (): string {
                 if (!Env::get('BACKUP_ENABLED', true)) {
                     return 'disabled';
@@ -166,5 +183,36 @@ class Scheduler
     public function status(): array
     {
         return App::db()->fetchAll('SELECT * FROM scheduled_tasks ORDER BY task_name');
+    }
+
+    /** Minutes since any scheduled task last ran, or null if none has ever run. */
+    public function minutesSinceLastRun(): ?int
+    {
+        $last = App::db()->fetchValue('SELECT MAX(last_run_at) FROM scheduled_tasks');
+        return $last === null ? null : max(0, (int) round((time() - strtotime((string) $last)) / 60));
+    }
+
+    /**
+     * True when background jobs look stopped (cron down). Checked cheaply on admin page loads,
+     * and once per stale stretch an alert is sent to admins (notification + queued email).
+     */
+    public function cronStale(): bool
+    {
+        $settings = App::settings();
+        if (!$settings->bool('cron_alert_enabled')) {
+            return false;
+        }
+        $mins = $this->minutesSinceLastRun();
+        $threshold = max(5, $settings->int('cron_alert_minutes', 30));
+        if ($mins === null || $mins < $threshold) {
+            return false;
+        }
+        $lastAlert = (string) $settings->get('cron_alert_sent_at', '');
+        if ($lastAlert === '' || strtotime($lastAlert) < time() - 3 * 3600) {
+            $settings->set('cron_alert_sent_at', date('Y-m-d H:i:s'));
+            App::get(NotifyService::class)->toPermission('settings.manage', 'Background jobs are not running',
+                "No scheduled job has run for about $mins minutes. Reminders, absence marking, the remote tracker and emails depend on the cron job. Please check Advanced > Cron Jobs in hPanel.", '/settings/maintenance', true);
+        }
+        return true;
     }
 }

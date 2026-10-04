@@ -17,6 +17,8 @@ $badgeCount = count($notifications) + $notifyService->unreadCount((int) $user['i
 $pendingRequests = can('leave_requests.manage') ? (int) App\Core\App::db()->fetchValue("SELECT COUNT(*) FROM leave_requests WHERE status = 'pending'") : 0;
 $pendingClaims = can('allowances.manage') ? App\Core\App::get(App\Services\AllowanceService::class)->pendingCount() : 0;
 $pendingProfiles = can('employees.review') ? (int) App\Core\App::db()->fetchValue("SELECT COUNT(*) FROM employees WHERE profile_status = 'submitted' AND deleted_at IS NULL") : 0;
+$cronStale = can('settings.manage') ? App\Core\App::get(App\Services\Scheduler::class)->cronStale() : false;
+$cronMins = $cronStale ? App\Core\App::get(App\Services\Scheduler::class)->minutesSinceLastRun() : null;
 $flash = App\Core\Session::pullFlash();
 // HR is on a network that employees were blocked from today: very likely the office got a new internet address
 $reqIp = App\Core\App::request()?->ip() ?? '';
@@ -158,6 +160,11 @@ foreach ($nav as $item) {
         </header>
 
         <main class="content">
+            <?php if ($cronStale): ?>
+                <div class="alert alert-error" role="alert"><?= icon('alert') ?><div style="flex:1"><b>Background jobs are not running<?= $cronMins !== null ? ' (nothing for about ' . (int) $cronMins . ' minutes)' : '' ?>.</b>
+                    Sign-out reminders, absence marking, the remote time tracker, emails and push notifications all depend on the cron job. Please check <b>hPanel → Advanced → Cron Jobs</b> (every minute: <code>* * * * *</code>).
+                    <a class="btn btn-sm mt-1" href="<?= e(url('/settings/system')) ?>">See last job run</a></div></div>
+            <?php endif; ?>
             <?php if ($blockedHere > 0): ?>
                 <div class="alert alert-warning" role="status"><?= icon('wifi-off') ?><div style="flex:1"><b><?= $blockedHere ?> employee<?= $blockedHere > 1 ? 's' : '' ?> could not sign in today from the network you are on now (<code><?= e($reqIp) ?></code>).</b>
                     If you are in the office, the office internet address has changed (for example after the router restarted).

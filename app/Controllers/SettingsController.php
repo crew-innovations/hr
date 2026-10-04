@@ -27,6 +27,7 @@ final class SettingsController extends Controller
         'portal' => ['Employee portal', 'Self-service access, invitations and leave requests', 'user'],
         'sign_in' => ['Attendance sign-in', 'Office Wi-Fi IP, opening time, live selfie face check, auto absent', 'fingerprint'],
         'remote' => ['Remote work', 'Time tracker for remote workers: random screenshots, activity, hours', 'monitor'],
+        'maintenance' => ['Maintenance', 'Off-server backups and background-job health alerts', 'database'],
         'integrations' => ['Slack', 'Late sign-in alerts, leave requests and error alerts in Slack', 'send'],
     ];
 
