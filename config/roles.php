@@ -23,7 +23,7 @@ return [
             'advances.view', 'advances.manage', 'allowances.manage',
             'payslips.view', 'payslips.generate', 'payslips.email',
             'reports.view', 'reports.export',
-            'email_logs.view',
+            'email_logs.view', 'announcements.manage',
         ],
     ],
     'employee' => [

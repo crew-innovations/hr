@@ -696,3 +696,13 @@ body.gated .appbar, body.gated .app-main, body.gated .tabbar { visibility: hidde
 .plain-list { margin: 0; padding-left: 18px; }
 .plain-list li { margin-bottom: 6px; }
 .btn-lg { padding: 11px 20px; font-size: 15px; }
+
+/* announcements / notice board */
+.notice-list { display: flex; flex-direction: column; gap: 10px; }
+.notice { display: block; text-decoration: none; color: inherit; border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
+a.notice:hover { border-color: var(--primary); }
+.notice-pin { border-left: 4px solid #f0b44c; }
+.notice-head { display: flex; align-items: center; gap: 6px; font-size: 15px; color: var(--text); }
+.notice-head b { flex: 1; }
+.notice-body { margin-top: 4px; color: var(--text-2, var(--muted)); font-size: 14px; }
+.notice-date { margin-top: 6px; font-size: 12px; color: var(--muted); }

@@ -13,6 +13,19 @@ $advanceTotal = App\Support\Money::fromMinor(array_sum(array_map(fn ($a) => App\
     <div class="banner-task" style="background:#eaf0fd;border-color:#cbd8f6;color:#1d3f94"><?= icon('clock') ?><span><strong>Profile under review</strong>HR is reviewing your profile. Sign-in is enabled after approval.</span></div>
 <?php endif; ?>
 
+<?php if (!empty($announcements)): ?>
+<div class="notice-list mb-2">
+    <?php foreach (array_slice($announcements, 0, 3) as $a): ?>
+        <a class="notice<?= $a['pinned'] ? ' notice-pin' : '' ?>" href="<?= e(url('/portal/notices')) ?>">
+            <div class="notice-head"><?= icon('bell', 'icon icon-sm') ?><b><?= e($a['title']) ?></b><?= $a['pinned'] ? '<span class="badge badge-amber">Pinned</span>' : '' ?></div>
+            <div class="notice-body"><?= nl2br(e(mb_strimwidth(trim($a['body']), 0, 160, '…'))) ?></div>
+            <div class="notice-date"><?= e(format_date($a['published_at'], 'D, d M')) ?></div>
+        </a>
+    <?php endforeach; ?>
+    <?php if (count($announcements) > 3): ?><a class="small" href="<?= e(url('/portal/notices')) ?>">See all notices →</a><?php endif; ?>
+</div>
+<?php endif; ?>
+
 <?= \App\Core\View::partial('portal/_punch', ['ctx' => $ctx, 'employee' => $employee]) ?>
 
 <h2 class="section">Overview</h2>

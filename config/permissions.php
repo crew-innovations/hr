@@ -62,6 +62,9 @@ return [
         'email_logs.view' => 'View email logs',
         'audit_logs.view' => 'View audit logs',
     ],
+    'Announcements' => [
+        'announcements.manage' => 'Post & manage company announcements',
+    ],
     'Administration' => [
         'settings.manage' => 'Manage system settings',
         'users.manage' => 'Manage users & roles',

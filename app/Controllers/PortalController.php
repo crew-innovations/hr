@@ -67,6 +67,7 @@ final class PortalController extends Controller
         $employee = $this->employee();
         return $this->page('portal/dashboard', [
             'docRequests' => App::get(OnboardingService::class)->openDocumentRequests($this->employeeId()),
+            'announcements' => App::get(\App\Services\AnnouncementService::class)->forEmployee($employee),
             'title' => 'Home',
             'employee' => $employee,
             'ctx' => App::get(WebAttendanceService::class)->context($employee, $request->ip()),
@@ -380,6 +381,14 @@ final class PortalController extends Controller
     }
 
     // ------------------------------------------------------------------ remote time tracker
+    public function notices(Request $request): Response
+    {
+        return $this->page('portal/notices', [
+            'title' => 'Notices',
+            'items' => App::get(\App\Services\AnnouncementService::class)->forEmployee($this->employee()),
+        ]);
+    }
+
     public function tracker(Request $request): Response
     {
         $employee = $this->employee();

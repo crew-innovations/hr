@@ -85,6 +85,10 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/tracker', [C\TrackerController::class, 'index'], ['can:attendance.view']);
         $r->get('/tracker/zip', [C\TrackerController::class, 'zip'], ['can:attendance.view']);
         $r->get('/tracker/shots/{id}', [C\TrackerController::class, 'image'], ['can:attendance.view']);
+        $r->get('/announcements', [C\AnnouncementController::class, 'index'], ['can:announcements.manage']);
+        $r->post('/announcements', [C\AnnouncementController::class, 'store'], ['can:announcements.manage']);
+        $r->post('/announcements/{id}/pin', [C\AnnouncementController::class, 'pin'], ['can:announcements.manage']);
+        $r->post('/announcements/{id}/delete', [C\AnnouncementController::class, 'delete'], ['can:announcements.manage']);
         $r->get('/leave-requests', [C\LeaveRequestController::class, 'index'], ['can:leaves.view|leave_requests.manage']);
         $r->post('/leave-requests/{id}/approve', [C\LeaveRequestController::class, 'approve'], ['can:leave_requests.manage']);
         $r->post('/leave-requests/{id}/reject', [C\LeaveRequestController::class, 'reject'], ['can:leave_requests.manage']);
@@ -209,6 +213,7 @@ $router->group('', ['csrf'], function ($r): void {
             $r->post('/documents/{id}/delete', [C\PortalController::class, 'deleteDocument']);
             $r->get('/documents/{id}', [C\PortalController::class, 'document']);
             $r->get('/photo', [C\PortalController::class, 'photo']);
+            $r->get('/notices', [C\PortalController::class, 'notices']);
             $r->get('/tracker', [C\PortalController::class, 'tracker']);
             $r->post('/tracker/start', [C\PortalController::class, 'trackerStart'], ['throttle:30,10']);
             $r->post('/tracker/beat', [C\PortalController::class, 'trackerBeat'], ['throttle:200,60']);

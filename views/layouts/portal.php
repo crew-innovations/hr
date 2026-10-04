@@ -59,6 +59,7 @@ $requirePush = App\Services\PortalAppGate::pushRequired();
             <div class="dropdown-head"><?= e($user['name']) ?><br><?= e($user['email']) ?></div>
             <a href="<?= e(url('/profile')) ?>"><?= icon('key', 'icon icon-sm') ?> Change password</a>
             <button type="button" data-push-enable data-push-test><?= icon('bell', 'icon icon-sm') ?> Test notifications</button>
+            <a href="<?= e(url('/portal/notices')) ?>"><?= icon('bell', 'icon icon-sm') ?> Company notices</a>
             <a href="<?= e(url('/guide')) ?>"><?= icon('info', 'icon icon-sm') ?> How to use Crew</a>
             <?php if (can('dashboard.view')): ?><a href="<?= e(url('/')) ?>"><?= icon('dashboard', 'icon icon-sm') ?> Admin panel</a><?php endif; ?>
             <div class="divider"></div>
