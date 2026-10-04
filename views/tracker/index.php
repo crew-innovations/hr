@@ -27,7 +27,7 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
         <?= \App\Core\View::partial('partials/empty', ['icon' => 'monitor', 'title' => 'No remote workers', 'text' => 'Open an employee → Edit → Attendance source: "Remote (time tracker on PC)".']) ?>
     <?php else: ?>
     <div class="table-wrap"><table class="table">
-        <thead><tr><th>Employee</th><th>Now</th><th>Started</th><th>Last activity</th><th>Active</th><th>Idle</th><th>Screenshots</th><th>Attendance</th><th></th></tr></thead>
+        <thead><tr><th>Employee</th><th>Now</th><th>Started</th><th>Last activity</th><th>Active</th><th>Activity %</th><th>Idle</th><th>Screenshots</th><th>Attendance</th><th></th></tr></thead>
         <tbody><?php foreach ($rows as $r): $t = $r['today']; $pct = min(100, (int) round($t['active_seconds'] / 60 / max(1, $fullDay) * 100)); ?>
             <tr class="<?= $employee && (int) $employee['id'] === (int) $r['id'] ? 'row-selected' : '' ?>">
                 <td><a class="strong" href="<?= e(url('/employees/' . $r['id'])) ?>"><?= e($r['full_name']) ?></a><div class="small muted"><?= e($r['designation'] ?? '') ?></div></td>
@@ -35,6 +35,7 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
                 <td><?= e($time($t['first_start'])) ?></td>
                 <td><?= e($time($t['last_beat'])) ?></td>
                 <td class="nowrap"><b><?= e($fmt($t['active_seconds'])) ?></b><div class="meter" title="<?= $pct ?>% of a full day"><span style="width:<?= $pct ?>%"></span></div></td>
+                <td class="nowrap"><?php $ap = (int) $t['activity_percent']; ?><span class="badge <?= $ap >= 60 ? 'badge-green' : ($ap >= 30 ? 'badge-amber' : 'badge-red') ?>"><?= $ap ?>%</span><div class="small muted">keyboard / mouse</div></td>
                 <td class="muted"><?= e($fmt($t['idle_seconds'])) ?></td>
                 <td><?= (int) $t['screenshots'] ?></td>
                 <td><?= $r['status'] ? '<span class="badge ' . e('badge-' . (AttendanceStatus::meta($r['status'])['tone'] ?? 'gray')) . '">' . e(AttendanceStatus::meta($r['status'])['label']) . '</span>' : '<span class="muted">—</span>' ?></td>

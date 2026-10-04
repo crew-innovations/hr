@@ -84,6 +84,7 @@ final class TimeTrackerTest extends DatabaseTestCase
         $today = $this->t->today($id, '2026-09-28', $this->at('09:50:00'));
         $this->assertSame(30 * 60, $today['active_seconds']);
         $this->assertSame(15 * 60, $today['idle_seconds']);
+        $this->assertSame(67, $today['activity_percent'], '30 active of 45 total = 67%');
         $this->assertTrue($today['online']);
         $this->assertSame(30, (int) $this->record($id)['worked_minutes']);
 

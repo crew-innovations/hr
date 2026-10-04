@@ -39,3 +39,14 @@ Upload `crew-hr-1.9.0.zip` to `public_html`, extract and overwrite, then open th
 
 No settings are required to keep the old behaviour: the tracker is only used for employees whose source is
 Remote or who have an approved work-from-home day; everyone else signs in as before.
+
+## 1.9.1 — Activity tracking
+* The tracker now shows an **activity %** (share of time with keyboard / mouse movement), like Upwork, in
+  HR → Remote Workers and on the employee's tracker page. Sitting with the screen shared but not working
+  shows a low %, turns **idle** and is **not counted**.
+* Idle is detected across the whole computer (also in VS Code) and, as a backup, from activity in the Crew tab.
+  Default idle cut-off tightened to **3 minutes** (Settings → Remote work).
+* Closing the tab or stopping the share while tracking now shows a **browser warning** first; either way HR is
+  notified and the time stops counting.
+
+Upload `crew-hr-1.9.1.zip`, extract and overwrite, open the site once. No new settings required.

@@ -17,6 +17,10 @@
     let stream = null, track = null, video = null, idle = null, idleAbort = null;
     let state = 'active';
     let beatTimer = null, shotTimer = null, clockTimer = null, lastTick = 0;
+    let localActivityAt = Date.now(); // last keyboard / mouse inside this tab
+    let idleThresholdMs = 180000;
+    ['mousemove', 'mousedown', 'keydown', 'wheel', 'scroll', 'touchstart'].forEach((ev) =>
+        window.addEventListener(ev, () => { localActivityAt = Date.now(); }, { passive: true, capture: true }));
 
     const show = (el, text) => { if (!el) return; el.hidden = !text; if (text) el.textContent = text; };
     const fmt = (s) => Math.floor(s / 3600) + 'h ' + String(Math.floor((s % 3600) / 60)).padStart(2, '0') + 'm';
@@ -64,15 +68,20 @@
             show(ui.error, '');
         } catch (e) { show(ui.error, 'Could not ask for the activity check: ' + e.message); }
     });
+    function computeState() {
+        if (idle && idle.screenState === 'locked') return 'locked';
+        const localActive = Date.now() - localActivityAt < idleThresholdMs;
+        if (idle) return (idle.userState === 'active' || localActive) ? 'active' : 'idle';
+        // no OS detector: fall back to this tab's keyboard / mouse only
+        return localActive ? 'active' : 'idle';
+    }
     async function startIdle(minutes) {
+        idleThresholdMs = Math.max(60, minutes * 60) * 1000;
         if (!hasIdle || !(await idlePermission())) return false;
         idleAbort = new AbortController();
         idle = new IdleDetector();
-        idle.addEventListener('change', () => {
-            state = idle.screenState === 'locked' ? 'locked' : (idle.userState === 'idle' ? 'idle' : 'active');
-            paint();
-        });
-        await idle.start({ threshold: Math.max(60, minutes * 60) * 1000, signal: idleAbort.signal });
+        idle.addEventListener('change', () => { state = computeState(); paint(); });
+        await idle.start({ threshold: idleThresholdMs, signal: idleAbort.signal });
         return true;
     }
 
@@ -136,6 +145,7 @@
     // ---- heartbeat every minute ----
     async function beat() {
         if (!session) return;
+        state = computeState();
         const res = await post(root.dataset.beatUrl, { token: session.token, state });
         if (res.today) activeSeconds = res.today.active_seconds;
         if (res.stop) end(res.reason || 'Tracking stopped.', false);
@@ -143,9 +153,10 @@
 
     function tickClock() {
         const now = Date.now();
+        if (session) state = computeState();
         if (session && state === 'active' && !inBreak() && lastTick) activeSeconds += Math.round((now - lastTick) / 1000);
         lastTick = now;
-        if (session && (now / 1000 | 0) % 15 === 0) paint();
+        if (session) paint();
         ui.clock.textContent = fmt(activeSeconds);
     }
 
@@ -189,8 +200,8 @@
         track.addEventListener('ended', () => end('You stopped sharing the screen, so tracking stopped. Press Start work to continue.', true, 'share_stopped'));
         ui.start.hidden = true; ui.hint.hidden = true; if (ui.running) ui.running.hidden = false;
         show(ui.message, res.message);
-        state = 'active';
-        if (idle) state = idle.screenState === 'locked' ? 'locked' : (idle.userState === 'idle' ? 'idle' : 'active');
+        localActivityAt = Date.now();
+        state = computeState();
         paint();
         lastTick = Date.now();
         clockTimer = setInterval(tickClock, 1000);

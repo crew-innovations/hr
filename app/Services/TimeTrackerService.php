@@ -247,7 +247,7 @@ final class TimeTrackerService
         );
     }
 
-    /** @return array{active_seconds:int,idle_seconds:int,sessions:int,screenshots:int,first_start:?string,last_beat:?string,online:bool} */
+    /** @return array{active_seconds:int,idle_seconds:int,sessions:int,screenshots:int,first_start:?string,last_beat:?string,online:bool,activity_percent:int} */
     public function today(int $employeeId, string $date, ?DateTimeImmutable $now = null): array
     {
         $now ??= new DateTimeImmutable();
@@ -262,6 +262,8 @@ final class TimeTrackerService
             'active_seconds' => (int) $row['a'], 'idle_seconds' => (int) $row['i'], 'sessions' => (int) $row['n'], 'screenshots' => $shots,
             'first_start' => $row['f'], 'last_beat' => $row['l'],
             'online' => (int) $row['open_sessions'] > 0 && $row['l'] && $now->getTimestamp() - strtotime($row['l']) <= self::MAX_GAP,
+            // Upwork-style activity level: share of tracked time with keyboard / mouse movement
+            'activity_percent' => ($tot = (int) $row['a'] + (int) $row['i']) > 0 ? (int) round((int) $row['a'] / $tot * 100) : 0,
         ];
     }
 

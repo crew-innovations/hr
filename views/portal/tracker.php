@@ -16,6 +16,7 @@ $fmt = static fn (int $s) => intdiv($s, 3600) . 'h ' . str_pad((string) intdiv($
                 <div class="t-label">Worked today (active)</div>
                 <div class="tracker-clock" data-tracker-clock><?= e($fmt((int) $today['active_seconds'])) ?></div>
                 <div class="small muted">Full day: <?= intdiv($fullDay, 60) ?>h<?= $fullDay % 60 ? ' ' . ($fullDay % 60) . 'm' : '' ?> · Office <?= e($hours[1]) ?> – <?= e($hours[2]) ?></div>
+                <div class="small" style="margin-top:4px">Activity (keyboard / mouse): <b data-tracker-activity-pct><?= (int) $today['activity_percent'] ?>%</b> · idle time is not counted</div>
             </div>
             <span class="tracker-state" data-tracker-state><?= $today['online'] ? 'Tracking on another window' : 'Not tracking' ?></span>
         </div>
@@ -30,7 +31,7 @@ $fmt = static fn (int $s) => intdiv($s, 3600) . 'h ' . str_pad((string) intdiv($
             <button type="button" class="btn btn-primary btn-lg" data-tracker-start <?= $block ? 'disabled' : '' ?>><?= icon('monitor') ?> Start work</button>
         </div>
         <p class="small muted" data-tracker-hint>When you press <b>Start work</b>, choose <b>Entire screen</b> and press <b>Share</b>. Keep this tab open (you can minimise it) while you work.</p>
-        <p class="small" data-tracker-running hidden style="color:var(--red)"><b>Tracking is on.</b> It stops by itself at the end of office hours. If you stop sharing or close this tab, HR is notified and the time does not count.</p>
+        <p class="small" data-tracker-running hidden style="color:var(--red)"><b>Tracking is on.</b> It stops by itself at the end of office hours. <b>Do not close this tab or stop sharing</b> — if you do, your browser will warn you, the time tracker stops, HR is notified, and that time does not count.</p>
 
         <div class="tracker-last" data-tracker-last hidden>
             <div class="t-label">Last screenshot <span data-tracker-last-time></span></div>
