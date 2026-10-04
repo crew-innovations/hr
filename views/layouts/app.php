@@ -35,6 +35,7 @@ $nav = [
     ['url' => '/leaves', 'icon' => 'leave', 'label' => 'Leaves', 'can' => 'leaves.view'],
     ['url' => '/announcements', 'icon' => 'bell', 'label' => 'Announcements', 'can' => 'announcements.manage'],
     ['url' => '/attendance/sign-ins', 'icon' => 'fingerprint', 'label' => 'Sign-in Log', 'can' => 'attendance.view'],
+    ['url' => '/shifts', 'icon' => 'clock', 'label' => 'Shifts', 'can' => 'attendance.edit'],
     ['url' => '/tracker', 'icon' => 'monitor', 'label' => 'Remote Workers', 'can' => 'attendance.view'],
     ['section' => 'Payroll'],
     ['url' => '/payroll', 'icon' => 'wallet', 'label' => 'Payroll', 'can' => 'payroll.view'],

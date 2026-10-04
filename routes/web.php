@@ -85,6 +85,10 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/tracker', [C\TrackerController::class, 'index'], ['can:attendance.view']);
         $r->get('/tracker/zip', [C\TrackerController::class, 'zip'], ['can:attendance.view']);
         $r->get('/tracker/shots/{id}', [C\TrackerController::class, 'image'], ['can:attendance.view']);
+        $r->get('/shifts', [C\ShiftController::class, 'index'], ['can:attendance.edit']);
+        $r->post('/shifts', [C\ShiftController::class, 'store'], ['can:attendance.edit']);
+        $r->post('/shifts/{id}', [C\ShiftController::class, 'update'], ['can:attendance.edit']);
+        $r->post('/shifts/{id}/delete', [C\ShiftController::class, 'delete'], ['can:attendance.edit']);
         $r->get('/announcements', [C\AnnouncementController::class, 'index'], ['can:announcements.manage']);
         $r->post('/announcements', [C\AnnouncementController::class, 'store'], ['can:announcements.manage']);
         $r->post('/announcements/{id}/pin', [C\AnnouncementController::class, 'pin'], ['can:announcements.manage']);

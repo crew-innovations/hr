@@ -103,6 +103,8 @@ $select = function (string $name, string $label, array $options, bool $blank = f
         <div class="form-section-desc">Map the employee to a biometric device for automatic attendance (optional).</div>
         <div class="form-grid-3">
             <?= $select('attendance_provider', 'Attendance source', ['web' => 'Portal sign-in (office Wi-Fi + selfie)', 'remote' => 'Remote (time tracker on PC)', 'manual' => 'Manual entry by HR', 'csv' => 'CSV / Excel import', 'biometric' => 'Biometric device']) ?>
+            <?php $shiftOpts = ['' => 'Company default hours']; foreach (App\Core\App::get(App\Services\ShiftService::class)->all(true) as $sh) { $shiftOpts[(string) $sh['id']] = $sh['name'] . ' (' . App\Core\App::get(App\Services\ShiftService::class)->label($sh) . ')'; } ?>
+            <div class="field"><label for="shift_id">Work shift</label><select id="shift_id" name="shift_id"><?php foreach ($shiftOpts as $sv => $sl): ?><option value="<?= e($sv) ?>"<?= (string) old('shift_id', $e['shift_id'] ?? '') === (string) $sv ? ' selected' : '' ?>><?= e($sl) ?></option><?php endforeach; ?></select><div class="help">Custom hours, weekly-off and (for remote) required hours. Manage under <a href="<?= e(url('/shifts')) ?>">Shifts</a>.</div></div>
             <?= $field('biometric_id', 'Biometric employee ID', 'text', ['placeholder' => 'ID enrolled on the device, e.g. 102']) ?>
             <?= $select('biometric_device_id', 'Biometric device', array_column($devices, 'name', 'id'), true) ?>
             <?= $field('slack_user_id', 'Slack member ID (optional)', 'text', ['placeholder' => 'e.g. U04ABC123 — for “you are late” DMs']) ?>

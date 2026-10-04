@@ -115,7 +115,7 @@ final class TimeTrackerTest extends DatabaseTestCase
             $this->t->start($id, true, null, null, $this->at('17:05:00'));
             $this->fail('after office hours');
         } catch (BusinessRuleException $e) {
-            $this->assertStringContainsString('Office hours are over', $e->getMessage());
+            $this->assertStringContainsString('is over', $e->getMessage());
         }
         // the activity check is required by default
         $other = $this->remote('No Activity Check');

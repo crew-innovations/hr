@@ -48,8 +48,14 @@ final class TimeTrackerService
         return max(1, min(60, $this->settings()->int('remote_idle_minutes', 5)));
     }
 
-    public function fullDayMinutes(string $date): int
+    /** @var array<int,array<string,mixed>> */
+    private array $empCache = [];
+
+    public function fullDayMinutes(string $date, ?array $employee = null): int
     {
+        if ($employee && ($shift = $this->shift($employee)) !== null) {
+            return App::get(ShiftService::class)->fullDayMinutes($shift, $date);
+        }
         $setting = $this->settings()->int('remote_full_day_minutes', 0);
         if ($setting <= 0) {
             return max(30, WorkHours::workMinutes($date)); // office hours minus the break
@@ -57,6 +63,59 @@ final class TimeTrackerService
         // a shorter day (e.g. Saturday) needs proportionally less
         $normal = max(1, WorkHours::workMinutes('2000-01-03'));
         return max(30, WorkHours::isShortDay($date) ? intdiv($setting * WorkHours::workMinutes($date), $normal) : $setting);
+    }
+
+    /** The employee's shift, or null for company defaults. */
+    private function shift(array $employee): ?array
+    {
+        return App::get(ShiftService::class)->forEmployee($employee);
+    }
+
+    private function emp(int $employeeId): array
+    {
+        return $this->empCache[$employeeId] ??= $this->employee($employeeId);
+    }
+
+    /** End of the work window for an employee's work-date (next day for an overnight shift). */
+    private function windowEnd(array $employee, string $date): DateTimeImmutable
+    {
+        $shift = $this->shift($employee);
+        return $shift ? App::get(ShiftService::class)->window($shift, $date)[1] : WorkHours::at($date, 'end');
+    }
+
+    private function windowOpens(array $employee, string $date): DateTimeImmutable
+    {
+        $shift = $this->shift($employee);
+        return $shift ? App::get(ShiftService::class)->opensAt($shift, $date) : WorkHours::at($date, 'opens');
+    }
+
+    /** Seconds between two moments for an employee, excluding any fixed break (flexible break = none). */
+    private function activeBetween(array $employee, string $date, DateTimeImmutable $from, DateTimeImmutable $to): int
+    {
+        $total = max(0, $to->getTimestamp() - $from->getTimestamp());
+        $shift = $this->shift($employee);
+        if ($shift === null) {
+            return WorkHours::secondsOutsideBreak($from, $to);
+        }
+        $break = App::get(ShiftService::class)->breakWindow($shift, $date);
+        if ($break === null) {
+            return $total; // flexible break: idle time already does not count
+        }
+        $overlap = min($to->getTimestamp(), $break[1]->getTimestamp()) - max($from->getTimestamp(), $break[0]->getTimestamp());
+        return $total - max(0, $overlap);
+    }
+
+    /** The work-date a moment belongs to for an employee, or null if outside the window. */
+    private function workDateFor(array $employee, DateTimeImmutable $now): ?string
+    {
+        $shift = $this->shift($employee);
+        return $shift ? App::get(ShiftService::class)->workDateFor($shift, $now) : $now->format('Y-m-d');
+    }
+
+    private function isWorkingDate(array $employee, string $date): bool
+    {
+        $shift = $this->shift($employee);
+        return $shift ? App::get(ShiftService::class)->isWorkingDate($shift, $date) : App::get(CalendarService::class)->isWorkingDate($date);
     }
 
     public function keepHours(): int
@@ -80,18 +139,28 @@ final class TimeTrackerService
     /** Why tracking cannot start right now, or null. */
     public function blockReason(array $employee, DateTimeImmutable $now): ?string
     {
-        $date = $now->format('Y-m-d');
+        $nowDate = $now->format('Y-m-d');
         if (!$this->enabled()) {
             return 'The time tracker is switched off. Please contact HR.';
         }
-        if (!$this->canTrack($employee, $date)) {
+        if (!$this->canTrack($employee, $nowDate) && !$this->canTrack($employee, $now->modify('-1 day')->format('Y-m-d'))) {
             return 'The time tracker is only for remote workers, or for a work-from-home day approved by HR (Leave → Work from home).';
         }
         if ($employee['profile_status'] !== 'approved' || empty($employee['joining_date'])) {
             return 'Your profile must be approved by HR first.';
         }
-        if (!App::get(CalendarService::class)->isWorkingDate($date)) {
-            return 'Today is not a working day.';
+        $shift = $this->shift($employee);
+        // the work-date this moment belongs to (handles overnight shifts past midnight)
+        $date = $this->workDateFor($employee, $now);
+        if ($date === null) {
+            $open = $shift ? App::get(ShiftService::class)->opensAt($shift, $nowDate) : WorkHours::at($nowDate, 'opens');
+            $endLabel = $shift ? App::get(ShiftService::class)->window($shift, $nowDate)[1] : WorkHours::at($nowDate, 'end');
+            return $now < $open
+                ? 'Your shift has not started yet (from ' . $open->format('h:i A') . ').'
+                : 'Your shift is over (' . $endLabel->format('h:i A') . '). Tracking runs only during your shift.';
+        }
+        if (!$this->isWorkingDate($employee, $date)) {
+            return 'That day is a day off for you.';
         }
         if ($date < $employee['joining_date'] || (!empty($employee['exit_date']) && $date > $employee['exit_date'])) {
             return 'You are not employed on this date.';
@@ -103,15 +172,11 @@ final class TimeTrackerService
         if ($record && $record['status'] === AttendanceStatus::ABSENT && $record['source'] !== 'remote') {
             return 'Today is already marked Absent. Please contact HR.';
         }
-        if ($now < WorkHours::at($date, 'opens')) {
-            return 'Tracking starts at ' . WorkHours::at($date, 'opens')->format('h:i A') . '.';
+        if ($now < $this->windowOpens($employee, $date)) {
+            return 'Tracking starts at ' . $this->windowOpens($employee, $date)->format('h:i A') . '.';
         }
-        if ($now >= WorkHours::at($date, 'end')) {
-            return 'Office hours are over (' . WorkHours::at($date, 'end')->format('h:i A') . '). Tracking runs only during office hours.';
-        }
-        $closes = App::get(WebAttendanceService::class)->signInClosesAt($date);
-        if ($closes && $now >= $closes && !$record) {
-            return 'Starting closed at ' . $closes->format('h:i A') . ' (more than ' . App::get(WebAttendanceService::class)->lateLimitLabel() . ' late). Today is marked Absent.';
+        if ($now >= $this->windowEnd($employee, $date)) {
+            return 'Your shift is over (' . $this->windowEnd($employee, $date)->format('h:i A') . '). Tracking runs only during your shift.';
         }
         return null;
     }
@@ -127,7 +192,7 @@ final class TimeTrackerService
         if (!$activityCheck && $this->settings()->bool('remote_require_activity_check')) {
             throw new BusinessRuleException('Allow the activity check first (Google Chrome or Microsoft Edge on a computer).');
         }
-        $date = $now->format('Y-m-d');
+        $date = $this->workDateFor($employee, $now) ?? $now->format('Y-m-d');
         $db = App::db();
         // one tracker at a time: another open window / PC stops
         $db->query("UPDATE time_sessions SET ended_at = last_beat_at, end_reason = 'replaced' WHERE employee_id = :e AND ended_at IS NULL", ['e' => $employeeId]);
@@ -139,23 +204,32 @@ final class TimeTrackerService
         ]);
         $message = 'Tracking started at ' . $now->format('h:i A') . '.';
         $record = $db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employeeId, 'd' => $date]);
+        $shift = $this->shift($employee);
         if ($record === null || empty($record['check_in'])) {
-            // the first start of the day is the sign-in: same late rules as the office
-            $web = App::get(WebAttendanceService::class);
-            $d = $web->decideSignIn($employeeId, $date, $now, $record);
-            App::get(AttendanceService::class)->mark($employeeId, $date, $d['status'], $d['leave_type_id'], [
-                'check_in' => $now->format('H:i:s'), 'late_minutes' => $d['late_minutes'], 'remarks' => $d['remarks'], 'worked_minutes' => 0,
-            ], 'remote', App::auth()->id());
-            $message = $d['message'];
-            if ($d['status'] !== AttendanceStatus::PRESENT && $d['late_minutes'] > 0) {
-                App::get(NotifyService::class)->toPermission('attendance.edit', $employee['full_name'] . ' started work late (' . $d['late_minutes'] . ' min)',
-                    'Remote worker · ' . AttendanceStatus::meta($d['status'])['label'], '/tracker?date=' . $date);
+            if ($shift !== null) {
+                // tracked shift: the day is decided by the hours worked, not the start time
+                App::get(AttendanceService::class)->mark($employeeId, $date, AttendanceStatus::PRESENT, null, [
+                    'check_in' => $now->format('H:i:s'), 'late_minutes' => 0, 'remarks' => '[start: present]', 'worked_minutes' => 0,
+                ], 'remote', App::auth()->id());
+            } else {
+                // the first start of the day is the sign-in: same late rules as the office
+                $web = App::get(WebAttendanceService::class);
+                $d = $web->decideSignIn($employeeId, $date, $now, $record);
+                App::get(AttendanceService::class)->mark($employeeId, $date, $d['status'], $d['leave_type_id'], [
+                    'check_in' => $now->format('H:i:s'), 'late_minutes' => $d['late_minutes'], 'remarks' => $d['remarks'], 'worked_minutes' => 0,
+                ], 'remote', App::auth()->id());
+                $message = $d['message'];
+                if ($d['status'] !== AttendanceStatus::PRESENT && $d['late_minutes'] > 0) {
+                    App::get(NotifyService::class)->toPermission('attendance.edit', $employee['full_name'] . ' started work late (' . $d['late_minutes'] . ' min)',
+                        'Remote worker · ' . AttendanceStatus::meta($d['status'])['label'], '/tracker?date=' . $date);
+                }
             }
         }
+        $b = $shift ? App::get(ShiftService::class)->breakWindow($shift, $date) : WorkHours::breakWindow($date);
         return [
             'token' => $token, 'session_id' => $id, 'shots_per_hour' => $this->shotsPerHour(), 'idle_minutes' => $this->idleMinutes(),
-            'beat_seconds' => self::BEAT_SECONDS, 'ends_at' => WorkHours::at($date, 'end')->format('c'), 'message' => $message,
-            'break_from' => ($b = WorkHours::breakWindow($date)) ? $b[0]->format('c') : null, 'break_to' => $b ? $b[1]->format('c') : null,
+            'beat_seconds' => self::BEAT_SECONDS, 'ends_at' => $this->windowEnd($employee, $date)->format('c'), 'message' => $message,
+            'break_from' => $b ? $b[0]->format('c') : null, 'break_to' => $b ? $b[1]->format('c') : null,
         ];
     }
 
@@ -179,12 +253,13 @@ final class TimeTrackerService
         if ($s['ended_at'] !== null) {
             return ['ok' => false, 'stop' => true, 'reason' => $s['end_reason'] === 'replaced' ? 'Tracking continues in another window or computer.' : 'Tracking has stopped.', 'today' => $this->today($employeeId, $s['work_date'])];
         }
-        $end = WorkHours::at($s['work_date'], 'end');
+        $employee = $this->emp($employeeId);
+        $end = $this->windowEnd($employee, $s['work_date']);
         $at = min($now, $end);
         $last = new DateTimeImmutable($s['last_beat_at']);
         $gap = $at->getTimestamp() - $last->getTimestamp();
-        // the break (e.g. lunch 13:00–14:00) is never counted
-        $counted = $gap > 0 && $gap <= self::MAX_GAP ? WorkHours::secondsOutsideBreak($last, $at) : 0;
+        // a fixed break is never counted (flexible break: idle already does not count)
+        $counted = $gap > 0 && $gap <= self::MAX_GAP ? $this->activeBetween($employee, $s['work_date'], $last, $at) : 0;
         $active = $state === 'active';
         App::db()->query(
             'UPDATE time_sessions SET last_beat_at = :b, active_seconds = active_seconds + :a, idle_seconds = idle_seconds + :i,
@@ -194,7 +269,7 @@ final class TimeTrackerService
         $this->syncRecord($employeeId, $s['work_date'], $at);
         if ($now >= $end) {
             $this->stop($employeeId, $token, 'office_end', $now);
-            return ['ok' => true, 'stop' => true, 'reason' => 'Office hours are over — tracking stopped. Have a good evening!', 'today' => $this->today($employeeId, $s['work_date'])];
+            return ['ok' => true, 'stop' => true, 'reason' => 'Your shift is over — tracking stopped. Have a good evening!', 'today' => $this->today($employeeId, $s['work_date'])];
         }
         return ['ok' => true, 'stop' => false, 'reason' => null, 'today' => $this->today($employeeId, $s['work_date'])];
     }
@@ -206,11 +281,12 @@ final class TimeTrackerService
         if ($s['ended_at'] !== null) {
             return;
         }
-        $at = min($now, WorkHours::at($s['work_date'], 'end'));
+        $employee = $this->emp($employeeId);
+        $at = min($now, $this->windowEnd($employee, $s['work_date']));
         $last = new DateTimeImmutable($s['last_beat_at']);
         $gap = $at->getTimestamp() - $last->getTimestamp();
-        // the last part-minute counts when the tracker was alive until now (never the break)
-        $extra = $gap > 0 && $gap <= self::MAX_GAP ? WorkHours::secondsOutsideBreak($last, $at) : 0;
+        // the last part-minute counts when the tracker was alive until now (never a fixed break)
+        $extra = $gap > 0 && $gap <= self::MAX_GAP ? $this->activeBetween($employee, $s['work_date'], $last, $at) : 0;
         App::db()->query(
             'UPDATE time_sessions SET ended_at = :t, end_reason = :r, last_beat_at = :b, active_seconds = active_seconds + :a WHERE id = :id AND ended_at IS NULL',
             ['t' => $at->format('Y-m-d H:i:s'), 'r' => mb_substr($reason, 0, 40), 'b' => $extra ? $at->format('Y-m-d H:i:s') : $s['last_beat_at'], 'a' => $extra, 'id' => $s['id']]
@@ -222,7 +298,7 @@ final class TimeTrackerService
     /** HR is told when a tracker is stopped before the end of office hours (not the normal office-end stop). */
     private function alertStopped(int $employeeId, array $session, string $reason, DateTimeImmutable $at): void
     {
-        if (in_array($reason, ['office_end', 'replaced'], true) || $at >= WorkHours::at($session['work_date'], 'end')) {
+        if (in_array($reason, ['office_end', 'replaced'], true) || $at >= $this->windowEnd($this->emp($employeeId), $session['work_date'])) {
             return;
         }
         $name = (string) App::db()->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $employeeId]);
@@ -275,7 +351,8 @@ final class TimeTrackerService
         if ($s['ended_at'] !== null) {
             throw new BusinessRuleException('Tracking has stopped.');
         }
-        $break = WorkHours::breakWindow($s['work_date']);
+        $empBreak = $this->shift($this->emp($employeeId));
+        $break = $empBreak ? App::get(ShiftService::class)->breakWindow($empBreak, $s['work_date']) : WorkHours::breakWindow($s['work_date']);
         if ($break && $now >= $break[0] && $now < $break[1]) {
             throw new BusinessRuleException('Break time — no screenshots.');
         }
@@ -345,7 +422,7 @@ final class TimeTrackerService
     public function overview(string $date, ?DateTimeImmutable $now = null): array
     {
         $rows = App::db()->fetchAll(
-            "SELECT e.id, e.full_name, e.employee_code, e.designation, e.attendance_provider, a.status, a.check_in, a.check_out, a.worked_minutes
+            "SELECT e.id, e.full_name, e.employee_code, e.designation, e.attendance_provider, e.shift_id, a.status, a.check_in, a.check_out, a.worked_minutes
              FROM employees e LEFT JOIN attendance_records a ON a.employee_id = e.id AND a.attendance_date = :d
              WHERE e.deleted_at IS NULL AND e.status = 'active' AND (e.attendance_provider = 'remote'
                 OR EXISTS (SELECT 1 FROM leave_requests r WHERE r.employee_id = e.id AND r.kind = 'remote_day' AND r.status = 'approved' AND r.start_date = :d2))
@@ -367,28 +444,32 @@ final class TimeTrackerService
     {
         $now ??= new DateTimeImmutable();
         $minutes = $this->settings()->int('remote_away_alert_minutes', 60);
-        $date = $now->format('Y-m-d');
-        if ($minutes <= 0 || !$this->enabled() || !App::get(CalendarService::class)->isWorkingDate($date)) {
-            return 0;
-        }
-        $start = WorkHours::at($date, 'start');
-        $end = WorkHours::at($date, 'end');
-        $break = WorkHours::breakWindow($date);
-        if ($now <= $start || $now >= $end || ($break && $now >= $break[0] && $now < $break[1])) {
+        if ($minutes <= 0 || !$this->enabled()) {
             return 0;
         }
         $people = App::db()->fetchAll(
-            "SELECT e.id, e.full_name, e.joining_date, e.exit_date, a.status, a.source FROM employees e
-             LEFT JOIN attendance_records a ON a.employee_id = e.id AND a.attendance_date = :d
-             WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.profile_status = 'approved' AND e.joining_date <= :d2
-               AND (e.exit_date IS NULL OR e.exit_date >= :d3)
-               AND (e.attendance_provider = 'remote' OR EXISTS (SELECT 1 FROM leave_requests r WHERE r.employee_id = e.id AND r.kind = 'remote_day' AND r.status = 'approved' AND r.start_date = :d4))",
-            ['d' => $date, 'd2' => $date, 'd3' => $date, 'd4' => $date]
+            "SELECT e.* FROM employees e
+             WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.profile_status = 'approved' AND e.joining_date <= :today
+               AND (e.exit_date IS NULL OR e.exit_date >= :today2)
+               AND (e.attendance_provider = 'remote' OR EXISTS (SELECT 1 FROM leave_requests r WHERE r.employee_id = e.id AND r.kind = 'remote_day' AND r.status = 'approved' AND r.start_date IN (:d, :dy)))",
+            ['today' => $now->format('Y-m-d'), 'today2' => $now->format('Y-m-d'), 'd' => $now->format('Y-m-d'), 'dy' => $now->modify('-1 day')->format('Y-m-d')]
         );
         $sent = 0;
         foreach ($people as $p) {
+            // which work-date is this person in right now (handles overnight shifts); skip if outside the window
+            $date = $this->workDateFor($p, $now);
+            if ($date === null || !$this->isWorkingDate($p, $date)) {
+                continue;
+            }
+            $start = $this->shift($p) ? App::get(ShiftService::class)->window($this->shift($p), $date)[0] : WorkHours::at($date, 'start');
+            $end = $this->windowEnd($p, $date);
+            $break = $this->shift($p) ? App::get(ShiftService::class)->breakWindow($this->shift($p), $date) : WorkHours::breakWindow($date);
+            if ($now <= $start || $now >= $end || ($break && $now >= $break[0] && $now < $break[1])) {
+                continue;
+            }
+            $record = App::db()->fetch('SELECT status, source FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $p['id'], 'd' => $date]);
             // on leave, or already decided as absent / by HR: nothing to warn about
-            if ($p['status'] !== null && ($p['source'] !== 'remote' || !in_array($p['status'], [AttendanceStatus::PRESENT, AttendanceStatus::HALF_DAY_ABSENT, AttendanceStatus::HALF_DAY_LEAVE], true))) {
+            if ($record !== null && ($record['source'] !== 'remote' || !in_array($record['status'], [AttendanceStatus::PRESENT, AttendanceStatus::HALF_DAY_ABSENT, AttendanceStatus::HALF_DAY_LEAVE], true))) {
                 continue;
             }
             $last = App::db()->fetchValue('SELECT MAX(last_active_at) FROM time_sessions WHERE employee_id = :e AND work_date = :d', ['e' => $p['id'], 'd' => $date]);
@@ -396,7 +477,7 @@ final class TimeTrackerService
             if ($since < $start) {
                 $since = $start;
             }
-            if (WorkHours::secondsOutsideBreak($since, $now) < $minutes * 60) {
+            if ($this->activeBetween($p, $date, $since, $now) < $minutes * 60) {
                 continue;
             }
             $exists = App::db()->fetchValue('SELECT id FROM remote_availability_alerts WHERE employee_id = :e AND work_date = :d AND away_since = :s',
@@ -405,10 +486,10 @@ final class TimeTrackerService
                 continue;
             }
             App::db()->insert('remote_availability_alerts', ['employee_id' => $p['id'], 'work_date' => $date, 'away_since' => $since->format('Y-m-d H:i:s'), 'sent_at' => $now->format('Y-m-d H:i:s')]);
-            $full = $this->fullDayMinutes($date);
+            $full = $this->fullDayMinutes($date, $p);
             App::get(NotifyService::class)->toEmployee((int) $p['id'],
                 $last ? 'You have not been active since ' . $since->format('h:i A') : 'You have not started work yet',
-                ($last ? 'Crew has not seen any work from you for over ' . $this->hoursLabel($minutes) . '.' : 'Office started at ' . $start->format('h:i A') . ' and your time tracker is not on.')
+                ($last ? 'Crew has not seen any work from you for over ' . $this->hoursLabel($minutes) . '.' : 'Your shift started at ' . $start->format('h:i A') . ' and your time tracker is not on.')
                 . ' Open Crew on your computer and press Start work. Time away does not count: without ' . intdiv($full, 60) . ' hours of active time today the day is marked Half Day Absent, and you will be marked ABSENT if you are not available.',
                 '/portal/tracker', false);
             $sent++;
@@ -438,9 +519,9 @@ final class TimeTrackerService
     }
 
     /** What the tracked time makes of the day. */
-    public function statusFor(array $record, int $activeMinutes, string $date): string
+    public function statusFor(array $record, int $activeMinutes, string $date, ?array $employee = null): string
     {
-        $full = $this->fullDayMinutes($date);
+        $full = $this->fullDayMinutes($date, $employee);
         if ($record['status'] === AttendanceStatus::HALF_DAY_LEAVE) {
             // half the day is leave: half the hours are needed
             return $activeMinutes >= intdiv($full, 2) ? AttendanceStatus::HALF_DAY_LEAVE : AttendanceStatus::ABSENT;
@@ -464,25 +545,28 @@ final class TimeTrackerService
         $count = 0;
         $attendance = App::get(AttendanceService::class);
         foreach ([$now->modify('-1 day')->format('Y-m-d'), $now->format('Y-m-d')] as $date) {
-            if ($now < WorkHours::at($date, 'end')->modify('+10 minutes')) {
-                continue;
-            }
             $records = App::db()->fetchAll(
                 "SELECT a.* FROM attendance_records a WHERE a.attendance_date = :d AND a.source = 'remote'",
                 ['d' => $date]
             );
             foreach ($records as $r) {
+                $employee = $this->emp((int) $r['employee_id']);
+                // wait until this employee's shift (or office hours) is over
+                if ($now < $this->windowEnd($employee, $date)->modify('+10 minutes')) {
+                    continue;
+                }
                 $t = $this->today((int) $r['employee_id'], $date, $now);
                 $minutes = intdiv($t['active_seconds'], 60);
+                $full = $this->fullDayMinutes($date, $employee);
                 $base = $r;
                 // the status the sign-in gave is kept in the remark, so a re-run decides from it again
                 if (preg_match('/\[start: ([a-z_]+)\]/', (string) $r['remarks'], $m)) {
                     $base['status'] = $m[1];
                 }
-                $status = $this->statusFor($base, $minutes, $date);
+                $status = $this->statusFor($base, $minutes, $date, $employee);
                 $remark = preg_replace('/\s*·?\s*Tracked \d+h \d+m.*$/u', '', (string) $r['remarks']);
                 $remark = trim(preg_replace('/\s*\[start: [a-z_]+\]/', '', $remark));
-                $remark = trim(($remark !== '' ? $remark . ' · ' : '') . 'Tracked ' . intdiv($minutes, 60) . 'h ' . ($minutes % 60) . 'm of ' . intdiv($this->fullDayMinutes($date), 60) . 'h [start: ' . $base['status'] . ']');
+                $remark = trim(($remark !== '' ? $remark . ' · ' : '') . 'Tracked ' . intdiv($minutes, 60) . 'h ' . ($minutes % 60) . 'm of ' . intdiv($full, 60) . 'h [start: ' . $base['status'] . ']');
                 try {
                     $saved = $attendance->mark((int) $r['employee_id'], $date, $status, $status === $base['status'] ? ($base['leave_type_id'] ? (int) $base['leave_type_id'] : null) : null,
                         ['remarks' => $remark, 'worked_minutes' => $minutes], 'remote', null);
@@ -493,7 +577,7 @@ final class TimeTrackerService
                     $count++;
                     if ($status !== $base['status']) {
                         App::get(NotifyService::class)->toEmployee((int) $r['employee_id'], 'Tracked ' . intdiv($minutes, 60) . 'h ' . ($minutes % 60) . 'm on ' . format_date($date, 'D, d M'),
-                            'A full day needs ' . intdiv($this->fullDayMinutes($date), 60) . ' hours of active time, so the day is ' . AttendanceStatus::meta($status)['label'] . '. Tell HR if something went wrong.', '/portal/tracker', false);
+                            'A full day needs ' . intdiv($full, 60) . ' hours of active time, so the day is ' . AttendanceStatus::meta($status)['label'] . '. Tell HR if something went wrong.', '/portal/tracker', false);
                     }
                 }
             }

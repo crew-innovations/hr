@@ -199,14 +199,27 @@ class WebAttendanceService
         return $m % 60 === 0 ? ($m / 60) . ' hour' . ($m === 60 ? '' : 's') : $m . ' minutes';
     }
 
-    /** Office hours of that day (Saturdays may have their own, see WorkHours). */
+    /** Office hours of that day: the employee's shift when set, otherwise the company hours (Saturdays included). */
     private function time(string $date, string $setting, string $default): DateTimeImmutable
     {
+        if ($this->shift !== null) {
+            $svc = App::get(ShiftService::class);
+            return match ($setting) {
+                'work_start_time' => $svc->window($this->shift, $date)[0],
+                'work_end_time' => $svc->window($this->shift, $date)[1],
+                default => $svc->opensAt($this->shift, $date),
+            };
+        }
         return WorkHours::at($date, match ($setting) {
             'work_start_time' => 'start',
             'work_end_time' => 'end',
             default => 'opens',
         });
+    }
+
+    private function graceMinutes(): int
+    {
+        return $this->shift && $this->shift['grace_minutes'] !== null ? (int) $this->shift['grace_minutes'] : $this->settings()->int('grace_minutes', 15);
     }
 
     /** @return array<string,mixed> everything the sign-in screen needs */
@@ -215,10 +228,11 @@ class WebAttendanceService
         $now ??= new DateTimeImmutable();
         $date = $now->format('Y-m-d');
         $calendar = App::get(CalendarService::class);
+        $this->shift = App::get(ShiftService::class)->forEmployee($employee);
         $record = App::db()->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employee['id'], 'd' => $date]);
         $start = $this->time($date, 'work_start_time', '09:00');
         $end = $this->time($date, 'work_end_time', '18:00');
-        $grace = $this->settings()->int('grace_minutes', 15);
+        $grace = $this->graceMinutes();
         $faceRequired = $this->settings()->bool('face_verification_enabled');
         $ctx = [
             'date' => $date,
@@ -228,7 +242,7 @@ class WebAttendanceService
             'face_required' => $faceRequired,
             'face_enrolled' => !empty($employee['face_descriptor']),
             'profile_approved' => $employee['profile_status'] === 'approved',
-            'working_day' => $calendar->isWorkingDate($date),
+            'working_day' => $this->shift ? App::get(ShiftService::class)->isWorkingDate($this->shift, $date) : $calendar->isWorkingDate($date),
             'holiday' => $calendar->holidays(Period::fromDate($date))[$date] ?? null,
             'record' => $record,
             'work_start' => $start->format('h:i A'),
@@ -532,7 +546,7 @@ class WebAttendanceService
     public function decideSignIn(int $employeeId, string $date, DateTimeImmutable $at, ?array $existing): array
     {
         $start = $this->time($date, 'work_start_time', '09:00');
-        $grace = $this->settings()->int('grace_minutes', 15);
+        $grace = $this->graceMinutes();
         $lateMinutes = max(0, intdiv($at->getTimestamp() - $start->getTimestamp(), 60));
         if ($existing && $existing['status'] === AttendanceStatus::HALF_DAY_LEAVE && !str_contains((string) $existing['remarks'], 'Late arrival')) {
             return ['status' => AttendanceStatus::HALF_DAY_LEAVE, 'leave_type_id' => $existing['leave_type_id'] ? (int) $existing['leave_type_id'] : null,
@@ -564,6 +578,7 @@ class WebAttendanceService
     {
         $now ??= new DateTimeImmutable();
         $this->location = null;
+        $this->shift = App::get(ShiftService::class)->forEmployee(App::db()->fetch('SELECT shift_id FROM employees WHERE id = :id', ['id' => $employeeId]) ?? []);
         $reason = trim($reason);
         if ($reason === '') {
             throw \App\Core\ValidationException::withMessage('reason', 'Please give a reason (e.g. "Phone camera not working").');
@@ -637,6 +652,8 @@ class WebAttendanceService
         return $saved;
     }
 
+    /** The signed-in employee's shift during the current call (set by context/punch/manualEntry/markAbsentees). */
+    private ?array $shift = null;
     private ?bool $liveness = null;
     private ?string $challenge = null;
     /** @var array{latitude:float,longitude:float,location_accuracy:?int,office_distance:?int}|null where the phone was */
@@ -777,24 +794,30 @@ class WebAttendanceService
         $locks = App::get(PayrollLockService::class);
         $requests = App::get(LeaveRequestService::class);
         $attendance = App::get(AttendanceService::class);
+        $shifts = App::get(ShiftService::class);
         $count = 0;
         for ($i = $lookbackDays; $i >= 0; $i--) {
             $date = $now->modify("-$i days")->format('Y-m-d');
-            if (!$calendar->isWorkingDate($date) || $locks->isLocked(Period::fromDate($date))) {
-                continue;
-            }
-            // once sign-in has closed for the day (e.g. 3 hours after start), or after office hours
-            if ($now < ($this->signInClosesAt($date) ?? $this->time($date, 'work_end_time', '18:00')->modify('+30 minutes'))) {
+            if ($locks->isLocked(Period::fromDate($date))) {
                 continue;
             }
             $employees = $db->fetchAll(
-                "SELECT e.id, e.full_name FROM employees e
+                "SELECT e.id, e.full_name, e.shift_id FROM employees e
                  WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider IN ('web','remote') AND e.profile_status = 'approved'
                    AND e.joining_date <= :d AND (e.exit_date IS NULL OR e.exit_date >= :d2)
                    AND NOT EXISTS (SELECT 1 FROM attendance_records a WHERE a.employee_id = e.id AND a.attendance_date = :d3)",
                 ['d' => $date, 'd2' => $date, 'd3' => $date]
             );
             foreach ($employees as $e) {
+                $this->shift = $shifts->forEmployee($e);
+                $working = $this->shift ? $shifts->isWorkingDate($this->shift, $date) : $calendar->isWorkingDate($date);
+                if (!$working) {
+                    continue;
+                }
+                // wait until sign-in has closed, or the shift / office hours are over
+                if ($now < ($this->signInClosesAt($date) ?? $this->time($date, 'work_end_time', '18:00')->modify('+30 minutes'))) {
+                    continue;
+                }
                 if ($requests->hasOpenRequest((int) $e['id'], $date)) {
                     continue;
                 }
@@ -803,6 +826,7 @@ class WebAttendanceService
                 $count++;
             }
         }
+        $this->shift = null;
         return $count;
     }
 
