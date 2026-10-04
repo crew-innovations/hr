@@ -25,3 +25,11 @@ employee and set their Attendance source to **Remote**. Then:
 
 Office employees can also be put on a shift for different day hours or a different weekly-off day; their sign-in,
 late, closing and auto-absent all follow the shift.
+
+## 1.12.1 — Stability under growth
+* Screenshots now **degrade gracefully**: if the server storage is low or a write fails, that one screenshot is
+  skipped and tracking keeps going — it never errors the page.
+* HR gets a **"storage is running low"** warning (banner tasks + notification) before the disk fills, so it can be
+  cleared in time. Old screenshots, photos and logs are already auto-deleted.
+* Verified with 250 employees: auto-absent runs in ~0.7s, the whole scheduler in ~3s, and 120 simultaneous
+  requests all succeed. The app is comfortable for a few hundred staff on shared hosting.

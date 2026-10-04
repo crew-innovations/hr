@@ -191,6 +191,7 @@ return [
         'remote_zip_notice_date' => ['label' => 'Last remote ZIP notice', 'type' => 'string', 'default' => ''],
         'backup_email_last' => ['label' => 'Last backup email date', 'type' => 'string', 'default' => ''],
         'cron_alert_sent_at' => ['label' => 'Last cron alert', 'type' => 'string', 'default' => ''],
+        'low_disk_warned_on' => ['label' => 'Last low-disk warning', 'type' => 'string', 'default' => ''],
         'vapid_public_key' => ['label' => 'Push public key', 'type' => 'string', 'default' => ''],
         'vapid_private_key' => ['label' => 'Push private key', 'type' => 'password', 'default' => '', 'encrypted' => true],
     ],

@@ -387,8 +387,15 @@ final class TimeTrackerService
         if (!is_dir(storage_path('uploads/screens/' . $dir)) && !mkdir(storage_path('uploads/screens/' . $dir), 0750, true) && !is_dir(storage_path('uploads/screens/' . $dir))) {
             throw new \RuntimeException('Screenshot directory is not writable.');
         }
+        // never crash on low disk / IO error: skip the screenshot, keep tracking going
+        $free = @disk_free_space(storage_path());
+        if ($free !== false && $free < 150 * 1024 * 1024) {
+            throw new BusinessRuleException('Server storage is low — screenshot skipped (tracking continues).');
+        }
         $relative = $dir . '/' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.jpg';
-        file_put_contents(storage_path('uploads/screens/' . $relative), $binary, LOCK_EX);
+        if (@file_put_contents(storage_path('uploads/screens/' . $relative), $binary, LOCK_EX) === false) {
+            throw new BusinessRuleException('Could not save the screenshot (tracking continues).');
+        }
         return App::db()->insert('time_screenshots', [
             'employee_id' => $employeeId, 'session_id' => $s['id'], 'work_date' => $s['work_date'], 'taken_at' => $now->format('Y-m-d H:i:s'),
             'file_path' => $relative, 'file_size' => strlen($binary), 'activity' => in_array($activity, ['active', 'idle', 'locked'], true) ? $activity : 'active',

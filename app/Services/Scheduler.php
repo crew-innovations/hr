@@ -48,6 +48,7 @@ class Scheduler
                 $db->query('DELETE FROM login_attempts WHERE attempted_at < :d', ['d' => date('Y-m-d H:i:s', strtotime('-7 days'))]);
                 $db->query('DELETE FROM rate_limits WHERE window_start < :d', ['d' => date('Y-m-d H:i:s', strtotime('-1 day'))]);
                 $db->query("DELETE FROM email_logs WHERE status IN ('sent', 'failed') AND created_at < :d", ['d' => date('Y-m-d H:i:s', strtotime('-30 days'))]);
+                $this->warnLowDisk();
                 return "$log sign-in log entr(ies), $notes notification(s) deleted";
             }],
             'receipt_window' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
@@ -183,6 +184,22 @@ class Scheduler
     public function status(): array
     {
         return App::db()->fetchAll('SELECT * FROM scheduled_tasks ORDER BY task_name');
+    }
+
+    /** Warn HR once a day when free storage runs low, before writes start failing. */
+    private function warnLowDisk(): void
+    {
+        $free = @disk_free_space(storage_path());
+        if ($free === false || $free > 300 * 1024 * 1024) {
+            return;
+        }
+        $settings = App::get(SettingsService::class);
+        if ((string) $settings->get('low_disk_warned_on', '') === date('Y-m-d')) {
+            return;
+        }
+        $settings->set('low_disk_warned_on', date('Y-m-d'));
+        App::get(NotifyService::class)->toPermission('settings.manage', 'Server storage is running low',
+            'Only ' . round($free / 1048576) . ' MB of storage is free. Old screenshots, photos and logs are deleted automatically, but please check Settings → Backups and remove old full-backup files, or ask the host to increase storage.', '/settings/system', true);
     }
 
     /** Minutes since any scheduled task last ran, or null if none has ever run. */
