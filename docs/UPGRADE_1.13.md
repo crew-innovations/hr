@@ -26,3 +26,12 @@ income tax is **OFF by default** — nothing changes until you turn it on.
 * Rates change every July in the budget — just edit the slab lines when they do; no update needed.
 * If HR enters a manual "Income Tax" line for someone that month, the automatic one is skipped (manual wins).
 * Please have your accountant confirm the first payroll after turning it on.
+
+## 1.13.1 — Permanently delete an employee
+* An employee's page now has **Delete permanently** (only for roles with the new
+  "Permanently delete employees" permission — Super Admin by default).
+* It removes the employee and **all** their records (attendance, payroll & payslips, salary history,
+  advances, leave, documents, photos, sign-in & tracker data, and their app login), and the files on disk.
+  Affected payroll run totals are refreshed automatically.
+* **It cannot be undone.** To confirm, HR must type the employee's exact full name. For most cases prefer
+  **Change status → Resigned/Terminated**, which keeps the records and just stops access. Take a backup first.

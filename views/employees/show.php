@@ -21,6 +21,7 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
         <a class="btn" href="<?= e(url($base . '/profile.pdf')) ?>"><?= icon('download', 'icon icon-sm') ?> Profile PDF</a>
         <?php if (can('attendance.edit') && $e['attendance_provider'] !== 'remote' && setting('remote_tracking_enabled', '1')): ?><button class="btn" type="button" data-open-dialog="remote-day-dialog"><?= icon('monitor', 'icon icon-sm') ?> Allow work from home</button><?php endif; ?>
         <?php if (can('employees.deactivate')): ?><button class="btn" type="button" data-open-dialog="status-dialog"><?= icon('user', 'icon icon-sm') ?> Change status</button><?php endif; ?>
+        <?php if (can('employees.delete')): ?><button class="btn btn-danger" type="button" data-open-dialog="delete-dialog"><?= icon('trash', 'icon icon-sm') ?> Delete permanently</button><?php endif; ?>
         <?php if (can('employees.edit')): ?><a class="btn btn-primary" href="<?= e(url($base . '/edit')) ?>"><?= icon('edit', 'icon icon-sm') ?> Edit</a><?php endif; ?>
     </div>
 </div>
@@ -398,6 +399,21 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
             <p class="help">On that day the employee uses the time tracker on a computer (Chrome / Edge, entire screen shared, random screenshots) instead of signing in at the office. The tracked hours decide the day. They get a notification and an email.</p>
         </div>
         <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit"><?= icon('check', 'icon icon-sm') ?> Allow</button></div>
+    </form>
+</dialog>
+<?php endif; ?>
+
+<?php if (can('employees.delete')): ?>
+<dialog class="modal" id="delete-dialog">
+    <form method="post" action="<?= e(url($base . '/delete')) ?>">
+        <?= csrf_field() ?>
+        <div class="modal-head"><h2>Delete <?= e($e['full_name']) ?> permanently</h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
+        <div class="modal-body">
+            <div class="alert alert-error" style="margin-bottom:12px"><?= icon('alert') ?><div><b>This cannot be undone.</b> It permanently removes this employee and <b>all</b> their records: attendance, payroll &amp; payslips, salary history, advances, leave, documents, photos, sign-in &amp; tracker data, and their app login.</div></div>
+            <p class="small muted" style="margin-bottom:10px">Prefer to keep records? Use <b>Change status → Resigned/Terminated</b> instead; that keeps history and stops their access.</p>
+            <div class="field"><label for="confirm_name">Type the full name to confirm: <b><?= e($e['full_name']) ?></b></label><input type="text" id="confirm_name" name="confirm_name" autocomplete="off" placeholder="<?= e($e['full_name']) ?>" required></div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-danger" type="submit"><?= icon('trash', 'icon icon-sm') ?> Delete permanently</button></div>
     </form>
 </dialog>
 <?php endif; ?>

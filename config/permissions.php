@@ -15,6 +15,7 @@ return [
         'employees.create' => 'Add employees',
         'employees.edit' => 'Edit employees',
         'employees.deactivate' => 'Deactivate employees',
+        'employees.delete' => 'Permanently delete employees (and all their records)',
         'employees.salary' => 'View & change salary information',
         'employees.review' => 'Review employee profiles & documents',
     ],

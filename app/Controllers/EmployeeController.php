@@ -247,6 +247,18 @@ final class EmployeeController extends Controller
         return $this->redirect('/employees/' . $employee['id'], 'Employee status changed to ' . $data['status'] . '.');
     }
 
+    public function destroy(Request $request, string $id): Response
+    {
+        $employee = $this->load($id);
+        $typed = trim((string) $request->input('confirm_name'));
+        if ($typed === '' || mb_strtolower($typed) !== mb_strtolower((string) $employee['full_name'])) {
+            \App\Core\Session::flash('error', 'To delete permanently, type the employee\'s exact full name to confirm.');
+            return $this->redirect('/employees/' . $employee['id']);
+        }
+        App::get(\App\Services\EmployeeService::class)->deleteForever((int) $employee['id'], $this->userId());
+        return $this->redirect('/employees', $employee['full_name'] . ' and all their records were permanently deleted.');
+    }
+
     public function salary(Request $request, string $id): Response
     {
         $employee = $this->load($id);

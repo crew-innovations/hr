@@ -145,6 +145,59 @@ class EmployeeService
         App::audit()->log('employee.updated', 'employee', $id, "Employee {$fields['full_name']} updated", $existing, $fields);
     }
 
+    /**
+     * Permanently deletes an employee and ALL their records (attendance, payroll, documents,
+     * salary, advances, tracker data, login) and the files on disk. Cannot be undone.
+     * Finalized payroll run totals are refreshed afterwards.
+     */
+    public function deleteForever(int $id, ?int $userId): void
+    {
+        $db = App::db();
+        $employee = $db->fetch('SELECT * FROM employees WHERE id = :id', ['id' => $id]);
+        if ($employee === null) {
+            throw new \App\Exceptions\BusinessRuleException('Employee not found.');
+        }
+        // gather files to remove after the rows are gone
+        $files = [];
+        foreach (['photo_path' => 'uploads/photos/', 'face_selfie_path' => null, 'pending_face_selfie_path' => null] as $col => $prefix) {
+            if (!empty($employee[$col])) {
+                $files[] = $col === 'photo_path' ? storage_path('uploads/photos/' . basename((string) $employee[$col])) : (App::get(SelfieStorage::class)->path((string) $employee[$col]) ?? '');
+            }
+        }
+        foreach ($db->fetchColumn('SELECT file_path FROM employee_documents WHERE employee_id = :e', ['e' => $id]) as $fp) {
+            if ($fp && !str_contains((string) $fp, '..')) {
+                $files[] = storage_path('uploads/documents/' . $fp);
+            }
+        }
+        foreach ($db->fetchColumn('SELECT selfie_path FROM attendance_punches WHERE employee_id = :e AND selfie_path IS NOT NULL', ['e' => $id]) as $sp) {
+            $files[] = App::get(SelfieStorage::class)->path((string) $sp) ?? '';
+        }
+        foreach ($db->fetchColumn('SELECT file_path FROM time_screenshots WHERE employee_id = :e AND file_path IS NOT NULL', ['e' => $id]) as $fp) {
+            if ($fp && !str_contains((string) $fp, '..')) {
+                $files[] = storage_path('uploads/screens/' . $fp);
+            }
+        }
+        $runIds = array_map('intval', $db->fetchColumn('SELECT DISTINCT payroll_run_id FROM payroll_items WHERE employee_id = :e', ['e' => $id]));
+
+        $db->transaction(function (Database $db) use ($id): void {
+            $db->query('DELETE FROM payroll_items WHERE employee_id = :e', ['e' => $id]); // lines cascade
+            $db->query('DELETE FROM salary_advances WHERE employee_id = :e', ['e' => $id]); // settlements cascade
+            $db->query('DELETE FROM users WHERE employee_id = :e', ['e' => $id]); // notifications etc. cascade
+            $db->query('DELETE FROM employees WHERE id = :e', ['e' => $id]); // attendance, docs, leave, tracker cascade
+        });
+
+        foreach (array_filter($files) as $f) {
+            if (is_file($f)) {
+                @unlink($f);
+            }
+        }
+        @rmdir(storage_path('uploads/documents/' . $id));
+        foreach ($runIds as $runId) {
+            App::get(PayrollService::class)->refreshTotals($runId);
+        }
+        App::audit()->log('employee.deleted_forever', 'employee', $id, 'Permanently deleted ' . $employee['full_name'] . ' (' . ($employee['employee_code'] ?? '') . ') and all records', $employee, null, $userId);
+    }
+
     public function setStatus(int $id, string $status, ?string $exitDate, ?int $userId): void
     {
         $existing = App::db()->fetch('SELECT * FROM employees WHERE id = :id', ['id' => $id]);
