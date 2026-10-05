@@ -231,10 +231,16 @@ final class AttendanceController extends Controller
     /** HR enters sign-in / sign-out times for an employee (phone or camera problem, forgot to sign out, …). */
     public function runAbsentees(Request $request): Response
     {
-        $n = App::get(\App\Services\WebAttendanceService::class)->markAbsentees();
-        $msg = $n > 0
-            ? "$n employee(s) who had not signed in were marked Absent."
-            : 'No one to mark right now. Auto-absent only runs after the sign-in close time, for app/remote employees without a record, no pending leave request, and a working day. Check Settings → Attendance sign-in → "Sign-in closes after".';
+        $svc = App::get(\App\Services\WebAttendanceService::class);
+        $n = $svc->markAbsentees(null, 3, true); // force: run even if the automatic toggle is off
+        $reasons = $svc->absenteeReasons();
+        if ($n > 0) {
+            $msg = "$n employee(s) who had not signed in were marked Absent.";
+        } elseif ($reasons === []) {
+            $msg = 'Nobody to mark — everyone has a record for today.';
+        } else {
+            $msg = 'No one was marked. ' . implode(' | ', array_map(fn ($r) => ($r['name'] !== '' ? $r['name'] . ': ' : '') . $r['reason'], array_slice($reasons, 0, 6)));
+        }
         return $this->back($request, $msg, '/attendance');
     }
 

@@ -783,9 +783,10 @@ class WebAttendanceService
      *
      * @return int records created
      */
-    public function markAbsentees(?DateTimeImmutable $now = null, int $lookbackDays = 3): int
+    public function markAbsentees(?DateTimeImmutable $now = null, int $lookbackDays = 3, bool $force = false): int
     {
-        if (!$this->settings()->bool('auto_absent_enabled') || !$this->settings()->bool('web_attendance_enabled')) {
+        // $force = HR pressed "Mark absentees now": run even if the automatic toggle is off
+        if ((!$force && !$this->settings()->bool('auto_absent_enabled')) || !$this->settings()->bool('web_attendance_enabled')) {
             return 0;
         }
         $now ??= new DateTimeImmutable();
@@ -828,6 +829,56 @@ class WebAttendanceService
         }
         $this->shift = null;
         return $count;
+    }
+
+    /**
+     * Why each active app/remote employee without a record today is NOT (yet) marked Absent.
+     * Used by the "Mark absentees now" button to explain what is happening.
+     * @return list<array{name:string,reason:string}>
+     */
+    public function absenteeReasons(?DateTimeImmutable $now = null): array
+    {
+        $now ??= new DateTimeImmutable();
+        $date = $now->format('Y-m-d');
+        $db = App::db();
+        $calendar = App::get(CalendarService::class);
+        $requests = App::get(LeaveRequestService::class);
+        $shifts = App::get(ShiftService::class);
+        $out = [];
+        if (!$this->settings()->bool('web_attendance_enabled')) {
+            return [['name' => '', 'reason' => 'Portal sign-in is turned off (Settings → Employee portal), so auto-absent does not run.']];
+        }
+        // everyone active with no record today (any attendance source)
+        $rows = $db->fetchAll(
+            "SELECT e.id, e.full_name, e.attendance_provider, e.shift_id, e.profile_status FROM employees e
+             WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.joining_date <= :d AND (e.exit_date IS NULL OR e.exit_date >= :d2)
+               AND NOT EXISTS (SELECT 1 FROM attendance_records a WHERE a.employee_id = e.id AND a.attendance_date = :d3)
+             ORDER BY e.full_name",
+            ['d' => $date, 'd2' => $date, 'd3' => $date]
+        );
+        foreach ($rows as $e) {
+            $this->shift = $shifts->forEmployee($e);
+            $reason = null;
+            if (!in_array($e['attendance_provider'], ['web', 'remote'], true)) {
+                $reason = 'Attendance source is "' . $e['attendance_provider'] . '", not app sign-in — auto-absent does not apply. Mark by hand if needed.';
+            } elseif ($e['profile_status'] !== 'approved') {
+                $reason = 'Profile is not approved yet.';
+            } elseif (!($this->shift ? $shifts->isWorkingDate($this->shift, $date) : $calendar->isWorkingDate($date))) {
+                $reason = 'Today is a day off (weekly off or holiday) for them.';
+            } elseif ($requests->hasOpenRequest((int) $e['id'], $date)) {
+                $reason = 'They have a pending leave request for today — decide the leave first.';
+            } else {
+                $close = $this->signInClosesAt($date) ?? $this->time($date, 'work_end_time', '18:00')->modify('+30 minutes');
+                if ($now < $close) {
+                    $reason = 'Sign-in is still open until ' . $close->format('h:i A') . '; they can still sign in. Marked after that.';
+                }
+            }
+            if ($reason !== null) {
+                $out[] = ['name' => $e['full_name'], 'reason' => $reason];
+            }
+        }
+        $this->shift = null;
+        return $out;
     }
 
     /** Deletes sign-in selfies older than the retention period (minimum 180 days). Records stay. */

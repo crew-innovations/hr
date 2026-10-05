@@ -49,3 +49,8 @@ income tax is **OFF by default** — nothing changes until you turn it on.
 * Reminder: automatic absent-marking needs the **cron job running** (every minute is best) and only runs
   **after the sign-in close time** (Settings → Attendance sign-in → "Sign-in closes after"; 0 means it
   waits until after work ends). It applies to app/remote employees with no record and no pending leave.
+
+## 1.13.4 — "Mark absentees now" explains itself
+* The button now runs even if the automatic toggle is off, and when nobody is marked it tells you **why**
+  for each person (still before the sign-in close time, pending leave request, attendance source is not app
+  sign-in, day off, or profile not approved) — so you can see exactly what is blocking it.
