@@ -11,6 +11,7 @@ use App\Exceptions\PayrollLockedException;
 use App\Models\AttendanceStatus;
 use App\Services\Payroll\PayrollCalculator;
 use App\Services\Payroll\PayrollInput;
+use App\Services\TaxService;
 use App\Support\Days;
 use App\Support\Money;
 use App\Support\Period;
@@ -198,6 +199,9 @@ class PayrollService
             deductionBase: (string) $settings['deduction_base'],
             roundNetToMinor: (int) $settings['round_net_to_minor'],
             fixedAllowances: $allowances['fixed'],
+            taxEnabled: (bool) $settings['income_tax_enabled'],
+            taxBase: (string) $settings['income_tax_base'],
+            taxSlabs: $settings['income_tax_slabs'],
         );
         $result = $this->calculator->calculate($input);
         array_push($result->warnings, ...$allowances['warnings']);
@@ -349,6 +353,9 @@ class PayrollService
             'weekend_days' => $settings->weekendDays(),
             'holidays' => $this->calendar->holidays($period),
             'currency' => $settings->get('currency'),
+            'income_tax_enabled' => $settings->bool('income_tax_enabled'),
+            'income_tax_base' => $settings->get('income_tax_base', 'gross') === 'basic' ? 'basic' : 'gross',
+            'income_tax_slabs' => App::get(TaxService::class)->slabs(),
         ];
     }
 

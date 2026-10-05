@@ -34,6 +34,10 @@ final class PayrollInput
         public readonly array $advances = [],
         public readonly string $deductionBase = 'basic',
         public readonly int $roundNetToMinor = 1,
+        public readonly bool $taxEnabled = false,
+        public readonly string $taxBase = 'gross',
+        /** @var list<array{upto:float,rate:float}> progressive annual slabs */
+        public readonly array $taxSlabs = [],
         /** fixed allowances of the salary record (paid as separate lines), counted in the 'basic_allowances' deduction base */
         public readonly int $fixedAllowances = 0,
     ) {

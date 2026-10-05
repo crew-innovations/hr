@@ -142,6 +142,26 @@ final class PayrollCalculator
             $this->line($r, 'deduction', $adj['type'], $adj['label'], $adj['amount'], 'adjustment', $adj['id']);
         }
 
+        // ---- Automatic income tax (skipped if HR entered a manual income_tax line) ----
+        $manualTax = false;
+        foreach ($deductionAdjustments as $adj) {
+            if ($adj['type'] === 'income_tax') {
+                $manualTax = true;
+                break;
+            }
+        }
+        if ($in->taxEnabled && !$manualTax && $in->taxSlabs !== []) {
+            $taxBaseMinor = $in->taxBase === 'basic'
+                ? $in->basic + $in->fixedAllowances
+                : $r->grossEarnings;
+            $annual = ($taxBaseMinor / 100) * 12;
+            $monthlyTax = (int) round($this->annualTaxOnBands($annual, $in->taxSlabs) / 12 * 100);
+            if ($monthlyTax > 0) {
+                $r->incomeTax += $monthlyTax;
+                $this->line($r, 'deduction', 'income_tax', 'Income Tax', $monthlyTax, 'auto');
+            }
+        }
+
         // ---- Advances (last, limited by what is left) ---------------------
         $available = max(0, $r->grossEarnings - $r->attendanceDeduction - $r->incomeTax - $r->otherDeductions);
         foreach ($in->advances as $advance) {
@@ -211,6 +231,23 @@ final class PayrollCalculator
             }
         }
         return $result;
+    }
+
+    /** Progressive annual tax over marginal bands. @param list<array{upto:?float,rate:float}> $bands */
+    private function annualTaxOnBands(float $annualIncome, array $bands): float
+    {
+        $tax = 0.0;
+        $lower = 0.0;
+        foreach ($bands as $band) {
+            if ($annualIncome <= $lower) {
+                break;
+            }
+            $top = $band['upto'] === null ? $annualIncome : min($annualIncome, $band['upto']);
+            $tax += max(0.0, $top - $lower) * $band['rate'] / 100;
+            if ($band['upto'] === null) { break; }
+            $lower = $band['upto'];
+        }
+        return round($tax, 2);
     }
 
     private function dayWord(int $halves): string

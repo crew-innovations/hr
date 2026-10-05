@@ -39,6 +39,12 @@ return [
         'unmarked_attendance' => ['label' => 'Working days with no attendance record', 'type' => 'select', 'default' => 'present',
             'options' => ['present' => 'Treat as present (warn in review)', 'absent' => 'Treat as absent (deduct)']],
         'prorate_joining' => ['label' => 'Deduct working days before joining / after exit', 'type' => 'bool', 'default' => '1'],
+        'income_tax_enabled' => ['label' => 'Deduct income tax on payslips', 'type' => 'bool', 'default' => '0',
+            'help' => 'Off by default. When on, an "Income Tax" deduction is added automatically from the slabs below. Tax starts above the first 0% band (currently Rs. 600,000/year = Rs. 50,000/month).'],
+        'income_tax_base' => ['label' => 'Calculate tax on', 'type' => 'select', 'default' => 'gross',
+            'options' => ['gross' => 'Gross earnings (basic + allowances + bonus)', 'basic' => 'Basic salary + fixed allowances']],
+        'income_tax_slabs' => ['label' => 'Income tax slabs (yearly limit, rate %)', 'type' => 'text', 'default' => \App\Services\TaxService::DEFAULT_SLABS,
+            'help' => 'One band per line: yearly upper limit, then the % for that band. Use 0 or "max" for the top band. These are the FBR salaried slabs; update them when the budget changes each July. Tax is worked out yearly and split over 12 months. Ask your accountant to confirm the first payroll.'],
     ],
     'attendance' => [
         'work_start_time' => ['label' => 'Work start time', 'type' => 'time', 'default' => '09:00'],
