@@ -229,6 +229,15 @@ final class AttendanceController extends Controller
     }
 
     /** HR enters sign-in / sign-out times for an employee (phone or camera problem, forgot to sign out, …). */
+    public function runAbsentees(Request $request): Response
+    {
+        $n = App::get(\App\Services\WebAttendanceService::class)->markAbsentees();
+        $msg = $n > 0
+            ? "$n employee(s) who had not signed in were marked Absent."
+            : 'No one to mark right now. Auto-absent only runs after the sign-in close time, for app/remote employees without a record, no pending leave request, and a working day. Check Settings → Attendance sign-in → "Sign-in closes after".';
+        return $this->back($request, $msg, '/attendance');
+    }
+
     public function manual(Request $request): Response
     {
         $data = $this->validate($request, [

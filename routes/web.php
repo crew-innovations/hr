@@ -78,6 +78,7 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/attendance/mark', [C\AttendanceController::class, 'mark'], ['can:attendance.edit']);
         $r->post('/attendance/bulk', [C\AttendanceController::class, 'bulk'], ['can:attendance.edit']);
         $r->post('/attendance/manual', [C\AttendanceController::class, 'manual'], ['can:attendance.edit']);
+        $r->post('/attendance/run-absentees', [C\AttendanceController::class, 'runAbsentees'], ['can:attendance.edit']);
         $r->get('/attendance/import', [C\AttendanceController::class, 'importForm'], ['can:attendance.import']);
         $r->post('/attendance/import', [C\AttendanceController::class, 'import'], ['can:attendance.import']);
         $r->get('/attendance/import/template', [C\AttendanceController::class, 'template'], ['can:attendance.import']);

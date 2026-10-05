@@ -22,7 +22,8 @@ foreach (AttendanceStatus::ALL as $st => $m) {
         <a class="btn" href="<?= e(url('/attendance/day')) ?>"><?= icon('list', 'icon icon-sm') ?> Daily sheet</a>
         <a class="btn" href="<?= e(url('/attendance/sign-ins')) ?>"><?= icon('fingerprint', 'icon icon-sm') ?> Sign-in log</a>
         <?php if (can('attendance.import')): ?><a class="btn" href="<?= e(url('/attendance/import')) ?>"><?= icon('upload', 'icon icon-sm') ?> Import</a><?php endif; ?>
-        <?php if ($editable): ?><button class="btn btn-primary" type="button" data-open-dialog="bulk-dialog"><?= icon('calendar-check', 'icon icon-sm') ?> Bulk update</button><?php endif; ?>
+        <?php if ($editable): ?><form method="post" action="<?= e(url('/attendance/run-absentees')) ?>" style="display:inline" data-confirm="Mark everyone who has not signed in today (after the sign-in close time) as Absent now?"><?= csrf_field() ?><button class="btn" type="submit"><?= icon('refresh', 'icon icon-sm') ?> Mark absentees now</button></form>
+        <button class="btn btn-primary" type="button" data-open-dialog="bulk-dialog"><?= icon('calendar-check', 'icon icon-sm') ?> Bulk update</button><?php endif; ?>
     </div>
 </div>
 

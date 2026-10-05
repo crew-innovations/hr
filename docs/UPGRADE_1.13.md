@@ -42,3 +42,10 @@ income tax is **OFF by default** — nothing changes until you turn it on.
 * Set the % in **Settings → Payroll → Medical allowance tax-exempt up to (% of basic)**.
 * Only employees who actually get that allowance are affected. Example: Basic 45,000 + Medical 5,000 →
   exempt 4,500 (10% of 45,000) → taxable medical 500 → taxable income 45,500.
+
+## 1.13.3 — "Mark absentees now" button
+* Attendance page has a **Mark absentees now** button (HR). It immediately marks everyone who had not
+  signed in (after the sign-in close time) as Absent, instead of waiting for the background job.
+* Reminder: automatic absent-marking needs the **cron job running** (every minute is best) and only runs
+  **after the sign-in close time** (Settings → Attendance sign-in → "Sign-in closes after"; 0 means it
+  waits until after work ends). It applies to app/remote employees with no record and no pending leave.
