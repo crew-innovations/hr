@@ -154,6 +154,9 @@ final class PayrollCalculator
             $taxBaseMinor = $in->taxBase === 'basic'
                 ? $in->basic + $in->fixedAllowances
                 : $r->grossEarnings;
+            // medical allowance is tax-free up to X% of basic; only the excess is taxable
+            $exemptMedical = min($in->medicalAllowance, (int) round($in->basic * $in->medicalExemptPercent / 100));
+            $taxBaseMinor = max(0, $taxBaseMinor - $exemptMedical);
             $annual = ($taxBaseMinor / 100) * 12;
             $monthlyTax = (int) round($this->annualTaxOnBands($annual, $in->taxSlabs) / 12 * 100);
             if ($monthlyTax > 0) {

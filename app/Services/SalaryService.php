@@ -76,7 +76,7 @@ class SalaryService
     public function allowances(int $structureId): array
     {
         return App::db()->fetchAll(
-            'SELECT a.*, t.name AS type_name, t.code AS type_code FROM salary_structure_allowances a
+            'SELECT a.*, t.name AS type_name, t.code AS type_code, t.tax_exempt_medical FROM salary_structure_allowances a
              JOIN allowance_types t ON t.id = a.allowance_type_id WHERE a.salary_structure_id = :s ORDER BY t.name',
             ['s' => $structureId]
         );

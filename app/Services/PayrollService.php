@@ -202,6 +202,8 @@ class PayrollService
             taxEnabled: (bool) $settings['income_tax_enabled'],
             taxBase: (string) $settings['income_tax_base'],
             taxSlabs: $settings['income_tax_slabs'],
+            medicalAllowance: (int) ($allowances['medical'] ?? 0),
+            medicalExemptPercent: (int) $settings['income_tax_medical_percent'],
         );
         $result = $this->calculator->calculate($input);
         array_push($result->warnings, ...$allowances['warnings']);
@@ -356,6 +358,7 @@ class PayrollService
             'income_tax_enabled' => $settings->bool('income_tax_enabled'),
             'income_tax_base' => $settings->get('income_tax_base', 'gross') === 'basic' ? 'basic' : 'gross',
             'income_tax_slabs' => App::get(TaxService::class)->slabs(),
+            'income_tax_medical_percent' => $settings->int('income_tax_medical_percent', 10),
         ];
     }
 

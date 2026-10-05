@@ -71,13 +71,13 @@
 
     <div class="card" id="types">
         <div class="card-head"><h2>Allowance types</h2>
-            <?php if ($manage): ?><button class="btn btn-sm" type="button" data-open-dialog="type-dialog" data-form-action="<?= e(url('/allowances/types')) ?>" data-fill-name="" data-fill-code="" data-fill-description="" data-checks='{"is_active":true}'><?= icon('plus', 'icon icon-sm') ?> Add type</button><?php endif; ?></div>
+            <?php if ($manage): ?><button class="btn btn-sm" type="button" data-open-dialog="type-dialog" data-form-action="<?= e(url('/allowances/types')) ?>" data-fill-name="" data-fill-code="" data-fill-description="" data-checks='{"is_active":true,"tax_exempt_medical":false}'><?= icon('plus', 'icon icon-sm') ?> Add type</button><?php endif; ?></div>
         <div class="table-wrap"><table class="table table-compact">
             <tbody><?php foreach ($types as $t): ?>
                 <tr><td class="strong"><?= e($t['name']) ?><div class="small muted"><?= e($t['description'] ?? '') ?></div></td><td><?= e($t['code']) ?></td>
-                    <td><?= $t['is_active'] ? status_badge('active') : status_badge('disabled') ?></td>
+                    <td><?= $t['is_active'] ? status_badge('active') : status_badge('disabled') ?><?= !empty($t['tax_exempt_medical']) ? ' <span class="badge badge-teal">Medical (tax-exempt)</span>' : '' ?></td>
                     <td class="actions"><?php if ($manage): ?><button class="btn btn-xs" type="button" data-open-dialog="type-dialog" data-form-action="<?= e(url('/allowances/types/' . $t['id'])) ?>"
-                        data-fill-name="<?= e($t['name']) ?>" data-fill-code="<?= e($t['code']) ?>" data-fill-description="<?= e((string) $t['description']) ?>" data-checks='<?= e(json_encode(['is_active' => (bool) $t['is_active']])) ?>'>Edit</button><?php endif; ?></td></tr>
+                        data-fill-name="<?= e($t['name']) ?>" data-fill-code="<?= e($t['code']) ?>" data-fill-description="<?= e((string) $t['description']) ?>" data-checks='<?= e(json_encode(['is_active' => (bool) $t['is_active'], 'tax_exempt_medical' => (bool) ($t['tax_exempt_medical'] ?? false)])) ?>'>Edit</button><?php endif; ?></td></tr>
             <?php endforeach; ?></tbody>
         </table></div>
     </div>
@@ -119,6 +119,7 @@
             </div>
             <div class="field"><label for="at_desc">Description</label><input id="at_desc" name="description" maxlength="255"></div>
             <label class="check"><input type="checkbox" name="is_active" value="1" checked> Active</label>
+            <label class="check"><input type="checkbox" name="tax_exempt_medical" value="1"> Medical allowance — tax-exempt up to 10% of basic (income tax)</label>
         </div>
         <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Save</button></div>
     </form>

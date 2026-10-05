@@ -43,6 +43,8 @@ return [
             'help' => 'Off by default. When on, an "Income Tax" deduction is added automatically from the slabs below. Tax starts above the first 0% band (currently Rs. 600,000/year = Rs. 50,000/month).'],
         'income_tax_base' => ['label' => 'Calculate tax on', 'type' => 'select', 'default' => 'gross',
             'options' => ['gross' => 'Gross earnings (basic + allowances + bonus)', 'basic' => 'Basic salary + fixed allowances']],
+        'income_tax_medical_percent' => ['label' => 'Medical allowance tax-exempt up to (% of basic)', 'type' => 'int', 'default' => '10',
+            'help' => 'A medical allowance is tax-free up to this % of basic salary; only the excess is taxed. Mark which allowance is "medical" under Allowances → types. Only employees who get that allowance are affected. 0 = tax the full medical allowance.'],
         'income_tax_slabs' => ['label' => 'Income tax slabs (yearly limit, rate %)', 'type' => 'text', 'default' => \App\Services\TaxService::DEFAULT_SLABS,
             'help' => 'One band per line: yearly upper limit, then the % for that band. Use 0 or "max" for the top band. These are the FBR salaried slabs; update them when the budget changes each July. Tax is worked out yearly and split over 12 months. Ask your accountant to confirm the first payroll.'],
     ],

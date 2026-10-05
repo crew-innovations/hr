@@ -38,6 +38,8 @@ final class PayrollInput
         public readonly string $taxBase = 'gross',
         /** @var list<array{upto:float,rate:float}> progressive annual slabs */
         public readonly array $taxSlabs = [],
+        public readonly int $medicalAllowance = 0,
+        public readonly int $medicalExemptPercent = 10,
         /** fixed allowances of the salary record (paid as separate lines), counted in the 'basic_allowances' deduction base */
         public readonly int $fixedAllowances = 0,
     ) {

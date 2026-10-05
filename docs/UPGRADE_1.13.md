@@ -35,3 +35,10 @@ income tax is **OFF by default** — nothing changes until you turn it on.
   Affected payroll run totals are refreshed automatically.
 * **It cannot be undone.** To confirm, HR must type the employee's exact full name. For most cases prefer
   **Change status → Resigned/Terminated**, which keeps the records and just stops access. Take a backup first.
+
+## 1.13.2 — Medical allowance tax exemption
+* A medical allowance is tax-free up to a % of basic salary (Pakistan rule, default 10%); only the excess is taxed.
+* Mark which allowance is medical: **Allowances → types → Edit → "Medical allowance — tax-exempt up to 10% of basic"**.
+* Set the % in **Settings → Payroll → Medical allowance tax-exempt up to (% of basic)**.
+* Only employees who actually get that allowance are affected. Example: Basic 45,000 + Medical 5,000 →
+  exempt 4,500 (10% of 45,000) → taxable medical 500 → taxable income 45,500.

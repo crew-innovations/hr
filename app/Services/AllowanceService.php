@@ -41,6 +41,7 @@ class AllowanceService
         $data = Validator::validate($input, ['name' => 'required|max:100', 'code' => 'required|alpha_dash|max:20', 'description' => 'nullable|max:255']);
         $data['code'] = strtoupper($data['code']);
         $data['is_active'] = !empty($input['is_active']) ? 1 : 0;
+        $data['tax_exempt_medical'] = !empty($input['tax_exempt_medical']) ? 1 : 0;
         $dupe = App::db()->fetchValue('SELECT id FROM allowance_types WHERE code = :c AND id <> :id', ['c' => $data['code'], 'id' => (int) $id]);
         if ($dupe) {
             throw ValidationException::withMessage('code', 'Another allowance type already uses this code.');
@@ -484,6 +485,7 @@ class AllowanceService
         $snapshot = [];
         $assignments = [];
         $fixed = 0;
+        $medical = 0; // allowances flagged tax-exempt medical (fixed + approved claims)
         $structure ??= App::get(SalaryService::class)->effective($employeeId, $period->end()->format('Y-m-d'));
         foreach ($this->lines($structure) as $a) {
             $assignments[(int) $a['allowance_type_id']] = $a;
@@ -493,6 +495,9 @@ class AllowanceService
             $amount = Money::toMinor($a['amount']);
             if ($amount > 0) {
                 $fixed += $amount;
+                if (!empty($a['tax_exempt_medical'])) {
+                    $medical += $amount;
+                }
                 $adjustments[] = ['id' => null, 'source' => 'allowance', 'kind' => 'earning', 'type' => 'allowance', 'label' => $a['type_name'], 'amount' => $amount];
                 $snapshot[] = ['type' => $a['type_name'], 'basis' => 'fixed', 'amount' => Money::fromMinor($amount)];
             }
@@ -505,8 +510,12 @@ class AllowanceService
             ['e' => $employeeId, 'p' => $key]
         );
         $warnings = [];
+        $medicalTypes = array_column(App::db()->fetchAll('SELECT id FROM allowance_types WHERE tax_exempt_medical = 1'), 'id');
         foreach ($rows as $row) {
             $amount = Money::toMinor($row['total']);
+            if (in_array((int) $row['allowance_type_id'], array_map('intval', $medicalTypes), true)) {
+                $medical += $amount;
+            }
             $limit = Money::toMinor($assignments[(int) $row['allowance_type_id']]['amount'] ?? '0');
             if ($limit > 0 && $amount > $limit) {
                 $warnings[] = sprintf('%s claims (%s) exceed the monthly limit; %s paid.', $row['name'], Money::format($amount), Money::format($limit));
@@ -524,7 +533,7 @@ class AllowanceService
         if ($pending > 0) {
             $warnings[] = $pending . ' allowance claim(s) are waiting for approval and are not included.';
         }
-        return ['adjustments' => $adjustments, 'warnings' => $warnings, 'snapshot' => $snapshot, 'fixed' => $fixed];
+        return ['adjustments' => $adjustments, 'warnings' => $warnings, 'snapshot' => $snapshot, 'fixed' => $fixed, 'medical' => $medical];
     }
 
     public function pendingCount(): int
