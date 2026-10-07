@@ -1,0 +1,22 @@
+CREW TRACKER  —  how to start (takes 1 minute)
+
+1. Unzip this whole folder somewhere easy, e.g. your Desktop.
+
+2. Double-click:   Start Crew Tracker.bat
+
+   - The first time, it sets itself up automatically (it may install
+     Python and a few small pieces - just click "Yes" if Windows asks).
+     This can take a couple of minutes. Later it opens instantly.
+
+3. A small "Crew Tracker" window opens. Fill in:
+     - Site address:  the HR website address your company gave you
+                      (for example  https://hr.crewinnovations.tech )
+     - Token:         the code your HR gave you (it starts with  cta_ )
+
+4. Press  Start.  Minimise the window and work normally.
+   It records your time and takes occasional screenshots during your
+   shift, and stops by itself at the end of the day.
+
+That's it. Next day, just open "Start Crew Tracker.bat" again and press Start.
+
+Problems?  Tell HR. More detail is in SETUP.md.
