@@ -1,4 +1,4 @@
-<?php if (!empty($remoteToday)): ?><div class="alert alert-info"><?= icon('monitor') ?><div><b>You work from home today.</b> Open Crew on your computer (Google Chrome or Microsoft Edge) and use the <a href="<?= e(url('/portal/tracker')) ?>"><b>Time tracker</b></a> instead of signing in here.</div></div><?php endif; ?>
+<?php if (!empty($remoteToday)): ?><div class="alert alert-info"><?= icon('monitor') ?><div><b>You work from home today.</b> Open the <b>Crew Tracker</b> app on your computer and press <b>Start</b> — it records your time and attendance automatically. You do not sign in here.</div></div><?php endif; ?>
 <?= \App\Core\View::partial('portal/_punch', ['ctx' => $ctx, 'employee' => $employee]) ?>
 
 <h2 class="section" style="display:flex;justify-content:space-between;align-items:center">

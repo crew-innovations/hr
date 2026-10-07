@@ -1,0 +1,385 @@
+#!/usr/bin/env python3
+"""
+Crew Tracker - desktop time-tracking agent for Crew HR.
+
+Runs on the remote worker's own computer (Windows first; works on macOS/Linux
+too). It talks only to the Crew HR server through the authenticated
+/api/tracker/* endpoints, so almost nothing runs on the server:
+
+  * one tiny heartbeat every ~60 seconds carrying the activity state
+    (keyboard/mouse used, idle, or screen locked); idle time is not counted;
+  * a screenshot captured LOCALLY at a random moment in each block, compressed
+    to JPEG on this computer and uploaded - the server only stores it;
+  * the first Start of the day is the sign-in; the day's attendance is decided
+    by the hours worked, exactly like the old in-browser tracker.
+
+The worker gets a token from HR (Remote workers -> Set up app), pastes it with
+the site address, and presses Start. Everything else is automatic and it stops
+by itself at the end of the shift.
+
+No admin rights needed. Depends only on `requests`, `mss` and `Pillow`
+(see requirements.txt). Idle/lock detection on Windows uses ctypes (no extra
+package). Build a single CrewTracker.exe with build_exe.bat if you prefer.
+"""
+
+import base64
+import configparser
+import io
+import os
+import random
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+
+import requests
+
+APP_VERSION = "1.0.0"
+CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.ini")
+IS_WINDOWS = sys.platform.startswith("win")
+PLATFORM = "windows" if IS_WINDOWS else ("macos" if sys.platform == "darwin" else "linux")
+
+
+# --------------------------------------------------------------------------- idle / lock
+if IS_WINDOWS:
+    import ctypes
+    from ctypes import wintypes
+
+    class _LASTINPUTINFO(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+    def idle_seconds():
+        info = _LASTINPUTINFO()
+        info.cbSize = ctypes.sizeof(info)
+        if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            millis = ctypes.windll.kernel32.GetTickCount() - info.dwTime
+            return max(0.0, millis / 1000.0)
+        return 0.0
+
+    def is_locked():
+        # If the input desktop cannot be opened, the workstation is locked.
+        user32 = ctypes.windll.user32
+        hdesk = user32.OpenInputDesktop(0, False, 0x0100)  # DESKTOP_SWITCHDESKTOP
+        if not hdesk:
+            return True
+        user32.CloseDesktop(hdesk)
+        return False
+else:
+    # Best-effort fallback: we cannot read system idle without extra packages,
+    # so treat the session as active. (Windows is the supported platform.)
+    def idle_seconds():
+        return 0.0
+
+    def is_locked():
+        return False
+
+
+def now_utc():
+    return datetime.now(timezone.utc)
+
+
+def parse_iso(value):
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+# --------------------------------------------------------------------------- config
+class Config:
+    def __init__(self):
+        self.server = ""
+        self.token = ""
+        self.load()
+
+    def load(self):
+        cp = configparser.ConfigParser()
+        if os.path.isfile(CONFIG_FILE):
+            cp.read(CONFIG_FILE)
+            self.server = cp.get("crew", "server", fallback="").strip().rstrip("/")
+            self.token = cp.get("crew", "token", fallback="").strip()
+        # environment overrides (useful for silent deployment)
+        self.server = os.environ.get("CREW_SERVER", self.server).strip().rstrip("/")
+        self.token = os.environ.get("CREW_TOKEN", self.token).strip()
+
+    def save(self):
+        cp = configparser.ConfigParser()
+        cp["crew"] = {"server": self.server, "token": self.token}
+        with open(CONFIG_FILE, "w") as fh:
+            cp.write(fh)
+
+    def valid(self):
+        return self.server.startswith("http") and self.token.startswith("cta_")
+
+
+# --------------------------------------------------------------------------- tracker core
+class Tracker:
+    """The capture loop. Thread-safe start/stop; reports status via callbacks."""
+
+    def __init__(self, config, on_status=None, on_stop=None):
+        self.cfg = config
+        self.on_status = on_status or (lambda msg: None)
+        self.on_stop = on_stop or (lambda msg: None)
+        self._thread = None
+        self._running = False
+        self.session_token = None
+
+    # -- http helpers ------------------------------------------------------
+    def _headers(self):
+        return {
+            "Authorization": "Bearer " + self.cfg.token,
+            "X-Agent-Platform": PLATFORM,
+            "X-Agent-Version": APP_VERSION,
+        }
+
+    def _get(self, path):
+        return requests.get(self.cfg.server + path, headers=self._headers(), timeout=20)
+
+    def _post(self, path, data=None, files=None):
+        return requests.post(self.cfg.server + path, headers=self._headers(), data=data, files=files, timeout=30)
+
+    # -- lifecycle ---------------------------------------------------------
+    def running(self):
+        return self._running
+
+    def start(self):
+        if self._running:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self, reason="stopped"):
+        self._running = False
+        token = self.session_token
+        self.session_token = None
+        if token:
+            try:
+                self._post("/api/tracker/stop", data={"token": token, "reason": reason})
+            except requests.RequestException:
+                pass
+
+    # -- the loop ----------------------------------------------------------
+    def _run(self):
+        backoff = 5
+        while self._running:
+            try:
+                cfg = self._get("/api/tracker/config")
+                if cfg.status_code == 401:
+                    self.on_status("Token rejected. Ask HR for a new token.")
+                    self._running = False
+                    self.on_stop("Token rejected.")
+                    return
+                data = cfg.json().get("config", {})
+                if not data.get("enabled", True):
+                    self.on_status("Tracking is switched off by HR.")
+                    self._sleep(60)
+                    continue
+                if not data.get("can_track"):
+                    self.on_status(data.get("block") or "Not in your shift right now.")
+                    self._sleep(60)
+                    continue
+                self._session(data)
+                backoff = 5
+            except requests.RequestException:
+                self.on_status("Offline - will keep trying...")
+                self._sleep(backoff)
+                backoff = min(backoff * 2, 60)
+            except Exception as exc:  # never crash the agent
+                self.on_status("Problem: %s" % exc)
+                self._sleep(30)
+        self.on_stop("Stopped.")
+
+    def _session(self, config):
+        res = self._post("/api/tracker/start", data={})
+        body = res.json()
+        if not body.get("ok"):
+            self.on_status(body.get("message") or "Could not start.")
+            self._sleep(60)
+            return
+        self.session_token = body["token"]
+        beat_seconds = int(body.get("beat_seconds") or config.get("beat_seconds") or 60)
+        shots_per_hour = int(body.get("shots_per_hour") or config.get("shots_per_hour") or 6)
+        idle_minutes = int(body.get("idle_minutes") or config.get("idle_minutes") or 5)
+        ends_at = parse_iso(body.get("ends_at"))
+        block_seconds = max(60, int(3600 / max(1, shots_per_hour)))
+        self.on_status(body.get("message") or "Tracking on.")
+
+        next_beat = time.time()
+        # schedule the first screenshot at a random point in the first block
+        next_shot = time.time() + random.randint(5, block_seconds)
+
+        while self._running and self.session_token:
+            if ends_at and now_utc() >= ends_at:
+                self.stop("stopped")
+                self.on_status("Shift over - tracking stopped. Good evening!")
+                return
+            now = time.time()
+            if now >= next_beat:
+                self._beat(idle_minutes)
+                next_beat = now + beat_seconds
+            if now >= next_shot:
+                self._shot()
+                next_shot = now + block_seconds  # one per block, at a fresh random offset next loop
+                next_shot = time.time() + random.randint(int(block_seconds * 0.2), block_seconds)
+            time.sleep(1)
+
+    def _state(self, idle_minutes):
+        if is_locked():
+            return "locked"
+        if idle_seconds() >= idle_minutes * 60:
+            return "idle"
+        return "active"
+
+    def _beat(self, idle_minutes):
+        state = self._state(idle_minutes)
+        try:
+            res = self._post("/api/tracker/beat", data={"token": self.session_token, "state": state})
+            body = res.json()
+            if body.get("stop"):
+                self.on_status(body.get("reason") or "Tracking stopped.")
+                self.session_token = None
+                return
+            today = body.get("today", {})
+            secs = int(today.get("active_seconds", 0))
+            self.on_status("Tracking - worked %dh %02dm today (%s)" % (secs // 3600, (secs % 3600) // 60, state))
+        except requests.RequestException:
+            self.on_status("Offline - retrying...")
+
+    def _shot(self):
+        if self.session_token is None:
+            return
+        state = self._state(5)
+        try:
+            import mss
+            from PIL import Image
+            with mss.mss() as sct:
+                raw = sct.grab(sct.monitors[0])  # all monitors combined
+            img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+            if img.width > 1600:
+                img = img.resize((1600, int(img.height * 1600 / img.width)))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=70)
+            buf.seek(0)
+            self._post(
+                "/api/tracker/shot",
+                data={"token": self.session_token, "activity": state},
+                files={"screenshot": ("shot.jpg", buf, "image/jpeg")},
+            )
+        except requests.RequestException:
+            pass
+        except Exception:
+            # a failed screenshot must never stop time tracking
+            pass
+
+    def _sleep(self, seconds):
+        end = time.time() + seconds
+        while self._running and time.time() < end:
+            time.sleep(1)
+
+
+# --------------------------------------------------------------------------- GUI
+def run_gui():
+    import tkinter as tk
+    from tkinter import messagebox, ttk
+
+    cfg = Config()
+    root = tk.Tk()
+    root.title("Crew Tracker")
+    root.geometry("420x300")
+    root.resizable(False, False)
+
+    status_var = tk.StringVar(value="Not tracking")
+
+    def set_status(msg):
+        status_var.set(msg)
+
+    tracker = Tracker(cfg, on_status=lambda m: root.after(0, set_status, m),
+                      on_stop=lambda m: root.after(0, on_stopped, m))
+
+    frm = ttk.Frame(root, padding=16)
+    frm.pack(fill="both", expand=True)
+
+    ttk.Label(frm, text="Crew Tracker", font=("Segoe UI", 15, "bold")).pack(anchor="w")
+    ttk.Label(frm, text="Site address (e.g. https://hr.yourcompany.com)").pack(anchor="w", pady=(10, 0))
+    server_entry = ttk.Entry(frm, width=50)
+    server_entry.insert(0, cfg.server)
+    server_entry.pack(anchor="w")
+    ttk.Label(frm, text="Your token from HR (starts with cta_)").pack(anchor="w", pady=(8, 0))
+    token_entry = ttk.Entry(frm, width=50, show="*")
+    token_entry.insert(0, cfg.token)
+    token_entry.pack(anchor="w")
+
+    status_lbl = ttk.Label(frm, textvariable=status_var, wraplength=380, foreground="#2553c7")
+    status_lbl.pack(anchor="w", pady=(14, 0))
+
+    btns = ttk.Frame(frm)
+    btns.pack(anchor="w", pady=(14, 0))
+    start_btn = ttk.Button(btns, text="Start")
+    stop_btn = ttk.Button(btns, text="Stop", state="disabled")
+    start_btn.pack(side="left")
+    stop_btn.pack(side="left", padx=(8, 0))
+
+    def on_start():
+        cfg.server = server_entry.get().strip().rstrip("/")
+        cfg.token = token_entry.get().strip()
+        if not cfg.valid():
+            messagebox.showerror("Crew Tracker", "Enter the site address and the token from HR (it starts with cta_).")
+            return
+        cfg.save()
+        start_btn.config(state="disabled")
+        stop_btn.config(state="normal")
+        server_entry.config(state="disabled")
+        token_entry.config(state="disabled")
+        set_status("Starting...")
+        tracker.start()
+
+    def on_stop():
+        set_status("Stopping...")
+        threading.Thread(target=lambda: tracker.stop("stopped"), daemon=True).start()
+
+    def on_stopped(msg):
+        set_status(msg)
+        start_btn.config(state="normal")
+        stop_btn.config(state="disabled")
+        server_entry.config(state="normal")
+        token_entry.config(state="normal")
+
+    def on_close():
+        if tracker.running():
+            if not messagebox.askyesno("Crew Tracker", "Tracking is on. Stop and quit?"):
+                return
+            tracker.stop("closed")
+        root.destroy()
+
+    start_btn.config(command=on_start)
+    stop_btn.config(command=on_stop)
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    root.mainloop()
+
+
+def run_headless():
+    """No-GUI mode: configure with CREW_SERVER/CREW_TOKEN and run until Ctrl+C."""
+    cfg = Config()
+    if not cfg.valid():
+        print("Set CREW_SERVER and CREW_TOKEN (or fill config.ini) first.")
+        sys.exit(1)
+    tracker = Tracker(cfg, on_status=lambda m: print(datetime.now().strftime("%H:%M:%S"), m))
+    tracker.start()
+    try:
+        while tracker.running():
+            time.sleep(1)
+    except KeyboardInterrupt:
+        tracker.stop("stopped")
+
+
+if __name__ == "__main__":
+    if "--headless" in sys.argv:
+        run_headless()
+    else:
+        try:
+            run_gui()
+        except Exception:
+            run_headless()

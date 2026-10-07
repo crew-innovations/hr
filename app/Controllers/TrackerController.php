@@ -8,6 +8,8 @@ use App\Core\App;
 use App\Core\HttpException;
 use App\Core\Request;
 use App\Core\Response;
+use App\Core\Session;
+use App\Services\AgentTokenService;
 use App\Services\TimeTrackerService;
 
 /** HR: remote workers' tracked time and screenshots; the day's screenshots as a ZIP. */
@@ -23,19 +25,61 @@ final class TrackerController extends Controller
     {
         $date = $this->date($request);
         $tracker = App::get(TimeTrackerService::class);
+        $agents = App::get(AgentTokenService::class);
         $employeeId = (int) $request->query('employee_id', 0);
         $employee = $employeeId ? $this->db()->fetch("SELECT id, full_name, employee_code, designation FROM employees WHERE id = :id AND attendance_provider = 'remote'", ['id' => $employeeId]) : null;
+        $rows = $tracker->overview($date);
+        foreach ($rows as &$row) {
+            $row['agent'] = $agents->activeFor((int) $row['id']);
+        }
+        unset($row);
         return $this->view('tracker/index', [
             'title' => 'Remote workers',
             'date' => $date,
-            'rows' => $tracker->overview($date),
+            'rows' => $rows,
             'employee' => $employee,
             'shots' => $employee ? $tracker->screenshots((int) $employee['id'], $date) : [],
             'sessions' => $employee ? $tracker->sessions((int) $employee['id'], $date) : [],
             'fullDay' => $tracker->fullDayMinutes($date),
             'keepHours' => $tracker->keepHours(),
             'enabled' => $tracker->enabled(),
+            'newToken' => $this->pullNewToken(),
         ]);
+    }
+
+    /** The just-issued plaintext token (shown once), then cleared. */
+    private function pullNewToken(): ?array
+    {
+        $token = Session::get('tracker_new_token');
+        Session::forget('tracker_new_token');
+        return is_array($token) ? $token : null;
+    }
+
+    /** Issues (or rotates) the desktop-app token for one remote worker. Shown once. */
+    public function issueToken(Request $request): Response
+    {
+        $employeeId = (int) $request->input('employee_id');
+        $employee = $this->findOrFail("SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL AND attendance_provider = 'remote'", ['id' => $employeeId]);
+        $result = App::get(AgentTokenService::class)->issue((int) $employee['id'], (string) $request->input('label', ''), $this->userId());
+        Session::put('tracker_new_token', ['employee' => $employee['full_name'], 'employee_id' => (int) $employee['id'], 'token' => $result['token']]);
+        return $this->redirect('/tracker?employee_id=' . $employee['id'], 'Tracker token created for ' . $employee['full_name'] . '. Copy it now — it is shown only once.');
+    }
+
+    public function revokeToken(Request $request, string $id): Response
+    {
+        $agent = $this->findOrFail('SELECT id, employee_id FROM tracker_agents WHERE id = :id', ['id' => $this->intParam($id)]);
+        App::get(AgentTokenService::class)->revoke((int) $agent['id']);
+        return $this->redirect('/tracker?employee_id=' . $agent['employee_id'], 'Tracker token revoked. That computer can no longer track time until a new token is set up.');
+    }
+
+    /** Serves the Crew Tracker desktop-app download (agent script, launcher and setup guide). */
+    public function agentApp(Request $request): Response
+    {
+        $path = base_path('resources/tracker-agent.zip');
+        if (!is_file($path)) {
+            throw new HttpException(404, 'The tracker app package is not available on this server.');
+        }
+        return Response::download($path, 'CrewTracker-setup.zip', 'application/zip');
     }
 
     public function image(Request $request, string $id): Response

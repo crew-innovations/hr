@@ -22,6 +22,7 @@ final class Kernel
         'portal' => Middleware\PortalMiddleware::class,
         'throttle' => Middleware\ThrottleMiddleware::class,
         'api' => Middleware\ApiKeyMiddleware::class,
+        'agent' => Middleware\AgentTokenMiddleware::class,
     ];
 
     public function __construct(private Router $router)

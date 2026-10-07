@@ -8,26 +8,37 @@ use App\Models\AttendanceStatus;
 
 $fmt = static fn (int $s) => intdiv($s, 3600) . 'h ' . str_pad((string) intdiv($s % 3600, 60), 2, '0', STR_PAD_LEFT) . 'm';
 $time = static fn (?string $t) => $t ? date('h:i A', strtotime($t)) : '—';
-$ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' => 'Closed the tab', 'office_end' => 'Office hours over', 'lost' => 'Connection lost / PC off', 'replaced' => 'Continued in another window'];
+$ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' => 'App closed', 'office_end' => 'Shift over', 'lost' => 'Connection lost / PC off', 'replaced' => 'Continued on another computer'];
 ?>
 <div class="page-head">
-    <div><h1>Remote workers</h1><p>Time tracked on the computer, activity and random screenshots. Screenshots are deleted after <?= (int) $keepHours ?> hours — download the ZIP to keep them.</p></div>
+    <div><h1>Remote workers</h1><p>Time, activity and random screenshots captured by the <b>Crew Tracker</b> desktop app on each worker&rsquo;s computer. Screenshots are deleted after <?= (int) $keepHours ?> hours — download the ZIP to keep them.</p></div>
     <div class="page-actions">
         <form method="get" action="<?= e(url('/tracker')) ?>" class="inline-form">
             <?php if ($employee): ?><input type="hidden" name="employee_id" value="<?= (int) $employee['id'] ?>"><?php endif; ?>
             <input type="date" name="date" value="<?= e($date) ?>" max="<?= e(date('Y-m-d')) ?>" data-autosubmit aria-label="Date">
         </form>
+        <a class="btn" href="<?= e(url('/tracker/agent-app')) ?>"><?= icon('download') ?> Crew Tracker app</a>
         <a class="btn btn-primary" href="<?= e(url('/tracker/zip', ['date' => $date] + ($employee ? ['employee_id' => $employee['id']] : []))) ?>"><?= icon('download') ?> Download ZIP<?= $employee ? '' : ' (everyone)' ?></a>
     </div>
 </div>
 <?php if (!$enabled): ?><div class="alert alert-warning">The time tracker is switched off (Settings → Remote work).</div><?php endif; ?>
+<?php if (!empty($newToken)): ?>
+<div class="alert alert-success">
+    <?= icon('key') ?>
+    <div style="flex:1">
+        <b>Tracker token for <?= e($newToken['employee']) ?> — copy it now, it is shown only once.</b>
+        <p class="small" style="margin:6px 0">Open the <b>Crew Tracker</b> app on <?= e($newToken['employee']) ?>&rsquo;s computer, paste this token and the site address, then press <b>Start</b>. Keep it secret — anyone with it can track as this employee.</p>
+        <code style="display:block;word-break:break-all;background:#fff;border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:13px"><?= e($newToken['token']) ?></code>
+    </div>
+</div>
+<?php endif; ?>
 
 <div class="card">
     <?php if (!$rows): ?>
         <?= \App\Core\View::partial('partials/empty', ['icon' => 'monitor', 'title' => 'No remote workers', 'text' => 'Open an employee → Edit → Attendance source: "Remote (time tracker on PC)".']) ?>
     <?php else: ?>
     <div class="table-wrap"><table class="table">
-        <thead><tr><th>Employee</th><th>Now</th><th>Started</th><th>Last activity</th><th>Active</th><th>Activity %</th><th>Idle</th><th>Screenshots</th><th>Attendance</th><th></th></tr></thead>
+        <thead><tr><th>Employee</th><th>Now</th><th>Started</th><th>Last activity</th><th>Active</th><th>Activity %</th><th>Idle</th><th>Screenshots</th><th>Attendance</th><th>Tracker app</th><th></th></tr></thead>
         <tbody><?php foreach ($rows as $r): $t = $r['today']; $pct = min(100, (int) round($t['active_seconds'] / 60 / max(1, $fullDay) * 100)); ?>
             <tr class="<?= $employee && (int) $employee['id'] === (int) $r['id'] ? 'row-selected' : '' ?>">
                 <td><a class="strong" href="<?= e(url('/employees/' . $r['id'])) ?>"><?= e($r['full_name']) ?></a><div class="small muted"><?= e($r['designation'] ?? '') ?></div></td>
@@ -39,7 +50,17 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
                 <td class="muted"><?= e($fmt($t['idle_seconds'])) ?></td>
                 <td><?= (int) $t['screenshots'] ?></td>
                 <td><?= $r['status'] ? '<span class="badge ' . e('badge-' . (AttendanceStatus::meta($r['status'])['tone'] ?? 'gray')) . '">' . e(AttendanceStatus::meta($r['status'])['label']) . '</span>' : '<span class="muted">—</span>' ?></td>
-                <td class="actions"><a class="btn btn-xs" href="<?= e(url('/tracker', ['date' => $date, 'employee_id' => $r['id']])) ?>"><?= icon('eye', 'icon icon-sm') ?> Screenshots</a></td>
+                <td class="nowrap"><?php $ag = $r['agent'] ?? null; if ($ag): ?>
+                        <span class="badge badge-green">Set up</span>
+                        <div class="small muted">Last seen <?= $ag['last_seen_at'] ? e(date('d M, h:i A', strtotime($ag['last_seen_at']))) : 'never' ?></div>
+                    <?php else: ?><span class="badge badge-amber">No token</span><?php endif; ?>
+                </td>
+                <td class="actions"><a class="btn btn-xs" href="<?= e(url('/tracker', ['date' => $date, 'employee_id' => $r['id']])) ?>"><?= icon('eye', 'icon icon-sm') ?> Screenshots</a>
+                    <?php if (can('attendance.edit')): ?>
+                        <form method="post" action="<?= e(url('/tracker/agents')) ?>" style="display:inline"<?= $ag ? ' data-confirm="Create a new token for ' . e($r['full_name']) . '? The current one stops working."' : '' ?>><?= csrf_field() ?><input type="hidden" name="employee_id" value="<?= (int) $r['id'] ?>"><button class="btn btn-xs" type="submit"><?= icon('key', 'icon icon-sm') ?> <?= $ag ? 'New token' : 'Set up app' ?></button></form>
+                        <?php if ($ag): ?><form method="post" action="<?= e(url('/tracker/agents/' . $ag['id'] . '/revoke')) ?>" style="display:inline" data-confirm="Revoke the tracker token for <?= e($r['full_name']) ?>?"><?= csrf_field() ?><button class="btn btn-xs btn-danger" type="submit"><?= icon('x', 'icon icon-sm') ?></button></form><?php endif; ?>
+                    <?php endif; ?>
+                </td>
             </tr>
         <?php endforeach; ?></tbody>
     </table></div>

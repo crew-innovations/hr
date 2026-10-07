@@ -8,3 +8,7 @@
 .DS_Store
 Thumbs.db
 /node_modules/
+
+# Python bytecode (tracker agent dev)
+resources/tracker-agent/__pycache__/
+*.pyc

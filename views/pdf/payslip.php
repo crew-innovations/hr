@@ -123,12 +123,14 @@ $gross = $item['gross_earnings'];
             </td>
         </tr></table>
 
-        <?php $exception = (float) ($item['exception_leave_days'] ?? 0); ?>
+        <?php $exception = (float) ($item['exception_leave_days'] ?? 0);
+        // Absence and Unpaid Leave are shown together (both are full unpaid days off).
+        $absenceUnpaid = (float) ($item['absent_days'] ?? 0) + (float) ($item['unpaid_leave_days'] ?? 0); ?>
         <table class="stats"><tr>
             <td><div class="label">Working Days</div><div class="num"><?= e(days($item['working_days'])) ?></div></td>
             <td><div class="label">Paid Leaves</div><div class="num"><?= e(days($item['paid_leave_days'])) ?></div></td>
             <?php if ($exception > 0): ?><td><div class="label">Exception Leave</div><div class="num"><?= e(days($item['exception_leave_days'])) ?></div></td><?php endif; ?>
-            <td><div class="label">Unpaid Leaves</div><div class="num"><?= e(days($item['total_unpaid_days'])) ?></div></td>
+            <td><div class="label">Absence &amp; Unpaid Leave</div><div class="num"><?= e(days($absenceUnpaid)) ?></div></td>
             <td><div class="label">Days Paid</div><div class="num"><?= e(days($item['days_paid'])) ?></div></td>
         </tr></table>
         <?php if ($exception > 0): ?>

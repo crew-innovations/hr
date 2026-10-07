@@ -181,6 +181,34 @@ final class TimeTrackerService
         return null;
     }
 
+    /**
+     * Schedule for the Crew Tracker desktop app: whether it should be capturing right
+     * now and the cadence to use. Carries no secrets.
+     * @return array{enabled:bool,can_track:bool,block:?string,work_date:string,shots_per_hour:int,idle_minutes:int,beat_seconds:int,ends_at:string,break_from:?string,break_to:?string,server_time:string}
+     */
+    public function agentConfig(int $employeeId, ?DateTimeImmutable $now = null): array
+    {
+        $now ??= new DateTimeImmutable();
+        $employee = $this->employee($employeeId);
+        $block = $this->blockReason($employee, $now);
+        $date = $this->workDateFor($employee, $now) ?? $now->format('Y-m-d');
+        $shift = $this->shift($employee);
+        $b = $shift ? App::get(ShiftService::class)->breakWindow($shift, $date) : WorkHours::breakWindow($date);
+        return [
+            'enabled' => $this->enabled(),
+            'can_track' => $block === null,
+            'block' => $block,
+            'work_date' => $date,
+            'shots_per_hour' => $this->shotsPerHour(),
+            'idle_minutes' => $this->idleMinutes(),
+            'beat_seconds' => self::BEAT_SECONDS,
+            'ends_at' => $this->windowEnd($employee, $date)->format('c'),
+            'break_from' => $b ? $b[0]->format('c') : null,
+            'break_to' => $b ? $b[1]->format('c') : null,
+            'server_time' => $now->format('c'),
+        ];
+    }
+
     /** @return array{token:string,session_id:int,shots_per_hour:int,idle_minutes:int,beat_seconds:int,ends_at:string,message:string,break_from:?string,break_to:?string} */
     public function start(int $employeeId, bool $activityCheck, ?string $ip, ?string $userAgent, ?DateTimeImmutable $now = null): array
     {
@@ -497,8 +525,8 @@ final class TimeTrackerService
             App::get(NotifyService::class)->toEmployee((int) $p['id'],
                 $last ? 'You have not been active since ' . $since->format('h:i A') : 'You have not started work yet',
                 ($last ? 'Crew has not seen any work from you for over ' . $this->hoursLabel($minutes) . '.' : 'Your shift started at ' . $start->format('h:i A') . ' and your time tracker is not on.')
-                . ' Open Crew on your computer and press Start work. Time away does not count: without ' . intdiv($full, 60) . ' hours of active time today the day is marked Half Day Absent, and you will be marked ABSENT if you are not available.',
-                '/portal/tracker', false);
+                . ' Open the Crew Tracker app on your computer and press Start. Time away does not count: without ' . intdiv($full, 60) . ' hours of active time today the day is marked Half Day Absent, and you will be marked ABSENT if you are not available.',
+                '/portal/attendance', false);
             $sent++;
         }
         App::db()->query('DELETE FROM remote_availability_alerts WHERE work_date < :d', ['d' => $now->modify('-7 days')->format('Y-m-d')]);
@@ -584,7 +612,7 @@ final class TimeTrackerService
                     $count++;
                     if ($status !== $base['status']) {
                         App::get(NotifyService::class)->toEmployee((int) $r['employee_id'], 'Tracked ' . intdiv($minutes, 60) . 'h ' . ($minutes % 60) . 'm on ' . format_date($date, 'D, d M'),
-                            'A full day needs ' . intdiv($full, 60) . ' hours of active time, so the day is ' . AttendanceStatus::meta($status)['label'] . '. Tell HR if something went wrong.', '/portal/tracker', false);
+                            'A full day needs ' . intdiv($full, 60) . ' hours of active time, so the day is ' . AttendanceStatus::meta($status)['label'] . '. Tell HR if something went wrong.', '/portal/attendance', false);
                     }
                 }
             }

@@ -72,6 +72,20 @@ final class PayrollCalculatorTest extends TestCase
         );
     }
 
+    public function testAbsenceAndUnpaidLeaveAreShownAsOneCombinedLine(): void
+    {
+        // 1 absent day + 0.5 unpaid-leave day are the same to the employee, so they
+        // appear as a single "Absence & Unpaid Leave (1.5 days)" deduction line.
+        $r = $this->run40k(1, ['absentHalves' => 2]);
+        $combined = array_values(array_filter($r->lines, fn ($l) => $l['type'] === 'absence_unpaid'));
+        $this->assertCount(1, $combined);
+        $this->assertStringContainsString('Absence & Unpaid Leave', $combined[0]['label']);
+        $this->assertStringContainsString('1.5', $combined[0]['label']);
+        $this->assertSame($r->unpaidLeaveDeduction + $r->absenceDeduction, $combined[0]['amount']);
+        // the old separate line types are gone
+        $this->assertSame([], array_filter($r->lines, fn ($l) => in_array($l['type'], ['absence', 'unpaid_leave'], true)));
+    }
+
     public function testSpec8AdvanceFullySettled(): void
     {
         $r = $this->calc->calculate(new PayrollInput(

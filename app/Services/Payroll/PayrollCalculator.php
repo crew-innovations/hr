@@ -126,8 +126,10 @@ final class PayrollCalculator
         $r->halfDayDeduction = $split['half_day'];
         $r->notEmployedDeduction = $split['not_employed'];
         $r->lateDeduction = $split['late'];
-        $this->line($r, 'deduction', 'unpaid_leave', 'Unpaid Leave (' . Days::format(Days::fromHalves($r->unpaidLeaveHalves)) . ' ' . $this->dayWord($r->unpaidLeaveHalves) . ')', $r->unpaidLeaveDeduction, 'attendance');
-        $this->line($r, 'deduction', 'absence', 'Absence (' . Days::format(Days::fromHalves($r->absentHalves)) . ' ' . $this->dayWord($r->absentHalves) . ')', $r->absenceDeduction, 'attendance');
+        // Absence and Unpaid Leave are the same to the employee (a full unpaid day off),
+        // so they are shown as one combined line on the payslip and everywhere else.
+        $absenceUnpaidHalves = $r->absentHalves + $r->unpaidLeaveHalves;
+        $this->line($r, 'deduction', 'absence_unpaid', 'Absence & Unpaid Leave (' . Days::format(Days::fromHalves($absenceUnpaidHalves)) . ' ' . $this->dayWord($absenceUnpaidHalves) . ')', $r->unpaidLeaveDeduction + $r->absenceDeduction, 'attendance');
         $this->line($r, 'deduction', 'half_day', 'Half Day Absence (' . Days::format(Days::fromHalves($r->halfDayAbsentHalves)) . ' ' . $this->dayWord($r->halfDayAbsentHalves) . ')', $r->halfDayDeduction, 'attendance');
         $this->line($r, 'deduction', 'not_employed', 'Days Not Employed (' . Days::format(Days::fromHalves($r->notEmployedHalves)) . ' ' . $this->dayWord($r->notEmployedHalves) . ')', $r->notEmployedDeduction, 'attendance');
         $this->line($r, 'deduction', 'late', 'Late Arrivals (' . Days::format(Days::fromHalves($r->lateHalves)) . ' ' . $this->dayWord($r->lateHalves) . ')', $r->lateDeduction, 'attendance');

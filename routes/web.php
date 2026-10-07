@@ -87,6 +87,9 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/tracker', [C\TrackerController::class, 'index'], ['can:attendance.view']);
         $r->get('/tracker/zip', [C\TrackerController::class, 'zip'], ['can:attendance.view']);
         $r->get('/tracker/shots/{id}', [C\TrackerController::class, 'image'], ['can:attendance.view']);
+        $r->get('/tracker/agent-app', [C\TrackerController::class, 'agentApp'], ['can:attendance.view']);
+        $r->post('/tracker/agents', [C\TrackerController::class, 'issueToken'], ['can:attendance.edit']);
+        $r->post('/tracker/agents/{id}/revoke', [C\TrackerController::class, 'revokeToken'], ['can:attendance.edit']);
         $r->get('/shifts', [C\ShiftController::class, 'index'], ['can:attendance.edit']);
         $r->post('/shifts', [C\ShiftController::class, 'store'], ['can:attendance.edit']);
         $r->post('/shifts/{id}', [C\ShiftController::class, 'update'], ['can:attendance.edit']);
@@ -220,12 +223,6 @@ $router->group('', ['csrf'], function ($r): void {
             $r->get('/documents/{id}', [C\PortalController::class, 'document']);
             $r->get('/photo', [C\PortalController::class, 'photo']);
             $r->get('/notices', [C\PortalController::class, 'notices']);
-            $r->get('/tracker', [C\PortalController::class, 'tracker']);
-            $r->post('/tracker/start', [C\PortalController::class, 'trackerStart'], ['throttle:30,10']);
-            $r->post('/tracker/beat', [C\PortalController::class, 'trackerBeat'], ['throttle:200,60']);
-            $r->post('/tracker/shot', [C\PortalController::class, 'trackerShot'], ['throttle:100,60']);
-            $r->post('/tracker/stop', [C\PortalController::class, 'trackerStop'], ['throttle:60,10']);
-            $r->get('/tracker/shots/{id}', [C\PortalController::class, 'trackerImage']);
         });
     });
 });

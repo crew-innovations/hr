@@ -158,10 +158,16 @@ $pm = ['bank_transfer' => 'Bank Transfer', 'cash' => 'Cash', 'other' => 'Other']
             <td><?= $p['result'] === 'accepted' ? status_badge('completed', 'Accepted') : status_badge('failed', 'Rejected') ?></td></tr><?php endforeach; ?></tbody></table>
         <?php endif; ?>
 
-    <?php elseif ($tab === 'attendance'): ?>
+    <?php elseif ($tab === 'attendance'):
+        // Absence and Unpaid Leave are shown together (both are full unpaid days off).
+        $absUnpaidHalves = 0;
+        foreach ($grid['records'][(int) $e['id']] ?? [] as $rec) {
+            if ($rec['status'] === App\Models\AttendanceStatus::ABSENT) { $absUnpaidHalves += 2; }
+            elseif ($rec['status'] === App\Models\AttendanceStatus::UNPAID_LEAVE) { $absUnpaidHalves += 2; }
+        } ?>
         <div class="filters" style="justify-content:space-between">
             <?= \App\Core\View::partial('partials/month-nav', ['period' => $period, 'path' => $base, 'query' => ['tab' => 'attendance']]) ?>
-            <div class="small text-2">Paid leave: <b><?= e(days($monthLeave['used'])) ?></b> used of <?= e(days($monthLeave['available'])) ?> · Unpaid leave: <b><?= e(days($monthLeave['unpaid'])) ?></b></div>
+            <div class="small text-2">Absence &amp; Unpaid Leave: <b style="<?= $absUnpaidHalves ? 'color:var(--red)' : '' ?>"><?= e(days(App\Support\Days::fromHalves($absUnpaidHalves))) ?></b> · Paid leave: <b><?= e(days($monthLeave['used'])) ?></b> used of <?= e(days($monthLeave['available'])) ?></div>
             <?php if (can('attendance.edit')): ?><button class="btn btn-sm btn-primary" type="button" data-open-dialog="manual-dialog"><?= icon('plus', 'icon icon-sm') ?> Add attendance manually</button><?php endif; ?>
         </div>
         <?= \App\Core\View::partial('partials/employee-month', ['period' => $period, 'records' => $grid['records'][(int) $e['id']] ?? [], 'employee' => $e]) ?>

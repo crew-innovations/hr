@@ -380,83 +380,11 @@ final class PortalController extends Controller
         return Response::download($path, 'photo', (new \finfo(FILEINFO_MIME_TYPE))->file($path) ?: 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=600');
     }
 
-    // ------------------------------------------------------------------ remote time tracker
     public function notices(Request $request): Response
     {
         return $this->page('portal/notices', [
             'title' => 'Notices',
             'items' => App::get(\App\Services\AnnouncementService::class)->forEmployee($this->employee()),
         ]);
-    }
-
-    public function tracker(Request $request): Response
-    {
-        $employee = $this->employee();
-        $tracker = App::get(\App\Services\TimeTrackerService::class);
-        $date = date('Y-m-d');
-        if (!$tracker->canTrack($employee, $date)) {
-            Session::flash('error', 'The time tracker is only for remote workers, or on a work-from-home day approved by HR (Leave → Work from home).');
-            return $this->redirect('/portal/attendance');
-        }
-        return $this->page('portal/tracker', [
-            'title' => 'Time tracker',
-            'employee' => $employee,
-            'today' => $tracker->today((int) $employee['id'], $date),
-            'shots' => array_reverse($tracker->screenshots((int) $employee['id'], $date)),
-            'block' => $tracker->blockReason($employee, new \DateTimeImmutable()),
-            'fullDay' => $tracker->fullDayMinutes($date),
-            'record' => $this->db()->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employee['id'], 'd' => $date]),
-            'hours' => [\App\Services\WorkHours::at($date, 'opens')->format('h:i A'), \App\Services\WorkHours::at($date, 'start')->format('h:i A'), \App\Services\WorkHours::at($date, 'end')->format('h:i A')],
-            'requireActivity' => App::settings()->bool('remote_require_activity_check'),
-        ]);
-    }
-
-    public function trackerStart(Request $request): Response
-    {
-        try {
-            $r = App::get(\App\Services\TimeTrackerService::class)->start($this->employeeId(), $request->input('activity_check') === '1', $request->ip(), $request->userAgent());
-        } catch (\App\Exceptions\BusinessRuleException $e) {
-            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
-        }
-        return $this->json(['ok' => true] + $r);
-    }
-
-    public function trackerBeat(Request $request): Response
-    {
-        try {
-            $r = App::get(\App\Services\TimeTrackerService::class)->beat($this->employeeId(), (string) $request->input('token'), (string) $request->input('state', 'active'));
-        } catch (\App\Exceptions\BusinessRuleException $e) {
-            return $this->json(['ok' => false, 'stop' => true, 'reason' => $e->getMessage()], 422);
-        }
-        return $this->json($r);
-    }
-
-    public function trackerShot(Request $request): Response
-    {
-        $file = $request->file('screenshot');
-        $binary = $file && ($file['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file($file['tmp_name']) ? (string) file_get_contents($file['tmp_name']) : '';
-        try {
-            $id = App::get(\App\Services\TimeTrackerService::class)->screenshot($this->employeeId(), (string) $request->input('token'), $binary, (string) $request->input('activity', 'active'));
-        } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
-            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
-        }
-        return $this->json(['ok' => true, 'id' => $id, 'url' => url('/portal/tracker/shots/' . $id), 'time' => date('h:i A')]);
-    }
-
-    public function trackerStop(Request $request): Response
-    {
-        try {
-            App::get(\App\Services\TimeTrackerService::class)->stop($this->employeeId(), (string) $request->input('token'), in_array($request->input('reason'), ['stopped', 'share_stopped', 'closed'], true) ? (string) $request->input('reason') : 'stopped');
-        } catch (\App\Exceptions\BusinessRuleException $e) {
-            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
-        }
-        return $this->json(['ok' => true, 'today' => App::get(\App\Services\TimeTrackerService::class)->today($this->employeeId(), date('Y-m-d'))]);
-    }
-
-    public function trackerImage(Request $request, string $id): Response
-    {
-        $shot = $this->findOrFail('SELECT * FROM time_screenshots WHERE id = :id AND employee_id = :e', ['id' => $this->intParam($id), 'e' => $this->employeeId()]);
-        $path = App::get(\App\Services\TimeTrackerService::class)->screenshotPath($shot) ?? throw new HttpException(404);
-        return Response::download($path, 'screenshot.jpg', 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=600');
     }
 }

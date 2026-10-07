@@ -315,7 +315,7 @@ class LeaveRequestService
         ]);
         App::audit()->log('leave_request.remote_day_granted', 'leave_request', $id, $employee['full_name'] . ' may work from home on ' . format_date($data['date']), null, $data, $hrUserId);
         App::get(NotifyService::class)->toEmployee($employeeId, 'Work from home on ' . format_date($data['date'], 'D, d M'),
-            'HR allowed you to work from home. Open Crew on your computer (Chrome or Edge) → Time tracker → Start work.', '/portal/tracker', true);
+            'HR allowed you to work from home. Open the Crew Tracker app on your computer and press Start — it records your time and attendance automatically.', '/portal/attendance', true);
         return $id;
     }
 

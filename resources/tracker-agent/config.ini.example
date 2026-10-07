@@ -1,0 +1,6 @@
+; Rename this file to config.ini (or just type the values into the app once).
+[crew]
+; Your company's Crew HR address, no trailing slash:
+server = https://hr.yourcompany.com
+; The token HR gave you (Remote workers -> Set up app). Starts with cta_
+token = cta_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx

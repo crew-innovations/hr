@@ -21,7 +21,8 @@ class ReportService
     public function attendance(Period $period, array $filters): array
     {
         $grid = App::get(AttendanceService::class)->grid($period, $filters);
-        $headers = ['Employee ID', 'Employee', 'Department', 'Present', 'Absent', 'Paid Leave', 'Exception Leave', 'Unpaid Leave', 'Half Day Absent', 'Half Day Leave', 'Holidays', 'Weekly Off', 'Unmarked Working Days'];
+        // Absence and Unpaid Leave are combined into one column (both are full unpaid days off).
+        $headers = ['Employee ID', 'Employee', 'Department', 'Present', 'Absence & Unpaid Leave', 'Paid Leave', 'Exception Leave', 'Half Day Absent', 'Half Day Leave', 'Holidays', 'Weekly Off', 'Unmarked Working Days'];
         $rows = [];
         $calendar = App::get(CalendarService::class);
         $working = $calendar->workingDates($period);
@@ -56,8 +57,8 @@ class ReportService
             }
             $rows[] = [
                 $e['employee_code'], $e['full_name'], $e['department'] ?? '',
-                Days::format(Days::fromHalves($c['present'])), Days::format(Days::fromHalves($c['absent'])),
-                Days::format(Days::fromHalves($c['paid'])), Days::format(Days::fromHalves($c['exception'])), Days::format(Days::fromHalves($c['unpaid'])),
+                Days::format(Days::fromHalves($c['present'])), Days::format(Days::fromHalves($c['absent'] + $c['unpaid'])),
+                Days::format(Days::fromHalves($c['paid'])), Days::format(Days::fromHalves($c['exception'])),
                 Days::format(Days::fromHalves($c['hda'])), Days::format(Days::fromHalves($c['hdl'])),
                 Days::format(Days::fromHalves($c['holiday'])), Days::format(Days::fromHalves($c['weekly_off'])),
                 (string) $unmarked,

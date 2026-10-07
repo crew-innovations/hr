@@ -73,3 +73,83 @@ expose logs that a small script on an office PC can read. Either:
 3. if the device serves JSON over HTTP, register it with the **pull** driver and set its URL and key.
    It is expected to answer `GET <url>?from=YYYY-MM-DD HH:MM:SS` with
    `[{"user_id":"102","timestamp":"2026-09-26 08:57:00","type":"in"}]`.
+
+---
+
+# Crew Tracker desktop app API
+
+The remote-worker time tracker is a **desktop app** (Crew Tracker), not an
+in-browser screen share. Each worker's computer runs the app and talks to these
+endpoints. The server only stores what the app sends, so load stays tiny: one
+small heartbeat a minute and a handful of already-compressed screenshots an hour.
+
+Base URL: `https://hr.crewinnovations.tech/api/tracker`.
+
+## Authentication — per-employee agent token
+
+In HR, open **Remote workers → Set up app** next to a remote worker. A token
+(`cta_…`) is shown once; only its SHA-256 hash is stored. Issuing a new token
+revokes the previous one, so a lost token is rotated instantly. Send it with
+every request:
+
+```
+Authorization: Bearer cta_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+```
+
+(or `X-Agent-Token: cta_…`). The server resolves the token to the employee —
+the app never sends an employee id. Optional headers `X-Agent-Platform` and
+`X-Agent-Version` are recorded for the "last seen" display. Invalid or revoked
+tokens, and tokens of deleted/inactive employees, get `401`. Rate limit: 300 per
+minute per IP (heartbeats are frequent).
+
+## GET /api/tracker/config — should I capture now?
+
+```json
+{ "ok": true, "config": {
+  "enabled": true, "can_track": true, "block": null, "work_date": "2026-09-28",
+  "shots_per_hour": 6, "idle_minutes": 5, "beat_seconds": 60,
+  "ends_at": "2026-09-28T17:00:00+05:00",
+  "break_from": "2026-09-28T13:00:00+05:00", "break_to": "2026-09-28T14:00:00+05:00",
+  "server_time": "2026-09-28T11:00:00+05:00" } }
+```
+
+The app polls this, and only runs while `can_track` is true (inside the shift,
+profile approved, not on leave/holiday/weekly-off). `block` explains why not.
+
+## POST /api/tracker/start — begin a session
+
+No body needed. The **first start of the day is the sign-in** (late after the
+usual grace, like the office). Returns the session token and cadence:
+
+```json
+{ "ok": true, "token": "…", "session_id": 12, "shots_per_hour": 6,
+  "idle_minutes": 5, "beat_seconds": 60, "ends_at": "…",
+  "break_from": "…", "break_to": "…", "message": "Tracking started at 09:00 AM." }
+```
+
+## POST /api/tracker/beat — heartbeat (~every 60 s)
+
+`{"token":"…","state":"active"}` — `state` is `active`, `idle` or `locked`.
+Only active time counts; a fixed break is never counted. Returns the running
+totals and `stop:true` when the session ended (shift over or replaced elsewhere).
+
+## POST /api/tracker/shot — upload one screenshot
+
+Multipart form: `token`, `activity` (`active`/`idle`/`locked`) and a file field
+`screenshot` (JPEG/PNG/WebP, re-encoded to JPEG server-side). A base64 `image`
+field is accepted as a fallback. No screenshots during the break. Deleted
+automatically after ~48 hours (HR can download a ZIP before then).
+
+## POST /api/tracker/stop — end the session
+
+`{"token":"…","reason":"stopped"}` (`stopped`, `closed`, `share_stopped`).
+After the shift ends the tracked hours decide the day: enough active time =
+Present (or Half Day Absent if the sign-in was late), about half = Half Day
+Absent, less = Absent.
+
+## Reference agent
+
+A ready-to-run reference app (Python: `mss` screenshots, `GetLastInputInfo`
+idle detection, random shots, heartbeats; GUI or headless) ships in
+`resources/tracker-agent/` and is downloadable from **Remote workers → Crew
+Tracker app**. Build a single `CrewTracker.exe` with `build_exe.bat`.

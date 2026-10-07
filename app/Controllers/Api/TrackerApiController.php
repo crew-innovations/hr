@@ -1,0 +1,95 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers\Api;
+
+use App\Controllers\Controller;
+use App\Core\App;
+use App\Core\Request;
+use App\Core\Response;
+use App\Services\TimeTrackerService;
+
+/**
+ * API for the Crew Tracker desktop app (the replacement for the old in-browser
+ * screen-share tracker). Each remote worker's computer authenticates with its own
+ * agent token (AgentTokenMiddleware) and drives the exact same TimeTrackerService
+ * used before, so attendance, activity and screenshots flow straight into the HR
+ * system. JSON in, JSON out. See docs/API.md.
+ *
+ *   GET  /api/tracker/config   → should I capture now, and at what cadence
+ *   POST /api/tracker/start    → begin a session (first start of the day = sign-in)
+ *   POST /api/tracker/beat     → heartbeat every ~60 s with the activity state
+ *   POST /api/tracker/shot     → upload one screenshot (multipart field "screenshot")
+ *   POST /api/tracker/stop     → end the session
+ */
+final class TrackerApiController extends Controller
+{
+    private function employeeId(Request $request): int
+    {
+        return (int) $request->param('_agent_employee_id');
+    }
+
+    private function tracker(): TimeTrackerService
+    {
+        return App::get(TimeTrackerService::class);
+    }
+
+    public function config(Request $request): Response
+    {
+        return $this->json(['ok' => true, 'config' => $this->tracker()->agentConfig($this->employeeId($request))])
+            ->withHeader('Cache-Control', 'no-store');
+    }
+
+    public function start(Request $request): Response
+    {
+        try {
+            // the native agent always monitors keyboard/mouse, so the activity check is implicit
+            $r = $this->tracker()->start($this->employeeId($request), true, $request->ip(), $request->userAgent());
+        } catch (\App\Exceptions\BusinessRuleException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        return $this->json(['ok' => true] + $r);
+    }
+
+    public function beat(Request $request): Response
+    {
+        try {
+            $r = $this->tracker()->beat($this->employeeId($request), (string) $request->input('token'), (string) $request->input('state', 'active'));
+        } catch (\App\Exceptions\BusinessRuleException $e) {
+            return $this->json(['ok' => false, 'stop' => true, 'reason' => $e->getMessage()], 422);
+        }
+        return $this->json($r);
+    }
+
+    public function shot(Request $request): Response
+    {
+        $file = $request->file('screenshot');
+        $binary = $file && ($file['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file($file['tmp_name'])
+            ? (string) file_get_contents($file['tmp_name'])
+            : '';
+        // allow a base64 body as a fallback for agents that cannot send multipart
+        if ($binary === '' && is_string($request->input('image'))) {
+            $raw = (string) $request->input('image');
+            $raw = preg_replace('#^data:image/[a-z]+;base64,#i', '', $raw) ?? $raw;
+            $binary = (string) base64_decode($raw, true);
+        }
+        try {
+            $id = $this->tracker()->screenshot($this->employeeId($request), (string) $request->input('token'), $binary, (string) $request->input('activity', 'active'));
+        } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        return $this->json(['ok' => true, 'id' => $id, 'time' => date('c')]);
+    }
+
+    public function stop(Request $request): Response
+    {
+        $reason = in_array($request->input('reason'), ['stopped', 'closed', 'share_stopped'], true) ? (string) $request->input('reason') : 'stopped';
+        try {
+            $this->tracker()->stop($this->employeeId($request), (string) $request->input('token'), $reason);
+        } catch (\App\Exceptions\BusinessRuleException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        return $this->json(['ok' => true, 'today' => $this->tracker()->today($this->employeeId($request), date('Y-m-d'))]);
+    }
+}

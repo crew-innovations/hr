@@ -14,9 +14,8 @@ $unread = $notify->unreadCount((int) $user['id']);
 $flash = App\Core\Session::pullFlash();
 $employeeId = App\Core\App::auth()->employeeId();
 $me = $employeeId ? App\Core\App::db()->fetch('SELECT photo_path, profile_status, joining_date, attendance_provider FROM employees WHERE id = :id', ['id' => $employeeId]) : null;
-if (($me['attendance_provider'] ?? null) === 'remote') {
-    $tabs[1] = ['/portal/tracker', 'monitor', 'Tracker', false]; // remote workers track time on their PC
-}
+// Remote workers' attendance is captured by the Crew Tracker desktop app (via the API),
+// so they see the normal Attendance tab here — no in-browser tracker.
 $hasPhoto = !empty($me['photo_path']);
 $locked = $me !== null && App\Services\OnboardingService::stage($me) !== 'active';
 $requireApp = App\Services\PortalAppGate::required();
