@@ -59,6 +59,42 @@ final class ShiftTest extends DatabaseTestCase
         $this->assertTrue($svc->isWorkingDate($shift, '2026-10-02'));
     }
 
+    public function testNightShiftCorrectionAllowsNextMorningSignOut(): void
+    {
+        $requests = App::get(\App\Services\LeaveRequestService::class);
+        $id = $this->remoteOnShift($this->nightShift()); // 18:00 -> 04:00 overnight
+        $now = new DateTimeImmutable('2026-09-29 10:00:00'); // the morning after the Monday shift
+
+        // in 05:16 PM, out 04:58 AM (next day) must be accepted for an overnight shift
+        $reqId = $requests->createCorrection($id, [
+            'date' => '2026-09-28', 'check_in' => '17:16', 'check_out' => '04:58', 'reason' => 'tracker disconnected, 3 AM auto-logout',
+        ], null, '127.0.0.1', $now);
+        $row = $this->db->fetch('SELECT * FROM leave_requests WHERE id = :id', ['id' => $reqId]);
+        $this->assertSame('17:16:00', $row['corr_check_in']);
+        $this->assertSame('04:58:00', $row['corr_check_out']);
+
+        // HR approves -> Present, with the hours counted across midnight (~11h42m, not negative)
+        $requests->approve($reqId, 1);
+        $rec = $this->db->fetch("SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = '2026-09-28'", ['e' => $id]);
+        $this->assertSame('present', $rec['status']);
+        $this->assertSame(702, (int) $rec['worked_minutes'], '17:16 -> next-day 04:58 = 11h42m');
+    }
+
+    public function testDayShiftStillRejectsSignOutBeforeSignIn(): void
+    {
+        $requests = App::get(\App\Services\LeaveRequestService::class);
+        // a normal day-shift (remote) worker: out before in is still an error
+        $sid = App::get(ShiftService::class)->save([
+            'name' => 'Day', 'mode' => 'remote', 'start_time' => '09:00', 'end_time' => '18:00',
+            'weekly_off' => [7], 'full_day_minutes_h' => '8', 'break_flexible' => '1',
+        ], null, 1);
+        $id = $this->remoteOnShift($sid);
+        $this->expectException(\App\Core\ValidationException::class);
+        $requests->createCorrection($id, [
+            'date' => '2026-09-28', 'check_in' => '09:10', 'check_out' => '04:58', 'reason' => 'typo',
+        ], null, '127.0.0.1', new DateTimeImmutable('2026-09-29 10:00:00'));
+    }
+
     public function testNightWorkerTrackedHoursDecideTheDay(): void
     {
         $t = App::get(TimeTrackerService::class);

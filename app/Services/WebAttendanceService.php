@@ -598,8 +598,11 @@ class WebAttendanceService
         if ($checkOut !== null && $effectiveIn === null) {
             throw \App\Core\ValidationException::withMessage('check_in', 'Enter the sign-in time as well.');
         }
-        if ($checkOut !== null && $checkOut <= $effectiveIn) {
-            throw \App\Core\ValidationException::withMessage('check_out', 'The sign-out time must be after the sign-in time.');
+        // Overnight shift: the sign-out is the next morning, so its clock time is earlier than the sign-in.
+        $overnight = $this->shift !== null && App::get(ShiftService::class)->isOvernight($this->shift);
+        if ($checkOut !== null && ($checkOut === $effectiveIn || ($checkOut < $effectiveIn && !$overnight))) {
+            throw \App\Core\ValidationException::withMessage('check_out',
+                'The sign-out time must be after the sign-in time' . ($overnight ? ', or the next morning for a night shift.' : '.'));
         }
         if ($status === 'auto' && $effectiveIn === null) {
             throw \App\Core\ValidationException::withMessage('check_in', 'Enter the sign-in time, or choose a status (e.g. Absent or Leave).');
@@ -629,7 +632,11 @@ class WebAttendanceService
         }
         if ($checkOut !== null) {
             $extra['check_out'] = $checkOut;
-            $extra['worked_minutes'] = intdiv(strtotime($date . ' ' . $checkOut) - strtotime($date . ' ' . $effectiveIn), 60);
+            $outTs = strtotime($date . ' ' . $checkOut);
+            if ($overnight && $checkOut <= $effectiveIn) {
+                $outTs += 86400; // next-day sign-out
+            }
+            $extra['worked_minutes'] = intdiv($outTs - strtotime($date . ' ' . $effectiveIn), 60);
         }
         $saved = App::get(AttendanceService::class)->mark($employeeId, $date, $status, $leaveTypeId, $extra, 'manual', $userId);
         // HR decided this day: the "no sign-out" rule no longer applies to it

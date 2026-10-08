@@ -161,6 +161,7 @@ final class PortalController extends Controller
             'fixDays' => $fixDays = max(1, App::settings()->int('correction_days_back', 7)),
             'fixDate' => $fixDate = (is_string($d = $request->query('date')) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) && $d <= date('Y-m-d') && $d >= date('Y-m-d', strtotime("-$fixDays days"))) ? $d : date('Y-m-d'),
             'fixRecord' => App::db()->fetch('SELECT status, check_in, check_out FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employee['id'], 'd' => $fixDate]),
+            'nightShift' => ($sh = App::get(\App\Services\ShiftService::class)->forEmployee($employee)) !== null && App::get(\App\Services\ShiftService::class)->isOvernight($sh),
         ]);
     }
 

@@ -263,11 +263,23 @@ class LeaveRequestService
             throw ValidationException::withMessage('check_in', 'There is no sign-in on that day: enter the time you arrived as well.');
         }
         $effectiveIn = $in ?? substr((string) $record['check_in'], 0, 5);
-        if ($out !== null && $out <= $effectiveIn) {
-            throw ValidationException::withMessage('check_out', 'The sign-out time must be after the sign-in time (' . $effectiveIn . ').');
+        // Night-shift workers sign out the next morning, so the sign-out clock time is earlier
+        // than the sign-in. Allow that for an overnight shift (e.g. in 05:16 PM, out 04:58 AM).
+        $shifts = App::get(ShiftService::class);
+        $shift = $shifts->forEmployee($employee);
+        $overnight = $shift !== null && $shifts->isOvernight($shift);
+        $nextDayOut = $out !== null && $overnight && $out <= $effectiveIn;
+        if ($out !== null && ($out === $effectiveIn || ($out < $effectiveIn && !$overnight))) {
+            throw ValidationException::withMessage('check_out', $overnight
+                ? 'The sign-out must be after the sign-in (' . $effectiveIn . '), or the next morning for a night shift.'
+                : 'The sign-out time must be after the sign-in time (' . $effectiveIn . ').');
         }
-        if ($data['date'] === $now->format('Y-m-d') && max($effectiveIn, (string) $out) > $now->format('H:i')) {
-            throw ValidationException::withMessage('check_out', 'That time has not come yet today.');
+        if ($data['date'] === $now->format('Y-m-d')) {
+            $inMoment = new DateTimeImmutable($data['date'] . ' ' . $effectiveIn);
+            $outMoment = $out !== null ? (new DateTimeImmutable($data['date'] . ' ' . $out))->modify($nextDayOut ? '+1 day' : '+0 day') : null;
+            if ($inMoment > $now || ($outMoment !== null && $outMoment > $now)) {
+                throw ValidationException::withMessage('check_out', 'That time has not come yet.');
+            }
         }
         if (App::db()->fetchValue("SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'correction' AND start_date = :d AND status = 'pending'", ['e' => $employeeId, 'd' => $data['date']])) {
             throw ValidationException::withMessage('date', 'You already asked HR to fix this day. Wait for the answer or cancel it first.');
@@ -473,8 +485,14 @@ class LeaveRequestService
         $reason = 'Fix request #' . $r['id'] . ': ' . mb_substr((string) $r['reason'], 0, 120);
         $saved = $web->manualEntry((int) $r['employee_id'], $date, $in, $out, 'auto', $reason, $reviewerId);
         // signing out before the office ended (and before any approved early-leave time) still counts as leaving early
+        $shifts = App::get(ShiftService::class);
+        $shift = $shifts->forEmployee(App::db()->fetch('SELECT shift_id FROM employees WHERE id = :id', ['id' => $r['employee_id']]) ?? []);
+        $effIn = !empty($saved['check_in']) ? substr((string) $saved['check_in'], 0, 5) : null;
+        $outMoment = $out !== null
+            ? (new DateTimeImmutable($date . ' ' . $out))->modify($shift !== null && $shifts->isOvernight($shift) && $effIn !== null && $out <= $effIn ? '+1 day' : '+0 day')
+            : null;
         if ($out !== null && $saved['status'] === AttendanceStatus::PRESENT
-            && new DateTimeImmutable($date . ' ' . $out) < $web->signOutAllowedFrom((int) $r['employee_id'], $date)) {
+            && $outMoment < $web->signOutAllowedFrom((int) $r['employee_id'], $date)) {
             App::get(AttendanceService::class)->mark((int) $r['employee_id'], $date, AttendanceStatus::HALF_DAY_ABSENT, null, [
                 'remarks' => trim($saved['remarks'] . ' · Left early at ' . date('h:i A', strtotime('2000-01-01 ' . $out)) . ' without approval (was: present)'),
             ], 'manual', $reviewerId);
