@@ -76,6 +76,65 @@ final class NotificationsAndCleanupTest extends DatabaseTestCase
         $this->assertSame(0, $this->rows("SELECT COUNT(*) FROM notifications WHERE title LIKE '%absent%'"));
     }
 
+    // ------------------------------------------------------------------ "attendance not marked" reminders
+    public function testUnmarkedEmployeesAreRemindedHourlyUpToTwiceAndLeaveIsSkipped(): void
+    {
+        App::settings()->set('web_attendance_enabled', '1');
+        App::settings()->set('signin_reminder_enabled', '1');
+        App::settings()->set('signin_reminder_interval_minutes', '60');
+        App::settings()->set('signin_reminder_max', '2');
+        App::settings()->set('work_start_time', '09:00');
+        App::settings()->set('sign_in_closes_after_minutes', '180'); // sign-in open until 12:00
+        App::settings()->set('weekend_days', '7'); // only Sunday off; test date is a Monday
+
+        [$id, $user] = $this->employeeWithLogin('Sana Khan');
+        $this->db->update('employees', ['attendance_provider' => 'web', 'profile_status' => 'approved'], ['id' => $id]);
+
+        // an employee already on leave today must NOT be reminded
+        [$onLeave] = $this->employeeWithLogin('Bilal Ahmed');
+        $this->db->update('employees', ['attendance_provider' => 'web', 'profile_status' => 'approved'], ['id' => $onLeave]);
+        App::get(AttendanceService::class)->mark($onLeave, '2026-09-28', AttendanceStatus::LEAVE, 1, ['remarks' => 'Approved leave'], 'manual', $this->admin);
+
+        $web = App::get(WebAttendanceService::class);
+        $reminders = fn () => $this->rows("SELECT COUNT(*) FROM notifications WHERE user_id = :u AND title = 'Your attendance is not marked'", ['u' => $user]);
+        $at = fn (string $t) => new DateTimeImmutable('2026-09-28 ' . $t);
+
+        $this->assertSame(0, $web->remindUnmarked($at('09:30:00')), 'too early (less than one interval after start)');
+        $this->assertSame(1, $web->remindUnmarked($at('10:00:00')), 'first reminder one interval after start');
+        $this->assertSame(0, $web->remindUnmarked($at('10:30:00')), 'within the interval → no second yet');
+        $this->assertSame(1, $web->remindUnmarked($at('11:00:00')), 'second reminder one interval later');
+        $this->assertSame(0, $web->remindUnmarked($at('11:30:00')), 'max of 2 reached');
+        $this->assertSame(0, $web->remindUnmarked($at('12:30:00')), 'sign-in closed, nothing more');
+
+        $this->assertSame(2, $reminders(), 'exactly two app notifications');
+        $this->assertSame(2, $this->rows("SELECT COUNT(*) FROM email_logs WHERE to_email = 'sana.khan@staff.example.com' AND subject = 'Your attendance is not marked'"), 'two emails');
+        // the employee on leave got nothing
+        $this->assertSame(0, $this->rows("SELECT COUNT(*) FROM notifications WHERE title = 'Your attendance is not marked' AND user_id <> :u", ['u' => $user]));
+    }
+
+    public function testRemindersStopOnceAttendanceIsMarkedAndRespectTheToggle(): void
+    {
+        App::settings()->set('web_attendance_enabled', '1');
+        App::settings()->set('work_start_time', '09:00');
+        App::settings()->set('sign_in_closes_after_minutes', '600');
+        App::settings()->set('weekend_days', '7');
+        [$id, $user] = $this->employeeWithLogin('Omar Farooq');
+        $this->db->update('employees', ['attendance_provider' => 'web', 'profile_status' => 'approved'], ['id' => $id]);
+        $web = App::get(WebAttendanceService::class);
+        $at = fn (string $t) => new DateTimeImmutable('2026-09-28 ' . $t);
+
+        $this->assertSame(1, $web->remindUnmarked($at('10:00:00')));
+        // once they sign in (a record exists) there are no more reminders
+        App::get(AttendanceService::class)->mark($id, '2026-09-28', AttendanceStatus::PRESENT, null, [], 'web', null);
+        $this->assertSame(0, $web->remindUnmarked($at('11:00:00')));
+
+        // the toggle switches the whole feature off
+        [$id2] = $this->employeeWithLogin('Zara Sheikh');
+        $this->db->update('employees', ['attendance_provider' => 'web', 'profile_status' => 'approved'], ['id' => $id2]);
+        App::settings()->set('signin_reminder_enabled', '0');
+        $this->assertSame(0, $web->remindUnmarked($at('10:00:00')));
+    }
+
     // ------------------------------------------------------------------ push
     /** A fake browser subscription. @return array{0:\OpenSSLAsymmetricKey,1:string,2:array} [browser key, auth secret, subscription] */
     private function browser(string $endpoint = 'https://fcm.googleapis.com/fcm/send/abc:123'): array

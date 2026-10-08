@@ -72,6 +72,11 @@ return [
             'help' => 'Goes to everyone who can edit attendance. Only for absences of the last 7 days (not when older months are corrected), once per employee and day.'],
         'absence_alert_email' => ['label' => 'Also send absence emails to (optional)', 'type' => 'email', 'default' => '',
             'help' => 'e.g. a shared HR mailbox such as hr@crewinnovations.tech.'],
+        'signin_reminder_enabled' => ['label' => 'Remind employees who have not marked attendance', 'type' => 'bool', 'default' => '1',
+            'help' => 'On a working day, employees who have not signed in get an app notification, a phone alert and an email. Anyone on approved or pending leave is skipped.'],
+        'signin_reminder_interval_minutes' => ['label' => 'Minutes between reminders', 'type' => 'int', 'default' => '60',
+            'help' => 'The first reminder is sent this many minutes after the shift starts, the next ones one interval apart.'],
+        'signin_reminder_max' => ['label' => 'How many reminders to send per day', 'type' => 'int', 'default' => '2'],
     ],
     'leave' => [
         'monthly_paid_leave' => ['label' => 'Monthly paid leave allocation (days)', 'type' => 'days', 'default' => '2'],

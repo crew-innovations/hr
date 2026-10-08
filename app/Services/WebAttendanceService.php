@@ -832,6 +832,78 @@ class WebAttendanceService
     }
 
     /**
+     * Reminds app sign-in employees who have not marked attendance yet on a working day:
+     * an app notification, a phone alert and an email ("Your attendance is not marked").
+     * At most "signin_reminder_max" per day (default 2), one "signin_reminder_interval_minutes"
+     * apart (default 60), starting one interval after the shift begins and stopping once sign-in
+     * closes (auto-absent then takes over). Anyone on pending or approved leave is skipped.
+     * @return int reminders sent
+     */
+    public function remindUnmarked(?DateTimeImmutable $now = null): int
+    {
+        $s = $this->settings();
+        if (!$s->bool('signin_reminder_enabled') || !$s->bool('web_attendance_enabled')) {
+            return 0;
+        }
+        $now ??= new DateTimeImmutable();
+        $date = $now->format('Y-m-d');
+        $max = max(1, $s->int('signin_reminder_max', 2));
+        $interval = max(5, $s->int('signin_reminder_interval_minutes', 60));
+        $db = App::db();
+        $calendar = App::get(CalendarService::class);
+        $requests = App::get(LeaveRequestService::class);
+        $shifts = App::get(ShiftService::class);
+        $notify = App::get(NotifyService::class);
+        // app sign-in employees only (remote workers are nudged by the tracker's away alerts)
+        $employees = $db->fetchAll(
+            "SELECT e.id, e.full_name, e.shift_id FROM employees e
+             WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider = 'web' AND e.profile_status = 'approved'
+               AND e.joining_date <= :d AND (e.exit_date IS NULL OR e.exit_date >= :d2)
+               AND NOT EXISTS (SELECT 1 FROM attendance_records a WHERE a.employee_id = e.id AND a.attendance_date = :d3)",
+            ['d' => $date, 'd2' => $date, 'd3' => $date]
+        );
+        $sent = 0;
+        foreach ($employees as $e) {
+            $this->shift = $shifts->forEmployee($e);
+            $working = $this->shift ? $shifts->isWorkingDate($this->shift, $date) : $calendar->isWorkingDate($date);
+            if (!$working) {
+                continue;
+            }
+            // on (pending or approved) leave → do not remind. Approved leave already has a
+            // record so it is excluded above; this also covers a leave request still awaiting HR.
+            if ($requests->hasOpenRequest((int) $e['id'], $date)) {
+                continue;
+            }
+            $start = $this->shift ? $shifts->window($this->shift, $date)[0] : $this->time($date, 'work_start_time', '09:00');
+            $close = $this->signInClosesAt($date);
+            if ($now < $start || ($close !== null && $now >= $close)) {
+                continue; // before the shift starts, or sign-in already closed (auto-absent handles it)
+            }
+            $row = $db->fetch('SELECT * FROM attendance_reminders WHERE employee_id = :e AND remind_date = :d', ['e' => $e['id'], 'd' => $date]);
+            if ($row && (int) $row['sent_count'] >= $max) {
+                continue;
+            }
+            // first reminder one interval after the shift started; later ones one interval apart
+            $since = $row && $row['last_sent_at'] ? new DateTimeImmutable($row['last_sent_at']) : $start;
+            if ($now < $since->modify("+$interval minutes")) {
+                continue;
+            }
+            $notify->toEmployee((int) $e['id'], 'Your attendance is not marked',
+                'You have not signed in yet today. Please open the Crew app and mark your attendance now — or apply for leave if you are off. Without a sign-in you will be marked Absent for the day.',
+                '/portal/attendance', true);
+            if ($row) {
+                $db->query('UPDATE attendance_reminders SET sent_count = sent_count + 1, last_sent_at = :t WHERE id = :id', ['t' => $now->format('Y-m-d H:i:s'), 'id' => $row['id']]);
+            } else {
+                $db->insert('attendance_reminders', ['employee_id' => (int) $e['id'], 'remind_date' => $date, 'sent_count' => 1, 'last_sent_at' => $now->format('Y-m-d H:i:s')]);
+            }
+            $sent++;
+        }
+        $this->shift = null;
+        $db->query('DELETE FROM attendance_reminders WHERE remind_date < :d', ['d' => $now->modify('-7 days')->format('Y-m-d')]);
+        return $sent;
+    }
+
+    /**
      * Why each active app/remote employee without a record today is NOT (yet) marked Absent.
      * Used by the "Mark absentees now" button to explain what is happening.
      * @return list<array{name:string,reason:string}>

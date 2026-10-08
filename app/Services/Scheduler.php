@@ -76,6 +76,10 @@ class Scheduler
                 $n = App::get(WebAttendanceService::class)->markAbsentees();
                 return "$n absence(s) marked";
             }],
+            'signin_reminder' => ['interval' => 300, 'web' => true, 'run' => function (): string {
+                $n = App::get(WebAttendanceService::class)->remindUnmarked();
+                return "$n attendance reminder(s) sent";
+            }],
             'leave_allocation' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
                 $n = App::get(LeaveService::class)->allocateMonth(Period::current());
                 return "$n allocation(s) checked";
