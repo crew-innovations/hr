@@ -85,7 +85,13 @@ final class TrackerController extends Controller
     public function image(Request $request, string $id): Response
     {
         $shot = $this->findOrFail('SELECT * FROM time_screenshots WHERE id = :id', ['id' => $this->intParam($id)]);
-        $path = App::get(TimeTrackerService::class)->screenshotPath($shot) ?? throw new HttpException(404);
+        $tracker = App::get(TimeTrackerService::class);
+        // external storage: send the viewer straight to a short-lived URL (bytes never touch this server)
+        if (($shot['storage'] ?? 'server') === 's3') {
+            $url = $tracker->screenshotViewUrl($shot) ?? throw new HttpException(404);
+            return Response::redirect($url);
+        }
+        $path = $tracker->screenshotPath($shot) ?? throw new HttpException(404);
         return Response::download($path, 'screenshot-' . $shot['id'] . '.jpg', 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=600');
     }
 

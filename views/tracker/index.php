@@ -85,8 +85,9 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
         <?php if (!$shots): ?><p class="muted">No screenshots for this day.</p><?php endif; ?>
         <div class="shot-grid shot-grid-lg">
             <?php foreach ($shots as $s): ?>
+                <?php $hasImg = $s['deleted_at'] === null && ($s['file_path'] || (($s['storage'] ?? 'server') === 's3' && !empty($s['object_key']) && $s['confirmed_at'] !== null)); ?>
                 <figure class="shot<?= $s['activity'] !== 'active' ? ' shot-idle' : '' ?>">
-                    <?php if ($s['file_path']): ?><a href="<?= e(url('/tracker/shots/' . $s['id'])) ?>" target="_blank" rel="noopener"><img loading="lazy" src="<?= e(url('/tracker/shots/' . $s['id'])) ?>" alt=""></a>
+                    <?php if ($hasImg): ?><a href="<?= e(url('/tracker/shots/' . $s['id'])) ?>" target="_blank" rel="noopener"><img loading="lazy" src="<?= e(url('/tracker/shots/' . $s['id'])) ?>" alt=""></a>
                     <?php else: ?><div class="shot-gone">Deleted after <?= (int) $keepHours ?> h</div><?php endif; ?>
                     <figcaption><?= e(date('h:i A', strtotime($s['taken_at']))) ?><?= $s['activity'] !== 'active' ? ' · <b>' . e($s['activity']) . '</b>' : '' ?></figcaption>
                 </figure>

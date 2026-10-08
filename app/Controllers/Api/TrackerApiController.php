@@ -62,6 +62,24 @@ final class TrackerApiController extends Controller
         return $this->json($r);
     }
 
+    /** External storage: hand the app a short-lived URL to upload the screenshot straight to the bucket. */
+    public function shotUrl(Request $request): Response
+    {
+        try {
+            $r = $this->tracker()->screenshotIntent($this->employeeId($request), (string) $request->input('token'), (string) $request->input('activity', 'active'));
+        } catch (\App\Exceptions\BusinessRuleException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        return $this->json(['ok' => true] + $r);
+    }
+
+    /** External storage: the app confirms it finished uploading the bytes. */
+    public function shotDone(Request $request): Response
+    {
+        $this->tracker()->confirmScreenshot($this->employeeId($request), (int) $request->input('id'), (int) $request->input('size', 0));
+        return $this->json(['ok' => true]);
+    }
+
     public function shot(Request $request): Response
     {
         $file = $request->file('screenshot');

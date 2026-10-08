@@ -36,6 +36,8 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/push/test', [C\PushController::class, 'test'], ['throttle:5,1']);
         $r->get('/notifications', [C\NotificationController::class, 'index']);
         $r->post('/notifications/read-all', [C\NotificationController::class, 'readAll']);
+        $r->get('/notifications/send', [C\NotificationController::class, 'compose'], ['can:announcements.manage']);
+        $r->post('/notifications/send', [C\NotificationController::class, 'send'], ['can:announcements.manage', 'throttle:15,1']);
         $r->get('/notifications/{id}', [C\NotificationController::class, 'open']);
         $r->get('/search', [C\SearchController::class, 'index'], ['can:employees.view']);
 

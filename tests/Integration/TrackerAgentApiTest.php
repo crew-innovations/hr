@@ -96,6 +96,40 @@ final class TrackerAgentApiTest extends DatabaseTestCase
         $this->assertNotNull($before['block']);
     }
 
+    public function testExternalStorageReturnsPresignedUploadAndConfirms(): void
+    {
+        App::settings()->set('remote_storage_driver', 's3');
+        App::settings()->set('s3_endpoint', 'https://acct.r2.cloudflarestorage.com');
+        App::settings()->set('s3_region', 'auto');
+        App::settings()->set('s3_bucket', 'crew-shots');
+        App::settings()->set('s3_access_key', 'AKIAEXAMPLE');
+        App::settings()->set('s3_secret_key', 'secret');
+
+        $this->assertSame('s3', $this->t->storageDriver());
+        $id = $this->remote('Agent Farah');
+        $start = $this->t->start($id, true, null, null, new DateTimeImmutable('2026-09-28 10:00:00'));
+        $token = $start['token'];
+
+        $intent = $this->t->screenshotIntent($id, $token, 'active', new DateTimeImmutable('2026-09-28 10:05:00'));
+        $this->assertArrayHasKey('upload_url', $intent);
+        $this->assertStringContainsString('X-Amz-Signature=', $intent['upload_url']);
+        $this->assertStringContainsString('crew-shots/screens/2026-09-28/', $intent['upload_url']);
+
+        // the row exists but is not viewable until the app confirms the upload
+        $shot = $this->db->fetch('SELECT * FROM time_screenshots WHERE id = :id', ['id' => $intent['id']]);
+        $this->assertSame('s3', $shot['storage']);
+        $this->assertNull($this->t->screenshotViewUrl($shot));
+
+        $this->t->confirmScreenshot($id, (int) $intent['id'], 12345);
+        $shot = $this->db->fetch('SELECT * FROM time_screenshots WHERE id = :id', ['id' => $intent['id']]);
+        $this->assertNotNull($shot['confirmed_at']);
+        $this->assertSame(12345, (int) $shot['file_size']);
+        $this->assertStringContainsString('X-Amz-Signature=', (string) $this->t->screenshotViewUrl($shot));
+
+        // with external storage on, the agent config tells the app to upload direct
+        $this->assertSame('s3', $this->t->agentConfig($id, new DateTimeImmutable('2026-09-28 10:05:00'))['storage']);
+    }
+
     public function testStartBeatStopFlowMarksAttendanceLikeTheController(): void
     {
         $id = $this->remote('Agent Emaan');

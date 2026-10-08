@@ -125,6 +125,7 @@ class Tracker:
         self._thread = None
         self._running = False
         self.session_token = None
+        self._storage = "server"
 
     # -- http helpers ------------------------------------------------------
     def _headers(self):
@@ -181,6 +182,7 @@ class Tracker:
                     self.on_status(data.get("block") or "Not in your shift right now.")
                     self._sleep(60)
                     continue
+                self._storage = data.get("storage", "server")
                 self._session(data)
                 backoff = 5
             except requests.RequestException:
@@ -252,6 +254,7 @@ class Tracker:
         if self.session_token is None:
             return
         state = self._state(5)
+        # capture + compress locally (keeps it off the server either way)
         try:
             import mss
             from PIL import Image
@@ -262,16 +265,30 @@ class Tracker:
                 img = img.resize((1600, int(img.height * 1600 / img.width)))
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=70)
-            buf.seek(0)
-            self._post(
-                "/api/tracker/shot",
-                data={"token": self.session_token, "activity": state},
-                files={"screenshot": ("shot.jpg", buf, "image/jpeg")},
-            )
+            data = buf.getvalue()
+        except Exception:
+            return  # capture failed; never stop time tracking
+
+        try:
+            if self._storage == "s3":
+                # 1) get a short-lived direct-upload URL; 2) PUT bytes STRAIGHT to the bucket
+                #    (the agent token is never sent to the bucket); 3) tell the server it's done.
+                res = self._post("/api/tracker/shot-url", data={"token": self.session_token, "activity": state})
+                body = res.json()
+                if not body.get("ok"):
+                    return
+                up = requests.put(body["upload_url"], data=data,
+                                  headers={"Content-Type": body.get("content_type", "image/jpeg")}, timeout=30)
+                if up.status_code < 300:
+                    self._post("/api/tracker/shot-done",
+                               data={"token": self.session_token, "id": body["id"], "size": len(data)})
+            else:
+                self._post("/api/tracker/shot",
+                           data={"token": self.session_token, "activity": state},
+                           files={"screenshot": ("shot.jpg", io.BytesIO(data), "image/jpeg")})
         except requests.RequestException:
             pass
         except Exception:
-            # a failed screenshot must never stop time tracking
             pass
 
     def _sleep(self, seconds):

@@ -199,6 +199,7 @@ final class TimeTrackerService
             'can_track' => $block === null,
             'block' => $block,
             'work_date' => $date,
+            'storage' => $this->storageDriver(),
             'shots_per_hour' => $this->shotsPerHour(),
             'idle_minutes' => $this->idleMinutes(),
             'beat_seconds' => self::BEAT_SECONDS,
@@ -371,10 +372,15 @@ final class TimeTrackerService
         ];
     }
 
-    /** Stores one screenshot (JPEG / PNG / WebP upload or data URL), re-encoded as JPEG. */
-    public function screenshot(int $employeeId, string $token, string $binary, string $activity, ?DateTimeImmutable $now = null): int
+    /** 'server' (stored on this box) or 's3' (uploaded straight to an external bucket). */
+    public function storageDriver(): string
     {
-        $now ??= new DateTimeImmutable();
+        return App::get(S3Storage::class)->enabled() ? 's3' : 'server';
+    }
+
+    /** Shared guards before a screenshot is accepted: session live, not break, under the hourly cap. */
+    private function assertCanShoot(int $employeeId, string $token, DateTimeImmutable $now): array
+    {
         $s = $this->session($employeeId, $token);
         if ($s['ended_at'] !== null) {
             throw new BusinessRuleException('Tracking has stopped.');
@@ -384,6 +390,59 @@ final class TimeTrackerService
         if ($break && $now >= $break[0] && $now < $break[1]) {
             throw new BusinessRuleException('Break time — no screenshots.');
         }
+        $hourly = (int) App::db()->fetchValue('SELECT COUNT(*) FROM time_screenshots WHERE employee_id = :e AND taken_at > :t', ['e' => $employeeId, 't' => $now->modify('-1 hour')->format('Y-m-d H:i:s')]);
+        if ($hourly >= $this->shotsPerHour() * 2 + 2) {
+            throw new BusinessRuleException('Too many screenshots.');
+        }
+        return $s;
+    }
+
+    /**
+     * External storage: reserve a screenshot and return a short-lived URL the desktop app
+     * uploads the bytes straight to (never through this server).
+     * @return array{id:int,upload_url:string,key:string,content_type:string}
+     */
+    public function screenshotIntent(int $employeeId, string $token, string $activity, ?DateTimeImmutable $now = null): array
+    {
+        $now ??= new DateTimeImmutable();
+        $s3 = App::get(S3Storage::class);
+        if (!$s3->enabled()) {
+            throw new BusinessRuleException('External storage is not configured.');
+        }
+        $s = $this->assertCanShoot($employeeId, $token, $now);
+        $key = 'screens/' . $s['work_date'] . '/' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.jpg';
+        $id = App::db()->insert('time_screenshots', [
+            'employee_id' => $employeeId, 'session_id' => $s['id'], 'work_date' => $s['work_date'], 'taken_at' => $now->format('Y-m-d H:i:s'),
+            'storage' => 's3', 'object_key' => $key, 'file_size' => 0,
+            'activity' => in_array($activity, ['active', 'idle', 'locked'], true) ? $activity : 'active',
+        ]);
+        return ['id' => $id, 'upload_url' => $s3->presignPut($key, 900), 'key' => $key, 'content_type' => 'image/jpeg'];
+    }
+
+    /** External storage: the app confirms the bytes were uploaded (records the size). */
+    public function confirmScreenshot(int $employeeId, int $id, int $size, ?DateTimeImmutable $now = null): void
+    {
+        $now ??= new DateTimeImmutable();
+        App::db()->query(
+            "UPDATE time_screenshots SET confirmed_at = :t, file_size = :s WHERE id = :id AND employee_id = :e AND storage = 's3' AND confirmed_at IS NULL",
+            ['t' => $now->format('Y-m-d H:i:s'), 's' => max(0, min($size, self::MAX_BYTES)), 'id' => $id, 'e' => $employeeId]
+        );
+    }
+
+    /** A direct, short-lived URL to view a screenshot in external storage, or null (server-stored). */
+    public function screenshotViewUrl(array $shot): ?string
+    {
+        if (($shot['storage'] ?? 'server') !== 's3' || empty($shot['object_key']) || ($shot['confirmed_at'] ?? null) === null || $shot['deleted_at'] !== null) {
+            return null;
+        }
+        return App::get(S3Storage::class)->presignGet((string) $shot['object_key'], 300);
+    }
+
+    /** Stores one screenshot on this server (JPEG / PNG / WebP upload), re-encoded as JPEG. */
+    public function screenshot(int $employeeId, string $token, string $binary, string $activity, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= new DateTimeImmutable();
+        $s = $this->assertCanShoot($employeeId, $token, $now);
         if (strlen($binary) < 1000 || strlen($binary) > self::MAX_BYTES) {
             throw ValidationException::withMessage('screenshot', 'The screenshot is missing or too large.');
         }
@@ -644,14 +703,19 @@ final class TimeTrackerService
     {
         $now ??= new DateTimeImmutable();
         $rows = App::db()->fetchAll(
-            'SELECT id, file_path FROM time_screenshots WHERE deleted_at IS NULL AND taken_at < :t ORDER BY id LIMIT 5000',
+            'SELECT id, file_path, storage, object_key FROM time_screenshots WHERE deleted_at IS NULL AND taken_at < :t ORDER BY id LIMIT 5000',
             ['t' => $now->modify('-' . $this->keepHours() . ' hours')->format('Y-m-d H:i:s')]
         );
+        $s3 = App::get(S3Storage::class);
         foreach ($rows as $r) {
-            if ($r['file_path'] && !str_contains($r['file_path'], '..')) {
+            if (($r['storage'] ?? 'server') === 's3') {
+                if (!empty($r['object_key']) && $s3->enabled()) {
+                    $s3->delete((string) $r['object_key']); // best-effort; bucket lifecycle can also auto-expire
+                }
+            } elseif ($r['file_path'] && !str_contains($r['file_path'], '..')) {
                 @unlink(storage_path('uploads/screens/' . $r['file_path']));
             }
-            App::db()->update('time_screenshots', ['file_path' => null, 'deleted_at' => $now->format('Y-m-d H:i:s')], ['id' => $r['id']]);
+            App::db()->update('time_screenshots', ['file_path' => null, 'object_key' => null, 'deleted_at' => $now->format('Y-m-d H:i:s')], ['id' => $r['id']]);
         }
         foreach (glob(storage_path('uploads/screens/*'), GLOB_ONLYDIR) ?: [] as $dir) {
             if (count(scandir($dir) ?: []) <= 2) {
@@ -679,12 +743,20 @@ final class TimeTrackerService
         $zip = new \ZipArchive();
         $zip->open($tmp, \ZipArchive::OVERWRITE);
         $folder = static fn (array $s) => preg_replace('/[^A-Za-z0-9 _-]/', '', $s['full_name']) . ($s['employee_code'] ? ' (' . preg_replace('/[^A-Za-z0-9_-]/', '', (string) $s['employee_code']) . ')' : '');
+        $s3 = App::get(S3Storage::class);
         $people = [];
         foreach ($shots as $s) {
-            $path = $this->screenshotPath($s);
-            if ($path !== null) {
-                $zip->addFile($path, $folder($s) . '/' . date('H-i-s', strtotime($s['taken_at'])) . ($s['activity'] !== 'active' ? '-' . $s['activity'] : '') . '.jpg');
-                $zip->setCompressionName($folder($s) . '/' . date('H-i-s', strtotime($s['taken_at'])) . ($s['activity'] !== 'active' ? '-' . $s['activity'] : '') . '.jpg', \ZipArchive::CM_STORE);
+            $name = $folder($s) . '/' . date('H-i-s', strtotime($s['taken_at'])) . ($s['activity'] !== 'active' ? '-' . $s['activity'] : '') . '.jpg';
+            if (($s['storage'] ?? 'server') === 's3') {
+                // fetched on demand only (the one time bytes touch this server)
+                $bytes = !empty($s['object_key']) && $s['confirmed_at'] !== null && $s3->enabled() ? $s3->fetch((string) $s['object_key']) : null;
+                if ($bytes !== null) {
+                    $zip->addFromString($name, $bytes);
+                    $zip->setCompressionName($name, \ZipArchive::CM_STORE);
+                }
+            } elseif (($path = $this->screenshotPath($s)) !== null) {
+                $zip->addFile($path, $name);
+                $zip->setCompressionName($name, \ZipArchive::CM_STORE);
             }
             $people[(int) $s['employee_id']] = $s;
         }

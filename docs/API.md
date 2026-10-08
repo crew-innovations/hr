@@ -140,6 +140,19 @@ Multipart form: `token`, `activity` (`active`/`idle`/`locked`) and a file field
 field is accepted as a fallback. No screenshots during the break. Deleted
 automatically after ~48 hours (HR can download a ZIP before then).
 
+## External storage (screenshots off the server)
+
+The config response includes `"storage": "server"` or `"storage": "s3"`. When it
+is `s3`, the app uploads screenshots **straight to the storage bucket** instead of
+posting them to this server (see docs/REMOTE_STORAGE.md):
+
+- **POST /api/tracker/shot-url** `{token, activity}` → `{ok, id, upload_url, content_type}`.
+  The app then does an HTTP **PUT** of the JPEG bytes to `upload_url` (a short-lived
+  presigned URL — the agent token is NOT sent to the bucket).
+- **POST /api/tracker/shot-done** `{token, id, size}` → `{ok}` to confirm the upload.
+
+With `storage: server` the app uses **POST /api/tracker/shot** (above) as before.
+
 ## POST /api/tracker/stop — end the session
 
 `{"token":"…","reason":"stopped"}` (`stopped`, `closed`, `share_stopped`).
