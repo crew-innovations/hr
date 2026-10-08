@@ -372,10 +372,17 @@ final class TimeTrackerService
         ];
     }
 
-    /** 'server' (stored on this box) or 's3' (uploaded straight to an external bucket). */
+    /** 'server' (stored on this box), 's3' (external bucket) or 'gdrive' (Google Drive). */
     public function storageDriver(): string
     {
-        return App::get(S3Storage::class)->enabled() ? 's3' : 'server';
+        $d = (string) $this->settings()->get('remote_storage_driver', 'server');
+        if ($d === 's3' && App::get(S3Storage::class)->enabled()) {
+            return 's3';
+        }
+        if ($d === 'gdrive' && App::get(GoogleDriveStorage::class)->enabled()) {
+            return 'gdrive';
+        }
+        return 'server';
     }
 
     /** Shared guards before a screenshot is accepted: session live, not break, under the hourly cap. */
@@ -405,37 +412,53 @@ final class TimeTrackerService
     public function screenshotIntent(int $employeeId, string $token, string $activity, ?DateTimeImmutable $now = null): array
     {
         $now ??= new DateTimeImmutable();
-        $s3 = App::get(S3Storage::class);
-        if (!$s3->enabled()) {
+        $driver = $this->storageDriver();
+        if ($driver === 'server') {
             throw new BusinessRuleException('External storage is not configured.');
         }
         $s = $this->assertCanShoot($employeeId, $token, $now);
-        $key = 'screens/' . $s['work_date'] . '/' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.jpg';
-        $id = App::db()->insert('time_screenshots', [
-            'employee_id' => $employeeId, 'session_id' => $s['id'], 'work_date' => $s['work_date'], 'taken_at' => $now->format('Y-m-d H:i:s'),
-            'storage' => 's3', 'object_key' => $key, 'file_size' => 0,
-            'activity' => in_array($activity, ['active', 'idle', 'locked'], true) ? $activity : 'active',
-        ]);
-        return ['id' => $id, 'upload_url' => $s3->presignPut($key, 900), 'key' => $key, 'content_type' => 'image/jpeg'];
+        $name = $s['work_date'] . '/' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.jpg';
+        $act = in_array($activity, ['active', 'idle', 'locked'], true) ? $activity : 'active';
+        $base = ['employee_id' => $employeeId, 'session_id' => $s['id'], 'work_date' => $s['work_date'], 'taken_at' => $now->format('Y-m-d H:i:s'), 'file_size' => 0, 'activity' => $act];
+
+        if ($driver === 's3') {
+            $key = 'screens/' . $name;
+            $id = App::db()->insert('time_screenshots', $base + ['storage' => 's3', 'object_key' => $key]);
+            return ['id' => $id, 'driver' => 's3', 'upload_url' => App::get(S3Storage::class)->presignPut($key, 900), 'content_type' => 'image/jpeg'];
+        }
+        // Google Drive: the object id is only known after the upload, so the app returns it in shot-done
+        $uploadUrl = App::get(GoogleDriveStorage::class)->initResumableUpload('crew_' . str_replace('/', '_', $name));
+        $id = App::db()->insert('time_screenshots', $base + ['storage' => 'gdrive', 'object_key' => null]);
+        return ['id' => $id, 'driver' => 'gdrive', 'upload_url' => $uploadUrl, 'content_type' => 'image/jpeg'];
     }
 
-    /** External storage: the app confirms the bytes were uploaded (records the size). */
-    public function confirmScreenshot(int $employeeId, int $id, int $size, ?DateTimeImmutable $now = null): void
+    /** External storage: the app confirms the upload (records the size, and the object id for Google Drive). */
+    public function confirmScreenshot(int $employeeId, int $id, int $size, ?string $objectId = null, ?DateTimeImmutable $now = null): void
     {
         $now ??= new DateTimeImmutable();
-        App::db()->query(
-            "UPDATE time_screenshots SET confirmed_at = :t, file_size = :s WHERE id = :id AND employee_id = :e AND storage = 's3' AND confirmed_at IS NULL",
-            ['t' => $now->format('Y-m-d H:i:s'), 's' => max(0, min($size, self::MAX_BYTES)), 'id' => $id, 'e' => $employeeId]
-        );
+        $fields = ['confirmed_at' => $now->format('Y-m-d H:i:s'), 'file_size' => max(0, min($size, self::MAX_BYTES))];
+        if ($objectId !== null && $objectId !== '') {
+            $fields['object_key'] = $objectId;
+        }
+        App::db()->update('time_screenshots', $fields, ['id' => $id, 'employee_id' => $employeeId]);
     }
 
-    /** A direct, short-lived URL to view a screenshot in external storage, or null (server-stored). */
+    /** A direct, short-lived URL to view an S3-stored screenshot, or null (server / Google Drive are served another way). */
     public function screenshotViewUrl(array $shot): ?string
     {
         if (($shot['storage'] ?? 'server') !== 's3' || empty($shot['object_key']) || ($shot['confirmed_at'] ?? null) === null || $shot['deleted_at'] !== null) {
             return null;
         }
         return App::get(S3Storage::class)->presignGet((string) $shot['object_key'], 300);
+    }
+
+    /** Raw bytes of a Google-Drive-stored screenshot (proxied for the dashboard), or null. */
+    public function screenshotBytes(array $shot): ?string
+    {
+        if (($shot['storage'] ?? 'server') !== 'gdrive' || empty($shot['object_key']) || ($shot['confirmed_at'] ?? null) === null || $shot['deleted_at'] !== null) {
+            return null;
+        }
+        return App::get(GoogleDriveStorage::class)->fetch((string) $shot['object_key']);
     }
 
     /** Stores one screenshot on this server (JPEG / PNG / WebP upload), re-encoded as JPEG. */
@@ -707,10 +730,16 @@ final class TimeTrackerService
             ['t' => $now->modify('-' . $this->keepHours() . ' hours')->format('Y-m-d H:i:s')]
         );
         $s3 = App::get(S3Storage::class);
+        $gdrive = App::get(GoogleDriveStorage::class);
         foreach ($rows as $r) {
-            if (($r['storage'] ?? 'server') === 's3') {
+            $storage = $r['storage'] ?? 'server';
+            if ($storage === 's3') {
                 if (!empty($r['object_key']) && $s3->enabled()) {
                     $s3->delete((string) $r['object_key']); // best-effort; bucket lifecycle can also auto-expire
+                }
+            } elseif ($storage === 'gdrive') {
+                if (!empty($r['object_key']) && $gdrive->connected()) {
+                    $gdrive->delete((string) $r['object_key']);
                 }
             } elseif ($r['file_path'] && !str_contains($r['file_path'], '..')) {
                 @unlink(storage_path('uploads/screens/' . $r['file_path']));
@@ -744,12 +773,17 @@ final class TimeTrackerService
         $zip->open($tmp, \ZipArchive::OVERWRITE);
         $folder = static fn (array $s) => preg_replace('/[^A-Za-z0-9 _-]/', '', $s['full_name']) . ($s['employee_code'] ? ' (' . preg_replace('/[^A-Za-z0-9_-]/', '', (string) $s['employee_code']) . ')' : '');
         $s3 = App::get(S3Storage::class);
+        $gdrive = App::get(GoogleDriveStorage::class);
         $people = [];
         foreach ($shots as $s) {
             $name = $folder($s) . '/' . date('H-i-s', strtotime($s['taken_at'])) . ($s['activity'] !== 'active' ? '-' . $s['activity'] : '') . '.jpg';
-            if (($s['storage'] ?? 'server') === 's3') {
+            $storage = $s['storage'] ?? 'server';
+            if ($storage === 's3' || $storage === 'gdrive') {
                 // fetched on demand only (the one time bytes touch this server)
-                $bytes = !empty($s['object_key']) && $s['confirmed_at'] !== null && $s3->enabled() ? $s3->fetch((string) $s['object_key']) : null;
+                $bytes = null;
+                if (!empty($s['object_key']) && $s['confirmed_at'] !== null) {
+                    $bytes = $storage === 's3' ? ($s3->enabled() ? $s3->fetch((string) $s['object_key']) : null) : $gdrive->fetch((string) $s['object_key']);
+                }
                 if ($bytes !== null) {
                     $zip->addFromString($name, $bytes);
                     $zip->setCompressionName($name, \ZipArchive::CM_STORE);

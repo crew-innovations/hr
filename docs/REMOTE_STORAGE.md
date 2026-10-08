@@ -49,6 +49,53 @@ Same as above, but:
 
 Backblaze B2 and Wasabi work the same way with their own S3 endpoints.
 
+## Option C — Google Drive (your own Google account)
+
+Store screenshots in your personal Google Drive (free 15 GB). Uploads go
+straight from the worker's computer to Google; the HR server only opens the
+upload and shows the pictures on the dashboard.
+
+**One-time setup:**
+
+1. Go to <https://console.cloud.google.com/> → create a project (any name).
+2. **APIs & Services → Library** → search **Google Drive API** → **Enable**.
+3. **APIs & Services → OAuth consent screen**:
+   - User type **External**, fill the app name and your email, save.
+   - **Add your own Gmail address as a Test user** (Audience → Test users).
+     (You don't need to publish the app — test mode is fine for yourself.)
+4. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
+   - Application type **Web application**.
+   - Under **Authorised redirect URIs**, add exactly:
+     `https://hr.crewinnovations.tech/settings/gdrive/callback`
+     (use your real HR site address).
+   - Create it and copy the **Client ID** and **Client secret**.
+5. In Crew HR → **Settings → Remote work**:
+   - **Where screenshots are stored** → *External — Google Drive*.
+   - Paste the **Google OAuth client ID** and **client secret**, press **Save settings**.
+   - Press **Connect Google Drive**, choose your Google account and allow access.
+     (If Google warns the app is unverified, click **Advanced → Go to … (unsafe)** —
+     it is your own app.)
+
+Done. New screenshots go into a **Crew Screenshots** folder in your Drive and
+are deleted automatically after the keep time (Settings → Remote work → "Delete
+screenshots after"). HR views them on the dashboard as usual (the pictures stay
+private — only Crew HR can show them).
+
+Notes:
+- The app only gets access to files **it creates** (`drive.file` scope) — it can't
+  see the rest of your Drive.
+- Keep the background job (cron) running so old screenshots are deleted; Google
+  Drive has no automatic 2‑day rule of its own.
+- If uploads stop working, open **Settings → Remote work** and press **Connect
+  Google Drive** again.
+
+## Which should I pick?
+- **Cloudflare R2** — best overall: cheapest, a true 2‑day auto‑delete rule, fully
+  private links, least maintenance.
+- **Google Drive** — handy if you already live in Google and don't want another
+  account; 15 GB free; deletion relies on the cron job.
+- **This server** — fine for a few remote workers.
+
 ## How it works / good to know
 - The app asks Crew HR for a **short-lived upload link** (valid ~15 minutes),
   uploads the JPEG directly to your bucket, then tells Crew HR it's done.

@@ -66,7 +66,48 @@ final class SettingsController extends Controller
             'currentAllowed' => $group === 'sign_in' ? App::get(\App\Services\WebAttendanceService::class)->ipAllowed($request->ip()) : false,
             'otherNetworks' => $group === 'sign_in' ? App::get(\App\Services\WebAttendanceService::class)->otherNetworks() : [],
             'resolvedHosts' => $group === 'sign_in' ? $this->resolvedHosts() : [],
+            'gdrive' => $group === 'remote' ? App::get(\App\Services\GoogleDriveStorage::class) : null,
         ]);
+    }
+
+    /** Start the Google Drive OAuth consent (for the external screenshot storage). */
+    public function gdriveConnect(Request $request): Response
+    {
+        $drive = App::get(\App\Services\GoogleDriveStorage::class);
+        if (!$drive->configured()) {
+            return $this->redirect('/settings/remote', 'Enter the Google OAuth client ID and secret first, then connect.');
+        }
+        return Response::redirect($drive->authUrl());
+    }
+
+    public function gdriveCallback(Request $request): Response
+    {
+        $drive = App::get(\App\Services\GoogleDriveStorage::class);
+        if ($request->query('error')) {
+            return $this->redirect('/settings/remote', 'Google Drive was not connected: ' . (string) $request->query('error'));
+        }
+        $code = (string) $request->query('code');
+        if ($code === '') {
+            return $this->redirect('/settings/remote', 'Google Drive was not connected (no code returned).');
+        }
+        try {
+            $drive->connect($code);
+            App::settings()->set('remote_storage_driver', 'gdrive', $this->userId());
+            App::audit()->log('settings.gdrive_connected', 'settings', 'remote', 'Google Drive connected for screenshot storage');
+        } catch (\Throwable $e) {
+            return $this->redirect('/settings/remote', 'Could not connect Google Drive: ' . $e->getMessage());
+        }
+        return $this->redirect('/settings/remote', 'Google Drive connected. New screenshots will be stored there.');
+    }
+
+    public function gdriveDisconnect(Request $request): Response
+    {
+        App::get(\App\Services\GoogleDriveStorage::class)->disconnect();
+        if (App::settings()->get('remote_storage_driver') === 'gdrive') {
+            App::settings()->set('remote_storage_driver', 'server', $this->userId());
+        }
+        App::audit()->log('settings.gdrive_disconnected', 'settings', 'remote', 'Google Drive disconnected');
+        return $this->redirect('/settings/remote', 'Google Drive disconnected. Screenshots will be stored on this server unless you choose another option.');
     }
 
     /** @return array<string,list<string>> dynamic-DNS names in the office list and where they point now */
@@ -101,6 +142,9 @@ final class SettingsController extends Controller
         $definitions = $settings->definitions()[$group];
         $rules = [];
         foreach ($definitions as $key => $def) {
+            if (!empty($def['hidden'])) {
+                continue; // internal values (e.g. OAuth tokens) are never set from this form
+            }
             $rules[$key] = match ($def['type']) {
                 'int' => 'required|int|min_value:0|max_value:100000',
                 'days' => 'required|half_step|min_value:0|max_value:31',
@@ -117,7 +161,7 @@ final class SettingsController extends Controller
         }
         $input = $request->all();
         $input['weekend_days'] = implode(',', array_filter(array_map('intval', $request->array('weekend_days')), fn ($d) => $d >= 1 && $d <= 7));
-        $data = Validator::validate($input, $rules, array_map(fn ($d) => $d['label'], $definitions));
+        $data = Validator::validate($input, $rules, array_map(fn ($d) => $d['label'] ?? '', $definitions));
 
         if ($group === 'sign_in') {
             $bad = array_filter(preg_split('/[\s,;]+/', (string) $data['office_ips']) ?: [], fn ($x) => $x !== '' && !\App\Support\IpMatcher::isValidEntry($x));
@@ -166,6 +210,9 @@ final class SettingsController extends Controller
         $old = [];
         $new = [];
         foreach ($definitions as $key => $def) {
+            if (!empty($def['hidden'])) {
+                continue;
+            }
             if ($def['type'] === 'file') {
                 if ($file = $request->file($key)) {
                     $name = App::get(UploadService::class)->storeImage($file, 'company', $key);

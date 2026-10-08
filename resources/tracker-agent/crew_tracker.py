@@ -270,9 +270,10 @@ class Tracker:
             return  # capture failed; never stop time tracking
 
         try:
-            if self._storage == "s3":
-                # 1) get a short-lived direct-upload URL; 2) PUT bytes STRAIGHT to the bucket
-                #    (the agent token is never sent to the bucket); 3) tell the server it's done.
+            if self._storage in ("s3", "gdrive"):
+                # 1) get a short-lived direct-upload URL; 2) PUT bytes STRAIGHT to the
+                #    bucket / Google Drive (the agent token is never sent there);
+                #    3) tell the server it's done (with the file id for Google Drive).
                 res = self._post("/api/tracker/shot-url", data={"token": self.session_token, "activity": state})
                 body = res.json()
                 if not body.get("ok"):
@@ -280,8 +281,15 @@ class Tracker:
                 up = requests.put(body["upload_url"], data=data,
                                   headers={"Content-Type": body.get("content_type", "image/jpeg")}, timeout=30)
                 if up.status_code < 300:
-                    self._post("/api/tracker/shot-done",
-                               data={"token": self.session_token, "id": body["id"], "size": len(data)})
+                    file_id = None
+                    try:
+                        file_id = up.json().get("id")  # Google Drive returns the new file's id
+                    except Exception:
+                        pass
+                    payload = {"token": self.session_token, "id": body["id"], "size": len(data)}
+                    if file_id:
+                        payload["file_id"] = file_id
+                    self._post("/api/tracker/shot-done", data=payload)
             else:
                 self._post("/api/tracker/shot",
                            data={"token": self.session_token, "activity": state},

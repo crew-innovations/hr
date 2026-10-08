@@ -86,10 +86,15 @@ final class TrackerController extends Controller
     {
         $shot = $this->findOrFail('SELECT * FROM time_screenshots WHERE id = :id', ['id' => $this->intParam($id)]);
         $tracker = App::get(TimeTrackerService::class);
-        // external storage: send the viewer straight to a short-lived URL (bytes never touch this server)
+        // S3/R2: send the viewer straight to a short-lived private URL (bytes never touch this server)
         if (($shot['storage'] ?? 'server') === 's3') {
             $url = $tracker->screenshotViewUrl($shot) ?? throw new HttpException(404);
             return Response::redirect($url);
+        }
+        // Google Drive: files are private, so proxy the bytes (only when HR actually looks)
+        if (($shot['storage'] ?? 'server') === 'gdrive') {
+            $bytes = $tracker->screenshotBytes($shot) ?? throw new HttpException(404);
+            return new Response($bytes, 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=600']);
         }
         $path = $tracker->screenshotPath($shot) ?? throw new HttpException(404);
         return Response::download($path, 'screenshot-' . $shot['id'] . '.jpg', 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=600');

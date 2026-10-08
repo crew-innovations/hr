@@ -130,6 +130,34 @@ final class TrackerAgentApiTest extends DatabaseTestCase
         $this->assertSame('s3', $this->t->agentConfig($id, new DateTimeImmutable('2026-09-28 10:05:00'))['storage']);
     }
 
+    public function testGoogleDriveStorageConfigAndAuthUrl(): void
+    {
+        \App\Core\Config::set('app.url', 'https://hr.example.com');
+        App::settings()->set('remote_storage_driver', 'gdrive');
+        App::settings()->set('gdrive_client_id', '123.apps.googleusercontent.com');
+        App::settings()->set('gdrive_client_secret', 'topsecret');
+        $drive = App::get(\App\Services\GoogleDriveStorage::class);
+
+        $this->assertTrue($drive->configured());
+        $this->assertFalse($drive->connected(), 'no refresh token yet');
+        // storageDriver falls back to server until OAuth is actually connected
+        $this->assertSame('server', $this->t->storageDriver());
+
+        $this->assertSame('https://hr.example.com/settings/gdrive/callback', $drive->redirectUri());
+        $url = $drive->authUrl();
+        $this->assertStringContainsString('accounts.google.com/o/oauth2', $url);
+        $this->assertStringContainsString('client_id=123.apps.googleusercontent.com', $url);
+        $this->assertStringContainsString('access_type=offline', $url);
+        $this->assertStringContainsString(rawurlencode('https://www.googleapis.com/auth/drive.file'), $url);
+
+        // once a refresh token exists, the driver is active and config tells the app 'gdrive'
+        App::settings()->set('gdrive_refresh_token', 'fake-refresh-token');
+        $this->assertTrue($drive->connected());
+        $this->assertSame('gdrive', $this->t->storageDriver());
+        $id = $this->remote('Agent Gina');
+        $this->assertSame('gdrive', $this->t->agentConfig($id, new DateTimeImmutable('2026-09-28 10:00:00'))['storage']);
+    }
+
     public function testStartBeatStopFlowMarksAttendanceLikeTheController(): void
     {
         $id = $this->remote('Agent Emaan');

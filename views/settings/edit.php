@@ -57,8 +57,30 @@ $days = [1 => 'Mon', 2 => 'Tue', 3 => 'Wed', 4 => 'Thu', 5 => 'Fri', 6 => 'Sat',
             <?php if ($group === 'email'): ?>
                 <div class="alert alert-info"><?= icon('info') ?><div><b>Hostinger Email:</b> host <code>smtp.hostinger.com</code>, port <code>465</code>, encryption <code>SSL/TLS</code>, username = the full mailbox address (e.g. hr@crewinnovations.tech) and its password.</div></div>
             <?php endif; ?>
+            <?php if ($group === 'remote' && $gdrive): ?>
+                <div class="alert <?= $gdrive->connected() ? 'alert-success' : 'alert-info' ?>"><?= icon($gdrive->connected() ? 'check-circle' : 'info') ?><div style="flex:1">
+                    <b>Google Drive storage</b> — store screenshots in your own Google account (free 15 GB). See <b>docs/REMOTE_STORAGE.md</b> for the full setup.
+                    <?php if ($gdrive->connected()): ?>
+                        <div class="mt-1"><span class="badge badge-green">✓ Connected</span> New screenshots go to your Drive (folder <b>Crew Screenshots</b>). Set <b>Where screenshots are stored</b> below to <b>Google Drive</b> and save.</div>
+                        <form method="post" action="<?= e(url('/settings/gdrive/disconnect')) ?>" class="mt-2" data-confirm="Disconnect Google Drive? New screenshots will go back to this server."><?= csrf_field() ?><button class="btn btn-sm btn-danger" type="submit">Disconnect Google Drive</button></form>
+                    <?php else: ?>
+                        <ol class="mt-1 small" style="margin:6px 0 0 18px">
+                            <li>In Google Cloud Console enable the <b>Google Drive API</b> and create an <b>OAuth client (Web application)</b>.</li>
+                            <li>Add this exact <b>Authorised redirect URI</b>: <code style="word-break:break-all"><?= e($gdrive->redirectUri()) ?></code></li>
+                            <li>Paste the client ID and secret in the fields below and press <b>Save settings</b>.</li>
+                            <li>Then come back and press <b>Connect Google Drive</b>.</li>
+                        </ol>
+                        <?php if ($gdrive->configured()): ?>
+                            <a class="btn btn-sm btn-primary mt-2" href="<?= e(url('/settings/gdrive/connect')) ?>"><?= icon('link', 'icon icon-sm') ?> Connect Google Drive</a>
+                        <?php else: ?>
+                            <div class="small muted mt-1">Enter the client ID and secret below and save first.</div>
+                        <?php endif; ?>
+                    <?php endif; ?>
+                </div></div>
+            <?php endif; ?>
             <div class="form-grid">
             <?php foreach ($definitions as $key => $def):
+                if (!empty($def['hidden'])) { continue; }
                 $value = old($key, $values[$key]);
                 $wide = in_array($def['type'], ['text', 'iplist'], true) || $key === 'weekend_days';
                 ?>

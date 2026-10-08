@@ -76,7 +76,9 @@ final class TrackerApiController extends Controller
     /** External storage: the app confirms it finished uploading the bytes. */
     public function shotDone(Request $request): Response
     {
-        $this->tracker()->confirmScreenshot($this->employeeId($request), (int) $request->input('id'), (int) $request->input('size', 0));
+        // file_id is the Google Drive object id (ignored for S3, whose key is already known)
+        $fileId = is_string($request->input('file_id')) ? (string) $request->input('file_id') : null;
+        $this->tracker()->confirmScreenshot($this->employeeId($request), (int) $request->input('id'), (int) $request->input('size', 0), $fileId);
         return $this->json(['ok' => true]);
     }
 
