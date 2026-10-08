@@ -61,11 +61,20 @@ upload and shows the pictures on the dashboard.
 2. **APIs & Services → Library** → search **Google Drive API** → **Enable**.
 3. **APIs & Services → OAuth consent screen**:
    - User type **External**, fill the app name and your email, save.
-   - **Add your own Gmail address as a Test user** (Audience → Test users).
-     (You don't need to publish the app — test mode is fine for yourself.)
+   - **IMPORTANT — set Publishing status to "In production"**: on the OAuth
+     consent screen, under **Publishing status**, click **Publish app** → confirm
+     **Push to production**. You do NOT need Google verification for your own use.
+     *(If you leave it in "Testing", Google expires the connection after 7 days and
+     you'd have to reconnect every week — so publish it.)*
+   - *(Alternative to publishing, if you prefer to stay in Testing: add your own
+     Gmail under **Audience → Test users → Add users** — but remember the 7‑day
+     expiry above.)*
 4. **APIs & Services → Credentials → Create credentials → OAuth client ID**:
    - Application type **Web application**.
-   - Under **Authorised redirect URIs**, add exactly:
+   - **Authorised JavaScript origins**: leave empty, or add just the domain
+     `https://hr.crewinnovations.tech` (NO path — it rejects a path or trailing "/").
+   - **Authorised redirect URIs** (this is the one that matters): click
+     **+ Add URI** and add exactly, *with* the path:
      `https://hr.crewinnovations.tech/settings/gdrive/callback`
      (use your real HR site address).
    - Create it and copy the **Client ID** and **Client secret**.
