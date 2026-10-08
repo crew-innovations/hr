@@ -202,6 +202,7 @@ final class TimeTrackerService
             'storage' => $this->storageDriver(),
             'shots_per_hour' => $this->shotsPerHour(),
             'idle_minutes' => $this->idleMinutes(),
+            'full_day_minutes' => $this->fullDayMinutes($date, $employee),
             'beat_seconds' => self::BEAT_SECONDS,
             'ends_at' => $this->windowEnd($employee, $date)->format('c'),
             'break_from' => $b ? $b[0]->format('c') : null,
@@ -257,6 +258,7 @@ final class TimeTrackerService
         $b = $shift ? App::get(ShiftService::class)->breakWindow($shift, $date) : WorkHours::breakWindow($date);
         return [
             'token' => $token, 'session_id' => $id, 'shots_per_hour' => $this->shotsPerHour(), 'idle_minutes' => $this->idleMinutes(),
+            'full_day_minutes' => $this->fullDayMinutes($date, $employee),
             'beat_seconds' => self::BEAT_SECONDS, 'ends_at' => $this->windowEnd($employee, $date)->format('c'), 'message' => $message,
             'break_from' => $b ? $b[0]->format('c') : null, 'break_to' => $b ? $b[1]->format('c') : null,
         ];

@@ -118,14 +118,20 @@ class Config:
 class Tracker:
     """The capture loop. Thread-safe start/stop; reports status via callbacks."""
 
-    def __init__(self, config, on_status=None, on_stop=None):
+    def __init__(self, config, on_status=None, on_stop=None, on_alert=None):
         self.cfg = config
         self.on_status = on_status or (lambda msg: None)
         self.on_stop = on_stop or (lambda msg: None)
+        # on_alert(level, message): level is "idle", "off", "done" or "ok" — the GUI
+        # uses it to colour the status and pop the window to the front.
+        self.on_alert = on_alert or (lambda level, msg: None)
         self._thread = None
         self._running = False
         self.session_token = None
         self._storage = "server"
+        self._last_state = None
+        self._congratulated = False
+        self._full_day_min = 480
 
     # -- http helpers ------------------------------------------------------
     def _headers(self):
@@ -205,9 +211,12 @@ class Tracker:
         beat_seconds = int(body.get("beat_seconds") or config.get("beat_seconds") or 60)
         shots_per_hour = int(body.get("shots_per_hour") or config.get("shots_per_hour") or 6)
         idle_minutes = int(body.get("idle_minutes") or config.get("idle_minutes") or 5)
+        self._full_day_min = int(body.get("full_day_minutes") or config.get("full_day_minutes") or 480)
+        self._congratulated = False
+        self._last_state = None
         ends_at = parse_iso(body.get("ends_at"))
         block_seconds = max(60, int(3600 / max(1, shots_per_hour)))
-        self.on_status(body.get("message") or "Tracking on.")
+        self.on_alert("ok", body.get("message") or "Tracking on.")
 
         next_beat = time.time()
         # schedule the first screenshot at a random point in the first block
@@ -241,12 +250,37 @@ class Tracker:
             res = self._post("/api/tracker/beat", data={"token": self.session_token, "state": state})
             body = res.json()
             if body.get("stop"):
-                self.on_status(body.get("reason") or "Tracking stopped.")
+                reason = body.get("reason") or "Tracking stopped."
                 self.session_token = None
+                # shift over is a normal, friendly end; anything else means the tracker went OFF
+                if "over" in reason.lower() or "evening" in reason.lower():
+                    self.on_alert("done", reason)
+                else:
+                    self.on_alert("off", "Your tracker is OFF: " + reason)
                 return
             today = body.get("today", {})
             secs = int(today.get("active_seconds", 0))
-            self.on_status("Tracking - worked %dh %02dm today (%s)" % (secs // 3600, (secs % 3600) // 60, state))
+            worked = "%dh %02dm" % (secs // 3600, (secs % 3600) // 60)
+
+            # idle / locked warning (only when the state changes, so it doesn't nag every minute)
+            if state != self._last_state:
+                if state == "idle":
+                    self.on_alert("idle", "You look idle - move the mouse or type. Idle time is NOT counted.")
+                elif state == "locked":
+                    self.on_alert("idle", "Your screen is locked - this time is NOT counted.")
+                elif state == "active" and self._last_state in ("idle", "locked"):
+                    self.on_alert("ok", "Back to work - tracking active again (%s today)." % worked)
+                self._last_state = state
+
+            # congratulate once the full day is done, but keep tracking if they want to work on
+            if not self._congratulated and secs >= self._full_day_min * 60:
+                self._congratulated = True
+                hrs = self._full_day_min // 60
+                self.on_alert("done",
+                              "Congratulations! You've completed today's %dh shift (%s). "
+                              "You can stop now - or keep working, the tracker stays on." % (hrs, worked))
+            elif state == "active":
+                self.on_status("Tracking - worked %s today" % worked)
         except requests.RequestException:
             self.on_status("Offline - retrying...")
 
@@ -317,12 +351,32 @@ def run_gui():
     root.resizable(False, False)
 
     status_var = tk.StringVar(value="Not tracking")
+    COLORS = {"ok": "#1a7f37", "done": "#1a7f37", "idle": "#b8860b", "off": "#c0392b", "info": "#2553c7"}
 
-    def set_status(msg):
+    def set_status(msg, level="info"):
         status_var.set(msg)
+        try:
+            status_lbl.config(foreground=COLORS.get(level, "#2553c7"))
+        except Exception:
+            pass
 
-    tracker = Tracker(cfg, on_status=lambda m: root.after(0, set_status, m),
-                      on_stop=lambda m: root.after(0, on_stopped, m))
+    def alert(level, msg):
+        # colour the status and, for important alerts, pop the window to the front + beep
+        set_status(msg, level)
+        if level in ("idle", "off", "done"):
+            try:
+                root.deiconify()
+                root.lift()
+                root.attributes("-topmost", True)
+                root.after(2000, lambda: root.attributes("-topmost", False))
+                root.bell()
+            except Exception:
+                pass
+
+    tracker = Tracker(cfg,
+                      on_status=lambda m: root.after(0, set_status, m),
+                      on_stop=lambda m: root.after(0, on_stopped, m),
+                      on_alert=lambda l, m: root.after(0, alert, l, m))
 
     frm = ttk.Frame(root, padding=16)
     frm.pack(fill="both", expand=True)
@@ -382,6 +436,25 @@ def run_gui():
     start_btn.config(command=on_start)
     stop_btn.config(command=on_stop)
     root.protocol("WM_DELETE_WINDOW", on_close)
+
+    # Reminder when the app is open but tracking is OFF during the employee's shift
+    # (e.g. they forgot to press Start, or it was stopped). Checked every 2 minutes.
+    def check_off():
+        if not tracker.running() and cfg.valid():
+            def probe():
+                try:
+                    r = requests.get(cfg.server + "/api/tracker/config",
+                                     headers={"Authorization": "Bearer " + cfg.token,
+                                              "X-Agent-Platform": PLATFORM, "X-Agent-Version": APP_VERSION}, timeout=15)
+                    data = r.json().get("config", {})
+                    if data.get("enabled", True) and data.get("can_track"):
+                        root.after(0, alert, "off", "Your tracker is OFF - press Start now so your work and attendance are recorded.")
+                except Exception:
+                    pass
+            threading.Thread(target=probe, daemon=True).start()
+        root.after(120000, check_off)
+    root.after(8000, check_off)
+
     root.mainloop()
 
 
@@ -391,7 +464,10 @@ def run_headless():
     if not cfg.valid():
         print("Set CREW_SERVER and CREW_TOKEN (or fill config.ini) first.")
         sys.exit(1)
-    tracker = Tracker(cfg, on_status=lambda m: print(datetime.now().strftime("%H:%M:%S"), m))
+    stamp = lambda: datetime.now().strftime("%H:%M:%S")
+    tracker = Tracker(cfg,
+                      on_status=lambda m: print(stamp(), m),
+                      on_alert=lambda l, m: print(stamp(), "[" + l.upper() + "]", m))
     tracker.start()
     try:
         while tracker.running():

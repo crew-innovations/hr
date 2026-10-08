@@ -90,6 +90,7 @@ final class TrackerAgentApiTest extends DatabaseTestCase
         $this->assertNull($during['block']);
         $this->assertSame(TimeTrackerService::BEAT_SECONDS, $during['beat_seconds']);
         $this->assertGreaterThan(0, $during['shots_per_hour']);
+        $this->assertGreaterThan(0, $during['full_day_minutes']); // the app uses this for the "shift done" congrats
 
         $before = $this->t->agentConfig($id, new DateTimeImmutable('2026-09-28 06:00:00'));
         $this->assertFalse($before['can_track']);

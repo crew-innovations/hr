@@ -23,6 +23,14 @@ it secret.
 - At the end of the day the hours worked decide your attendance: enough active
   hours = Present, about half = Half Day Absent, too little = Absent.
 
+The app also keeps you informed while it runs:
+- If the tracker is **OFF** during your shift, it turns red and pops up to remind
+  you to press **Start**.
+- If you go **idle** (no keyboard/mouse) or lock the screen, it warns you that the
+  time is **not** being counted.
+- When you reach your **full day** (e.g. 8 hours), it congratulates you — your
+  shift is done. You can stop, or **keep working**; the tracker stays on.
+
 ## Install (simple way — needs Python)
 
 1. Install **Python 3.9+** from <https://python.org> and tick **“Add Python to
