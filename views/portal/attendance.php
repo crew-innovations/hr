@@ -7,7 +7,7 @@
 </h2>
 <div class="tiles mb-2">
     <div class="tile"><div class="t-label">Paid leave used</div><div class="t-value"><?= e(days($leave['used'])) ?></div><div class="t-sub">of <?= e(days($leave['available'])) ?></div></div>
-    <div class="tile"><div class="t-label">Unpaid leave</div><div class="t-value"><?= e(days($leave['unpaid'])) ?></div><div class="t-sub">days</div></div>
+    <div class="tile"><div class="t-label">Absence &amp; Unpaid Leave</div><div class="t-value"><?= e(days($absenceDays)) ?></div><div class="t-sub">days</div></div>
 </div>
 <p class="small muted" style="margin:0 4px 8px">Forgot to sign out, or something is wrong? <a href="<?= e(url('/portal/leave?tab=fix')) ?>"><b>Fix my attendance</b></a></p>
 <div class="card"><?= \App\Core\View::partial('partials/employee-month', ['period' => $period, 'records' => $records, 'employee' => $employee]) ?></div>

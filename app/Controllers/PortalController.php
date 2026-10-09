@@ -65,13 +65,20 @@ final class PortalController extends Controller
     public function dashboard(Request $request): Response
     {
         $employee = $this->employee();
+        $period = Period::current();
         return $this->page('portal/dashboard', [
             'docRequests' => App::get(OnboardingService::class)->openDocumentRequests($this->employeeId()),
             'announcements' => App::get(\App\Services\AnnouncementService::class)->forEmployee($employee),
             'title' => 'Home',
             'employee' => $employee,
             'ctx' => App::get(WebAttendanceService::class)->context($employee, $request->ip()),
-            'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], Period::current()),
+            'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], $period),
+            // Absence & Unpaid Leave this month (both are full unpaid days off), shown on the overview tile
+            'absenceDays' => (float) $this->db()->fetchValue(
+                "SELECT COALESCE(SUM(CASE WHEN status = 'half_day_absent' THEN 0.5 WHEN status IN ('absent','unpaid_leave') THEN 1 ELSE 0 END), 0)
+                 FROM attendance_records WHERE employee_id = :e AND attendance_date BETWEEN :s AND :t",
+                ['e' => (int) $employee['id'], 's' => $period->start()->format('Y-m-d'), 't' => $period->end()->format('Y-m-d')]
+            ),
             'payslips' => array_slice($this->finalizedItems((int) $employee['id']), 0, 2),
             'advances' => array_filter(App::get(AdvanceService::class)->list(['employee_id' => $employee['id']]), fn ($a) => $a['status'] === 'active'),
             'requests' => array_slice(App::get(LeaveRequestService::class)->forEmployee((int) $employee['id'], 3), 0, 3),
@@ -90,7 +97,8 @@ final class PortalController extends Controller
             'employee' => $employee,
             'period' => $period,
             'ctx' => App::get(WebAttendanceService::class)->context($employee, $request->ip()),
-            'records' => $grid['records'][(int) $employee['id']] ?? [],
+            'records' => $recs = $grid['records'][(int) $employee['id']] ?? [],
+            'absenceDays' => array_sum(array_map(static fn ($r) => $r['status'] === 'half_day_absent' ? 0.5 : (in_array($r['status'], ['absent', 'unpaid_leave'], true) ? 1 : 0), $recs)),
             'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], $period),
             'punches' => App::get(WebAttendanceService::class)->log(['employee_id' => $employee['id']], 6),
             'remoteToday' => App::get(LeaveRequestService::class)->remoteDay((int) $employee['id'], date('Y-m-d')) !== null,

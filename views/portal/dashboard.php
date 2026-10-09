@@ -31,7 +31,7 @@ $advanceTotal = App\Support\Money::fromMinor(array_sum(array_map(fn ($a) => App\
 <h2 class="section">Overview</h2>
 <div class="tiles">
     <a class="tile" href="<?= e(url('/portal/leave')) ?>"><div class="t-label">Paid leave left</div><div class="t-value"><?= e(days($leave['remaining'])) ?></div><div class="t-sub">of <?= e(days($leave['available'])) ?> this month</div></a>
-    <a class="tile" href="<?= e(url('/portal/attendance')) ?>"><div class="t-label">Unpaid days</div><div class="t-value"><?= e(days($leave['unpaid'])) ?></div><div class="t-sub">this month (leave)</div></a>
+    <a class="tile" href="<?= e(url('/portal/attendance')) ?>"><div class="t-label">Absence &amp; Unpaid Leave</div><div class="t-value"><?= e(days($absenceDays)) ?></div><div class="t-sub">this month</div></a>
     <a class="tile" href="<?= e(url('/portal/payslips')) ?>"><div class="t-label">Last payslip</div><div class="t-value" style="font-size:18px"><?= $payslips ? e(money($payslips[0]['net_salary'])) : '—' ?></div><div class="t-sub"><?= $payslips ? e(period_label($payslips[0]['period'])) : 'None yet' ?></div></a>
     <a class="tile" href="<?= e(url('/portal/payslips#advances')) ?>"><div class="t-label">Advance balance</div><div class="t-value" style="font-size:18px"><?= e(money($advanceTotal)) ?></div><div class="t-sub"><?= count($advances) ?> active</div></a>
 </div>
