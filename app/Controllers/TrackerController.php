@@ -43,6 +43,7 @@ final class TrackerController extends Controller
             'fullDay' => $tracker->fullDayMinutes($date),
             'keepHours' => $tracker->keepHours(),
             'enabled' => $tracker->enabled(),
+            'storageMode' => $tracker->storageDriver(),
             'newToken' => $this->pullNewToken(),
         ]);
     }

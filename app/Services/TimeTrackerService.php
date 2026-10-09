@@ -495,6 +495,13 @@ final class TimeTrackerService
             $binary = (string) ob_get_clean();
             imagedestroy($img);
         }
+        // External storage active: send the bytes straight on to the bucket / Google Drive
+        // and DO NOT keep them on this server. Covers older tracker apps that still POST to
+        // /shot (newer apps upload directly and never touch the server at all).
+        $driver = $this->storageDriver();
+        if ($driver !== 'server') {
+            return $this->storeBytesExternal($driver, $employeeId, (int) $s['id'], $s['work_date'], $binary, $activity, $now);
+        }
         $dir = $s['work_date'];
         if (!is_dir(storage_path('uploads/screens/' . $dir)) && !mkdir(storage_path('uploads/screens/' . $dir), 0750, true) && !is_dir(storage_path('uploads/screens/' . $dir))) {
             throw new \RuntimeException('Screenshot directory is not writable.');
@@ -512,6 +519,57 @@ final class TimeTrackerService
             'employee_id' => $employeeId, 'session_id' => $s['id'], 'work_date' => $s['work_date'], 'taken_at' => $now->format('Y-m-d H:i:s'),
             'file_path' => $relative, 'file_size' => strlen($binary), 'activity' => in_array($activity, ['active', 'idle', 'locked'], true) ? $activity : 'active',
         ]);
+    }
+
+    /** Sends already-validated JPEG bytes on to the active external store and records the row. */
+    private function storeBytesExternal(string $driver, int $employeeId, int $sessionId, string $workDate, string $binary, string $activity, DateTimeImmutable $now): int
+    {
+        $name = $workDate . '/' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.jpg';
+        $base = [
+            'employee_id' => $employeeId, 'session_id' => $sessionId, 'work_date' => $workDate,
+            'taken_at' => $now->format('Y-m-d H:i:s'), 'file_size' => strlen($binary),
+            'activity' => in_array($activity, ['active', 'idle', 'locked'], true) ? $activity : 'active',
+            'confirmed_at' => $now->format('Y-m-d H:i:s'),
+        ];
+        if ($driver === 's3') {
+            $key = 'screens/' . $name;
+            if (!$this->putBytes(App::get(S3Storage::class)->presignPut($key, 900), $binary, 'image/jpeg')) {
+                throw new BusinessRuleException('Could not upload the screenshot to storage (tracking continues).');
+            }
+            return App::db()->insert('time_screenshots', $base + ['storage' => 's3', 'object_key' => $key]);
+        }
+        // Google Drive
+        $uri = App::get(GoogleDriveStorage::class)->initResumableUpload('crew_' . str_replace('/', '_', $name));
+        $body = $this->putBytes($uri, $binary, 'image/jpeg', true);
+        $fileId = is_string($body) && is_array($j = json_decode($body, true)) ? ($j['id'] ?? null) : null;
+        if (!$fileId) {
+            throw new BusinessRuleException('Could not upload the screenshot to Google Drive (tracking continues).');
+        }
+        return App::db()->insert('time_screenshots', $base + ['storage' => 'gdrive', 'object_key' => (string) $fileId]);
+    }
+
+    /** PUT raw bytes to a presigned (S3) or resumable (Drive) URL. True/false, or the body when $returnBody. */
+    private function putBytes(string $url, string $binary, string $contentType, bool $returnBody = false): bool|string
+    {
+        if (!function_exists('curl_init')) {
+            return false;
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST => 'PUT',
+            CURLOPT_POSTFIELDS => $binary,
+            CURLOPT_HTTPHEADER => ['Content-Type: ' . $contentType, 'Content-Length: ' . strlen($binary)],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 30,
+            CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+        ]);
+        $resp = curl_exec($ch);
+        $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        if ($resp === false || $status >= 300) {
+            return false;
+        }
+        return $returnBody ? (string) $resp : true;
     }
 
     public function screenshotPath(array $shot): ?string
