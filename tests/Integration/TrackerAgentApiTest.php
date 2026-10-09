@@ -159,6 +159,14 @@ final class TrackerAgentApiTest extends DatabaseTestCase
         $this->assertSame('gdrive', $this->t->agentConfig($id, new DateTimeImmutable('2026-09-28 10:00:00'))['storage']);
     }
 
+    public function testStorageSelfTestWorksInServerMode(): void
+    {
+        // default driver is "server" (no external storage configured): the HR self-test should pass
+        $r = $this->t->testStorage();
+        $this->assertTrue($r['ok'], $r['message']);
+        $this->assertSame('server', $r['driver']);
+    }
+
     public function testStartBeatStopFlowMarksAttendanceLikeTheController(): void
     {
         $id = $this->remote('Agent Emaan');

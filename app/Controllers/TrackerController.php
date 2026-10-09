@@ -56,6 +56,14 @@ final class TrackerController extends Controller
         return is_array($token) ? $token : null;
     }
 
+    /** HR self-test: push a test image through the active storage (Drive / R2 / server). */
+    public function storageTest(Request $request): Response
+    {
+        $r = App::get(TimeTrackerService::class)->testStorage();
+        \App\Core\Session::flash($r['ok'] ? 'success' : 'error', $r['message']);
+        return $this->redirect('/tracker');
+    }
+
     /** Issues (or rotates) the desktop-app token for one remote worker. Shown once. */
     public function issueToken(Request $request): Response
     {

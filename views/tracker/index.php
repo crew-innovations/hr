@@ -23,7 +23,10 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
 </div>
 <?php if (!$enabled): ?><div class="alert alert-warning">The time tracker is switched off (Settings → Remote work).</div><?php endif; ?>
 <?php $storeLabel = ['server' => 'This server', 's3' => 'External storage (S3 / Cloudflare R2)', 'gdrive' => 'Google Drive'][$storageMode ?? 'server'] ?? 'This server'; ?>
-<p class="small muted" style="margin:-4px 0 12px">Screenshots are stored in: <b><?= e($storeLabel) ?></b><?php if (($storageMode ?? 'server') === 'server'): ?> · <a href="<?= e(url('/settings/remote')) ?>">change</a><?php else: ?> <span class="badge badge-green">off this server</span><?php endif; ?>. Employees must use the current Crew Tracker app for direct upload.</p>
+<div class="small muted" style="margin:-4px 0 12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <span>Screenshots are stored in: <b><?= e($storeLabel) ?></b><?php if (($storageMode ?? 'server') === 'server'): ?> · <a href="<?= e(url('/settings/remote')) ?>">change</a><?php else: ?> <span class="badge badge-green">off this server</span><?php endif; ?></span>
+    <?php if (can('attendance.edit')): ?><form method="post" action="<?= e(url('/tracker/storage-test')) ?>" style="display:inline"><?= csrf_field() ?><button class="btn btn-xs" type="submit"><?= icon('check-circle', 'icon icon-sm') ?> Test storage now</button></form><?php endif; ?>
+</div>
 <?php if (!empty($newToken)): ?>
 <div class="alert alert-success">
     <?= icon('key') ?>

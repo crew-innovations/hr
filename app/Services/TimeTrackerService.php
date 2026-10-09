@@ -521,6 +521,60 @@ final class TimeTrackerService
         ]);
     }
 
+    /**
+     * HR self-test (no employee needed): makes a tiny image and pushes it through the active
+     * storage exactly like a real screenshot, so you can confirm Drive / R2 is wired up.
+     * @return array{ok:bool,driver:string,message:string}
+     */
+    public function testStorage(): array
+    {
+        $driver = $this->storageDriver();
+        if (!function_exists('imagecreatetruecolor')) {
+            return ['ok' => false, 'driver' => $driver, 'message' => 'The server is missing the GD image library, so a test image cannot be made.'];
+        }
+        $img = imagecreatetruecolor(480, 240);
+        imagefilledrectangle($img, 0, 0, 479, 239, imagecolorallocate($img, 21, 42, 77));
+        imagestring($img, 5, 20, 100, 'Crew Tracker storage test - ' . date('Y-m-d H:i'), imagecolorallocate($img, 255, 255, 255));
+        ob_start();
+        imagejpeg($img, null, 75);
+        $binary = (string) ob_get_clean();
+        imagedestroy($img);
+        $stamp = date('Ymd_His');
+        try {
+            if ($driver === 's3') {
+                $s3 = App::get(S3Storage::class);
+                $key = 'screens/_test/crew-test_' . $stamp . '.jpg';
+                if (!$this->putBytes($s3->presignPut($key, 300), $binary, 'image/jpeg')) {
+                    return ['ok' => false, 'driver' => $driver, 'message' => 'Upload to S3 / Cloudflare R2 failed. Check the endpoint, region, bucket and keys.'];
+                }
+                $s3->delete($key); // tidy up the test object
+                return ['ok' => true, 'driver' => $driver, 'message' => 'Success — a test file was uploaded to your bucket (and removed). External storage is working.'];
+            }
+            if ($driver === 'gdrive') {
+                $gd = App::get(GoogleDriveStorage::class);
+                $uri = $gd->initResumableUpload('CREW-TEST_' . $stamp . '.jpg');
+                $body = $this->putBytes($uri, $binary, 'image/jpeg', true);
+                $fileId = is_string($body) && is_array($j = json_decode($body, true)) ? ($j['id'] ?? null) : null;
+                if (!$fileId) {
+                    return ['ok' => false, 'driver' => $driver, 'message' => 'Upload to Google Drive failed. Open Settings → Remote work and press Connect Google Drive again.'];
+                }
+                $gd->delete((string) $fileId); // tidy up the test file; the Crew Screenshots folder stays
+                return ['ok' => true, 'driver' => $driver, 'message' => 'Success — Crew HR created the "Crew Screenshots" folder in your Google Drive and uploaded + removed a test file. Google Drive storage is working.'];
+            }
+            $dir = storage_path('uploads/screens/_test');
+            if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) {
+                return ['ok' => false, 'driver' => 'server', 'message' => 'The server storage folder is not writable.'];
+            }
+            if (@file_put_contents($dir . '/test.jpg', $binary) === false) {
+                return ['ok' => false, 'driver' => 'server', 'message' => 'Could not write to the server storage folder.'];
+            }
+            @unlink($dir . '/test.jpg');
+            return ['ok' => true, 'driver' => 'server', 'message' => 'Screenshots are stored on THIS server (the folder is writable). To move them off the server, choose Google Drive or R2 in Settings → Remote work.'];
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'driver' => $driver, 'message' => 'Test failed: ' . $e->getMessage()];
+        }
+    }
+
     /** Sends already-validated JPEG bytes on to the active external store and records the row. */
     private function storeBytesExternal(string $driver, int $employeeId, int $sessionId, string $workDate, string $binary, string $activity, DateTimeImmutable $now): int
     {
