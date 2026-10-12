@@ -53,7 +53,7 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
                 <td class="nowrap"><b><?= e($fmt($t['active_seconds'])) ?></b><div class="meter" title="<?= $pct ?>% of a full day"><span style="width:<?= $pct ?>%"></span></div></td>
                 <td class="nowrap"><?php $ap = (int) $t['activity_percent']; ?><span class="badge <?= $ap >= 60 ? 'badge-green' : ($ap >= 30 ? 'badge-amber' : 'badge-red') ?>"><?= $ap ?>%</span><div class="small muted">keyboard / mouse</div></td>
                 <td class="muted"><?= e($fmt($t['idle_seconds'])) ?></td>
-                <td><?= (int) $t['screenshots'] ?></td>
+                <td><?php if (!empty($r['last_shot'])): ?><a href="<?= e(url('/tracker', ['date' => $date, 'employee_id' => $r['id']])) ?>" title="<?= (int) $t['screenshots'] ?> screenshot(s) — click to see all"><img src="<?= e(url('/tracker/shots/' . $r['last_shot'])) ?>" alt="" loading="lazy" style="width:72px;height:45px;object-fit:cover;border-radius:4px;border:1px solid var(--border)"></a><div class="small muted"><?= (int) $t['screenshots'] ?> total</div><?php else: ?><?= (int) $t['screenshots'] ?><?php endif; ?></td>
                 <td><?= $r['status'] ? '<span class="badge ' . e('badge-' . (AttendanceStatus::meta($r['status'])['tone'] ?? 'gray')) . '">' . e(AttendanceStatus::meta($r['status'])['label']) . '</span>' : '<span class="muted">—</span>' ?></td>
                 <td class="nowrap"><?php $ag = $r['agent'] ?? null; if ($ag): ?>
                         <span class="badge badge-green">Set up</span>

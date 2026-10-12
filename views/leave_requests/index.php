@@ -17,6 +17,12 @@
                     <?php elseif ($r['kind'] === 'correction'): $t = static fn ($v) => $v ? date('h:i A', strtotime((string) $v)) : '—'; ?><span class="badge badge-green">Fix attendance</span>
                         <div class="small">Asks: <?= $r['corr_check_in'] ? 'in <b>' . e($t($r['corr_check_in'])) . '</b> ' : '' ?><?= $r['corr_check_out'] ? 'out <b>' . e($t($r['corr_check_out'])) . '</b>' : '' ?></div>
                         <div class="small muted">Recorded: <?= $r['rec_status'] ? e(App\Models\AttendanceStatus::meta($r['rec_status'])['label']) . ' · in ' . e($t($r['rec_in'])) . ' · out ' . e($t($r['rec_out'])) : 'nothing' ?></div>
+                        <div class="small" style="margin-top:3px">Check:
+                            <a href="<?= e(url('/attendance/sign-ins', ['employee_id' => $r['employee_id']])) ?>" target="_blank" rel="noopener">sign-ins &amp; location</a> ·
+                            <a href="<?= e(url('/attendance/day', ['date' => $r['start_date']])) ?>" target="_blank" rel="noopener">day sheet</a>
+                            <?php if ($r['attendance_provider'] === 'remote'): ?> · <a href="<?= e(url('/tracker', ['date' => $r['start_date'], 'employee_id' => $r['employee_id']])) ?>" target="_blank" rel="noopener">tracked work</a><?php endif; ?>
+                            <?php if (!empty($r['proof_path'])): ?> · <a href="<?= e(url('/leave-requests/' . $r['id'] . '/proof')) ?>" target="_blank" rel="noopener"><?= icon('file', 'icon icon-sm') ?> proof</a><?php endif; ?>
+                        </div>
                     <?php elseif ($r['kind'] === 'remote_day'): ?><span class="badge badge-teal">Work from home</span><div class="small muted">Time tracker on PC</div>
                     <?php elseif ($r['kind'] === 'late_arrival'): ?><span class="badge badge-amber">Late arrival</span><div class="small muted">Expected ~<?= e(substr((string) $r['expected_arrival'], 0, 5)) ?></div>
                     <?php else: ?><span class="badge badge-blue"><?= e($r['leave_type_name'] ?? 'Leave') ?></span><div class="small muted"><?= $r['day_part'] === 'half' ? 'Half day' : e(days($r['working_days'])) . ' working day(s)' ?><?= $r['uses_balance'] ? '' : ' · unpaid' ?></div><?php endif; ?></td>

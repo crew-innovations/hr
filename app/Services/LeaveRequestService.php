@@ -245,7 +245,7 @@ class LeaveRequestService
      * (forgot to sign out, phone problem, ...). Nothing changes until HR approves; then the same rules
      * as the app apply to the corrected times (late, leaving early).
      */
-    public function createCorrection(int $employeeId, array $input, ?int $userId, ?string $ip, ?DateTimeImmutable $now = null): int
+    public function createCorrection(int $employeeId, array $input, ?int $userId, ?string $ip, ?string $proofPath = null, ?DateTimeImmutable $now = null): int
     {
         $now ??= $this->now();
         $employee = $this->employee($employeeId);
@@ -299,7 +299,7 @@ class LeaveRequestService
         $id = App::db()->insert('leave_requests', [
             'employee_id' => $employeeId, 'kind' => 'correction', 'start_date' => $data['date'], 'end_date' => $data['date'],
             'day_part' => 'full', 'working_days' => '0.0', 'corr_check_in' => $in, 'corr_check_out' => $out, 'reason' => $data['reason'],
-            'submitted_by' => $userId, 'submitted_ip' => $ip,
+            'proof_path' => $proofPath, 'submitted_by' => $userId, 'submitted_ip' => $ip,
         ]);
         $what = trim(($in ? 'in ' . $in : '') . ($in && $out ? ', ' : '') . ($out ? 'out ' . $out : ''));
         App::audit()->log('leave_request.correction', 'leave_request', $id, $employee['full_name'] . ' asks to fix attendance of ' . format_date($data['date']) . ' (' . $what . ')', $record, $data, $userId);

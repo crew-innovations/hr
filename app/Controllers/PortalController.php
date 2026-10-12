@@ -203,8 +203,37 @@ final class PortalController extends Controller
 
     public function fixAttendance(Request $request): Response
     {
-        App::get(LeaveRequestService::class)->createCorrection($this->employeeId(), $request->all(), $this->userId(), $request->ip());
+        $proof = $this->storeProof($request->file('proof'));
+        App::get(LeaveRequestService::class)->createCorrection($this->employeeId(), $request->all(), $this->userId(), $request->ip(), $proof);
         return $this->redirect('/portal/leave?tab=history', 'Sent to HR. Your attendance changes once HR approves it; you will get a notification.');
+    }
+
+    /** Saves an optional proof file (image or PDF) for a fix request, returns the relative path or null. */
+    private function storeProof(?array $file): ?string
+    {
+        if (!$file || ($file['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file($file['tmp_name'] ?? '')) {
+            return null;
+        }
+        if (($file['size'] ?? 0) > 5 * 1024 * 1024) {
+            throw new \App\Exceptions\BusinessRuleException('The proof file must be 5 MB or smaller.');
+        }
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($file['tmp_name']) ?: '';
+        $ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp', 'application/pdf' => 'pdf'][$mime] ?? null;
+        if ($ext === null) {
+            throw new \App\Exceptions\BusinessRuleException('Proof must be a JPG, PNG, WebP image or a PDF.');
+        }
+        $dir = storage_path('uploads/proofs');
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0750, true);
+        }
+        $rel = date('Y/m') . '/' . $this->employeeId() . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
+        if (!is_dir(dirname($dir . '/' . $rel))) {
+            @mkdir(dirname($dir . '/' . $rel), 0750, true);
+        }
+        if (!@move_uploaded_file($file['tmp_name'], $dir . '/' . $rel)) {
+            throw new \App\Exceptions\BusinessRuleException('Could not save the proof file.');
+        }
+        return $rel;
     }
 
     public function remoteDay(Request $request): Response

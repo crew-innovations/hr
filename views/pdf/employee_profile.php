@@ -131,5 +131,17 @@ $row = static fn (string $label, string $value) => '<tr><td class="k">' . e($lab
     <?php endif; ?>
 </div>
 </div>
+<?php if (!empty($otherDocs)): ?>
+<div class="box" style="margin-top:10px"><h2>Other attached files</h2>
+    <div style="padding:8px 11px" class="muted small">These are not images, so they are not shown here — open them in the system: <?= e(implode(', ', $otherDocs)) ?>.</div>
+</div>
+<?php endif; ?>
 <div class="foot">Confidential — <?= e($company) ?> HR. Generated <?= e(date('d M Y, h:i A')) ?><?= $generatedBy ? ' by ' . e($generatedBy) : '' ?>. Account numbers are masked.</div>
+
+<?php foreach ($docImages ?? [] as $img): ?>
+<div style="page-break-before: always; padding-top:6px">
+    <div style="font-size:13pt; font-weight:bold; color:#152a4d; margin-bottom:8px"><?= e($img['title']) ?></div>
+    <img src="<?= $img['src'] ?>" style="max-width:100%; max-height:960px">
+</div>
+<?php endforeach; ?>
 </body></html>

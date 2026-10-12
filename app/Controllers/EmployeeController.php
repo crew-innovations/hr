@@ -343,9 +343,34 @@ final class EmployeeController extends Controller
             'SELECT status, COUNT(*) AS n FROM attendance_records WHERE employee_id = :e AND attendance_date BETWEEN :a AND :b GROUP BY status',
             ['e' => $employeeId, 'a' => $period->start()->format('Y-m-d'), 'b' => date('Y-m-d')]
         ), 'n', 'status');
+        // Image documents (CNIC, transcript, …) are appended, each on its own page after the profile.
+        $onb = App::get(OnboardingService::class);
+        $documents = $onb->documents($employeeId);
+        $docImages = [];
+        $otherDocs = [];
+        foreach ($documents as $d) {
+            $label = OnboardingService::DOC_TYPES[$d['doc_type']] ?? ($d['title'] ?: $d['doc_type']);
+            if (!str_starts_with((string) $d['mime_type'], 'image/')) {
+                $otherDocs[] = $label . ' (' . ($d['original_name'] ?: 'file') . ')';
+                continue;
+            }
+            $p = $onb->documentPath($d);
+            if ($p === null || !is_file($p)) {
+                continue;
+            }
+            $bytes = (string) file_get_contents($p);
+            if ((int) ($d['stored_gzip'] ?? 0) === 1) {
+                $bytes = (string) @gzdecode($bytes);
+            }
+            if ($bytes !== '') {
+                $docImages[] = ['title' => $label, 'src' => 'data:' . $d['mime_type'] . ';base64,' . base64_encode($bytes)];
+            }
+        }
         $html = \App\Core\View::render('pdf/employee_profile', [
             'e' => $e,
             'photo' => $photo,
+            'docImages' => $docImages,
+            'otherDocs' => $otherDocs,
             'logo' => App::get(\App\Services\PayslipService::class)->logoDataUri(),
             'company' => (string) App::settings()->get('company_name', 'CREW INNOVATIONS'),
             'salary' => $salary,

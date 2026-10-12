@@ -76,7 +76,7 @@ $tomorrow = date('Y-m-d', strtotime('+1 day'));
             <button class="btn btn-primary btn-block" type="submit"><?= icon('send', 'icon icon-sm') ?> Ask HR</button>
         </form>
     <?php elseif ($tab === 'fix'): ?>
-        <form method="post" action="<?= e(url('/portal/leave/fix')) ?>" class="card-body">
+        <form method="post" action="<?= e(url('/portal/leave/fix')) ?>" class="card-body" enctype="multipart/form-data">
             <?= csrf_field() ?>
             <p class="text-2">Forgot to sign out, or could not sign in because of a phone problem? Tell HR the correct times. Nothing changes until HR <b>approves</b>; then the normal rules apply to those times (late after <?= e(date('h:i A', strtotime($workStart . ' +' . (int) App\Core\App::settings()->int('grace_minutes', 15) . ' minutes'))) ?>, leaving before the office ends counts as leaving early). You can ask for the last <?= (int) $fixDays ?> days.</p>
             <?php if ($fixRecord): ?><div class="alert alert-info" style="margin-bottom:12px">Recorded for <?= e(format_date($fixDate, 'D, d M')) ?>: <b><?= e(App\Models\AttendanceStatus::meta($fixRecord['status'])['label']) ?></b><?= $fixRecord['check_in'] ? ' · in ' . e(date('h:i A', strtotime($fixRecord['check_in']))) : '' ?><?= $fixRecord['check_out'] ? ' · out ' . e(date('h:i A', strtotime($fixRecord['check_out']))) : ' · no sign-out' ?></div><?php endif; ?>
@@ -86,6 +86,7 @@ $tomorrow = date('Y-m-d', strtotime('+1 day'));
                 <div class="field"><label for="fix_out">I signed out / left at</label><input type="time" id="fix_out" name="check_out" value="<?= e(old('check_out', ($fixRecord['check_out'] ?? '') ? substr((string) $fixRecord['check_out'], 0, 5) : '')) ?>" class="<?= has_error('check_out') ?>"><?= error_for('check_out') ?><?php if (!empty($nightShift)): ?><div class="help">Night shift: for the date you started, enter your <b>next-morning</b> sign-out time (e.g. 04:58 AM).</div><?php endif; ?></div>
             </div>
             <div class="field"><label for="fix_reason">What happened?</label><textarea id="fix_reason" name="reason" rows="3" required maxlength="1000" placeholder="e.g. I forgot to sign out, I left at 5:10 PM"><?= e(old('reason')) ?></textarea><?= error_for('reason') ?></div>
+            <div class="field"><label for="fix_proof">Proof <span class="label-hint">(optional)</span></label><input type="file" id="fix_proof" name="proof" accept="image/jpeg,image/png,image/webp,application/pdf"><span class="help">A screenshot or photo that supports your request (image or PDF).</span><?= error_for('proof') ?></div>
             <button class="btn btn-primary btn-block" type="submit"><?= icon('send', 'icon icon-sm') ?> Send to HR</button>
         </form>
     <?php else: ?>

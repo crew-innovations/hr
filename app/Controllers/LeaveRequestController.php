@@ -23,7 +23,7 @@ final class LeaveRequestController extends Controller
             $params['s'] = $status;
         }
         $rows = $this->db()->fetchAll(
-            "SELECT r.*, e.full_name, e.employee_code, d.name AS department, lt.name AS leave_type_name, lt.uses_balance, u.name AS reviewer,
+            "SELECT r.*, e.full_name, e.employee_code, e.attendance_provider, d.name AS department, lt.name AS leave_type_name, lt.uses_balance, u.name AS reviewer,
                     ar.status AS rec_status, ar.check_in AS rec_in, ar.check_out AS rec_out
              FROM leave_requests r JOIN employees e ON e.id = r.employee_id LEFT JOIN departments d ON d.id = e.department_id
              LEFT JOIN attendance_records ar ON r.kind = 'correction' AND ar.employee_id = r.employee_id AND ar.attendance_date = r.start_date
@@ -39,6 +39,22 @@ final class LeaveRequestController extends Controller
         }
         $counts = array_column($this->db()->fetchAll('SELECT status, COUNT(*) c FROM leave_requests GROUP BY status'), 'c', 'status');
         return $this->view('leave_requests/index', ['title' => 'Leave requests', 'rows' => $rows, 'status' => $status, 'counts' => $counts, 'balances' => $balances]);
+    }
+
+    /** Serves the optional proof a worker attached to a fix request (HR only). */
+    public function proof(Request $request, string $id): Response
+    {
+        $r = $this->findOrFail("SELECT proof_path FROM leave_requests WHERE id = :id AND kind = 'correction'", ['id' => $this->intParam($id)]);
+        $rel = (string) ($r['proof_path'] ?? '');
+        if ($rel === '' || str_contains($rel, '..')) {
+            throw new \App\Core\HttpException(404);
+        }
+        $path = storage_path('uploads/proofs/' . $rel);
+        if (!is_file($path)) {
+            throw new \App\Core\HttpException(404);
+        }
+        $mime = (new \finfo(FILEINFO_MIME_TYPE))->file($path) ?: 'application/octet-stream';
+        return \App\Core\Response::download($path, 'proof-' . $this->intParam($id) . '.' . pathinfo($rel, PATHINFO_EXTENSION), $mime, true);
     }
 
     public function approve(Request $request, string $id): Response

@@ -391,10 +391,10 @@ final class SelfServiceTest extends DatabaseTestCase
         $this->punch($a, "$d 09:00:00");
         App::get(WebAttendanceService::class)->checkMissingSignOuts(new DateTimeImmutable("$d 18:05:00"));
         $this->assertSame('half_day_absent', $this->record($a, $d)['status']);
-        $req = $requests->createCorrection($a, ['date' => $d, 'check_out' => '17:10', 'reason' => 'Forgot to sign out'], null, null, $now);
+        $req = $requests->createCorrection($a, ['date' => $d, 'check_out' => '17:10', 'reason' => 'Forgot to sign out'], null, null, null, $now);
         $this->assertSame('half_day_absent', $this->record($a, $d)['status'], 'nothing changes while pending');
         try {
-            $requests->createCorrection($a, ['date' => $d, 'check_out' => '17:20', 'reason' => 'again'], null, null, $now);
+            $requests->createCorrection($a, ['date' => $d, 'check_out' => '17:20', 'reason' => 'again'], null, null, null, $now);
             $this->fail('one pending request per day');
         } catch (\App\Core\ValidationException $e) {
             $this->assertArrayHasKey('date', $e->errors);
@@ -406,11 +406,11 @@ final class SelfServiceTest extends DatabaseTestCase
 
         // the corrected times follow the normal rules: a late sign-in is late, leaving early is early
         $b = $this->enrolledEmployee('Phone Broken');
-        $req = $requests->createCorrection($b, ['date' => $d, 'check_in' => '09:40', 'check_out' => '17:05', 'reason' => 'Phone was broken'], null, null, $now);
+        $req = $requests->createCorrection($b, ['date' => $d, 'check_in' => '09:40', 'check_out' => '17:05', 'reason' => 'Phone was broken'], null, null, null, $now);
         $requests->approve($req, $admin);
         $this->assertSame('half_day_absent', $this->record($b, $d)['status']);
         $c = $this->enrolledEmployee('Left At Four');
-        $req = $requests->createCorrection($c, ['date' => $d, 'check_in' => '09:00', 'check_out' => '16:00', 'reason' => 'Phone was broken'], null, null, $now);
+        $req = $requests->createCorrection($c, ['date' => $d, 'check_in' => '09:00', 'check_out' => '16:00', 'reason' => 'Phone was broken'], null, null, null, $now);
         $requests->approve($req, $admin);
         $this->assertSame('half_day_absent', $this->record($c, $d)['status']);
         $this->assertStringContainsString('Left early at 04:00 PM', $this->record($c, $d)['remarks']);
@@ -418,7 +418,7 @@ final class SelfServiceTest extends DatabaseTestCase
         // rejected: unchanged
         $e2 = $this->enrolledEmployee('Rejected Fix');
         $this->punch($e2, "$d 09:00:00");
-        $req = $requests->createCorrection($e2, ['date' => $d, 'check_out' => '17:30', 'reason' => 'x'], null, null, $now);
+        $req = $requests->createCorrection($e2, ['date' => $d, 'check_out' => '17:30', 'reason' => 'x'], null, null, null, $now);
         $requests->reject($req, $admin, 'You left at 3 PM');
         $this->assertNull($this->record($e2, $d)['check_out']);
 
@@ -426,7 +426,7 @@ final class SelfServiceTest extends DatabaseTestCase
         foreach ([['date' => '2026-09-20', 'check_out' => '17:00'], ['date' => '2026-09-30', 'check_out' => '17:00'],
                   ['date' => $d, 'check_in' => '10:00', 'check_out' => '09:00'], ['date' => '2026-09-25', 'check_out' => '17:00']] as $bad) {
             try {
-                $requests->createCorrection($this->enrolledEmployee('Bad ' . uniqid()), $bad + ['reason' => 'x'], null, null, $now);
+                $requests->createCorrection($this->enrolledEmployee('Bad ' . uniqid()), $bad + ['reason' => 'x'], null, null, null, $now);
                 $this->fail('must be refused: ' . json_encode($bad));
             } catch (\App\Core\ValidationException) {
             }

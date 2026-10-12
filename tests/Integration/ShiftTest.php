@@ -68,7 +68,7 @@ final class ShiftTest extends DatabaseTestCase
         // in 05:16 PM, out 04:58 AM (next day) must be accepted for an overnight shift
         $reqId = $requests->createCorrection($id, [
             'date' => '2026-09-28', 'check_in' => '17:16', 'check_out' => '04:58', 'reason' => 'tracker disconnected, 3 AM auto-logout',
-        ], null, '127.0.0.1', $now);
+        ], null, '127.0.0.1', null, $now);
         $row = $this->db->fetch('SELECT * FROM leave_requests WHERE id = :id', ['id' => $reqId]);
         $this->assertSame('17:16:00', $row['corr_check_in']);
         $this->assertSame('04:58:00', $row['corr_check_out']);
@@ -92,7 +92,7 @@ final class ShiftTest extends DatabaseTestCase
         $this->expectException(\App\Core\ValidationException::class);
         $requests->createCorrection($id, [
             'date' => '2026-09-28', 'check_in' => '09:10', 'check_out' => '04:58', 'reason' => 'typo',
-        ], null, '127.0.0.1', new DateTimeImmutable('2026-09-29 10:00:00'));
+        ], null, '127.0.0.1', null, new DateTimeImmutable('2026-09-29 10:00:00'));
     }
 
     public function testNightWorkerTrackedHoursDecideTheDay(): void

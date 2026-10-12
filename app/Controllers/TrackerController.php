@@ -31,6 +31,11 @@ final class TrackerController extends Controller
         $rows = $tracker->overview($date);
         foreach ($rows as &$row) {
             $row['agent'] = $agents->activeFor((int) $row['id']);
+            $row['last_shot'] = $this->db()->fetchValue(
+                "SELECT id FROM time_screenshots WHERE employee_id = :e AND work_date = :d AND deleted_at IS NULL
+                   AND (file_path IS NOT NULL OR (object_key IS NOT NULL AND confirmed_at IS NOT NULL)) ORDER BY taken_at DESC LIMIT 1",
+                ['e' => (int) $row['id'], 'd' => $date]
+            );
         }
         unset($row);
         return $this->view('tracker/index', [
