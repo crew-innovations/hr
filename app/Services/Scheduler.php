@@ -48,6 +48,10 @@ class Scheduler
                 $db->query('DELETE FROM login_attempts WHERE attempted_at < :d', ['d' => date('Y-m-d H:i:s', strtotime('-7 days'))]);
                 $db->query('DELETE FROM rate_limits WHERE window_start < :d', ['d' => date('Y-m-d H:i:s', strtotime('-1 day'))]);
                 $db->query("DELETE FROM email_logs WHERE status IN ('sent', 'failed') AND created_at < :d", ['d' => date('Y-m-d H:i:s', strtotime('-30 days'))]);
+                $auditKeep = App::settings()->int('audit_log_keep_days', 30);
+                if ($auditKeep > 0) {
+                    $db->query('DELETE FROM audit_logs WHERE created_at < :d', ['d' => date('Y-m-d H:i:s', strtotime("-$auditKeep days"))]);
+                }
                 $this->warnLowDisk();
                 return "$log sign-in log entr(ies), $notes notification(s) deleted";
             }],

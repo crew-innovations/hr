@@ -2,9 +2,12 @@
 <?php if (!empty($docRequests)): ?>
 <div class="card doc-requests" id="doc-requests">
     <div class="card-body">
+        <?php $docDays = max(1, (int) setting('document_request_days', 7)); ?>
         <div class="strong mb-1"><?= icon('alert', 'icon icon-sm') ?> HR asks you for <?= count($docRequests) === 1 ? 'a document' : count($docRequests) . ' documents' ?></div>
-        <?php foreach ($docRequests as $q): ?>
-            <div class="doc-request"><b><?= e($docTypes[$q['doc_type']] ?? $q['doc_type']) ?></b><?= $q['replace_document_id'] ? ' — please upload it again' : '' ?><?php if ($q['note']): ?><div class="small">"<?= e($q['note']) ?>"</div><?php endif; ?>
+        <?php foreach ($docRequests as $q): $due = strtotime((string) ($q['created_at'] ?? 'now')) + $docDays * 86400; $over = $due < strtotime('today'); ?>
+            <div class="doc-request"><b><?= e($docTypes[$q['doc_type']] ?? $q['doc_type']) ?></b><?= $q['replace_document_id'] ? ' — please upload it again' : '' ?>
+                <div class="small" style="color:var(--<?= $over ? 'red' : 'amber' ?>)"><?= $over ? 'Overdue — was due ' . e(date('D, d M', $due)) : 'Please upload by ' . e(date('D, d M', $due)) ?></div>
+                <?php if ($q['note']): ?><div class="small">"<?= e($q['note']) ?>"</div><?php endif; ?>
                 <a class="btn btn-sm btn-primary mt-1" href="<?= e(url('/portal/profile', ['doc' => $q['doc_type']])) ?>#add-document"><?= icon('upload', 'icon icon-sm') ?> Upload now</a></div>
         <?php endforeach; ?>
     </div>

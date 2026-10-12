@@ -482,6 +482,13 @@ class WebAttendanceService
         $date = $now->format('Y-m-d');
         $time = $now->format('H:i:s');
         $userId = App::auth()->id();
+        $coords = is_array($location) && is_numeric($location['lat'] ?? null) && is_numeric($location['lng'] ?? null)
+            ? round((float) $location['lat'], 6) . ',' . round((float) $location['lng'], 6) : null;
+        $auditPunch = function (string $t, int $recordId) use ($employee, $now, $coords, $ip, $userId): void {
+            App::audit()->log('attendance.sign_' . $t, 'attendance', $recordId,
+                $employee['full_name'] . ' signed ' . ($t === 'in' ? 'in' : 'out') . ' at ' . $now->format('h:i A') . ($coords !== null ? ' · location ' . $coords : ' · no location'),
+                null, array_filter(['ip' => $ip, 'location' => $coords, 'map' => $coords !== null ? 'https://www.google.com/maps?q=' . $coords : null]), $userId);
+        };
 
         if ($type === 'out') {
             $record = $ctx['record'];
@@ -505,6 +512,7 @@ class WebAttendanceService
             }
             $saved = $attendance->mark($employeeId, $date, $status, $leaveTypeId, $extra, $record['source'], $userId);
             $this->logPunch($employeeId, 'out', $now, $ip, $userAgent, $selfiePath, $distance, 'accepted', $early ? 'Left early without approval' : null, (int) $saved['id']);
+            $auditPunch('out', (int) $saved['id']);
             if ($early) {
                 $mins = intdiv($allowedFrom->getTimestamp() - $now->getTimestamp(), 60);
                 App::get(NotifyService::class)->toPermission('attendance.edit', $employee['full_name'] . ' left ' . $mins . ' min early without approval',
@@ -521,6 +529,7 @@ class WebAttendanceService
             'check_in' => $time, 'late_minutes' => $lateMinutes, 'remarks' => $remarks,
         ], 'web', $userId);
         $this->logPunch($employeeId, 'in', $now, $ip, $userAgent, $selfiePath, $distance, 'accepted', null, (int) $saved['id']);
+        $auditPunch('in', (int) $saved['id']);
         if ($status === AttendanceStatus::HALF_DAY_ABSENT || str_contains((string) $remarks, 'Late arrival (notified)')) {
             $slack = App::get(SlackService::class);
             if ($this->settings()->bool('slack_late_alerts')) {

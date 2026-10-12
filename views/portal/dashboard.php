@@ -1,5 +1,10 @@
-<?php if (!empty($docRequests)): ?>
-<a class="alert alert-warning" style="display:flex;text-decoration:none" href="<?= e(url('/portal/profile')) ?>#doc-requests"><?= icon('alert') ?><div><b>HR asks you for a document.</b> Tap to upload it.</div></a>
+<?php if (!empty($docRequests)):
+    $docDays = max(1, (int) setting('document_request_days', 7));
+    $docCreated = min(array_map(fn ($q) => strtotime((string) ($q['created_at'] ?? 'now')), $docRequests));
+    $docDue = $docCreated + $docDays * 86400;
+    $docOverdue = $docDue < strtotime('today');
+?>
+<a class="alert alert-<?= $docOverdue ? 'error' : 'warning' ?>" style="display:flex;text-decoration:none" href="<?= e(url('/portal/profile')) ?>#doc-requests"><?= icon('alert') ?><div><b>HR asks you for <?= count($docRequests) === 1 ? 'a document' : count($docRequests) . ' documents' ?>.</b> <?= $docOverdue ? 'This is <b>overdue</b> (was due ' . e(date('D, d M', $docDue)) . ') — please upload now.' : 'Please upload by <b>' . e(date('D, d M', $docDue)) . '</b>.' ?> Tap to upload.</div></a>
 <?php endif; ?>
 <?php
 $profileTodo = in_array($employee['profile_status'], ['pending', 'changes_requested'], true);

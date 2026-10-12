@@ -110,6 +110,14 @@ class LeaveRequestService
         if ($overlap) {
             throw ValidationException::withMessage('start_date', 'You already have a leave request for these dates.');
         }
+        $rejected = App::db()->fetchValue(
+            "SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'leave' AND status = 'rejected'
+             AND start_date <= :end AND end_date >= :start LIMIT 1",
+            ['e' => $employeeId, 'start' => $start, 'end' => $end]
+        );
+        if ($rejected) {
+            throw ValidationException::withMessage('start_date', 'HR already rejected a leave request for these dates. You cannot request again — please talk to HR.');
+        }
         $halves = count($dates) * ($data['day_part'] === 'half' ? 1 : 2);
         $id = App::db()->insert('leave_requests', [
             'employee_id' => $employeeId, 'kind' => 'leave', 'leave_type_id' => $type['id'],
@@ -281,8 +289,12 @@ class LeaveRequestService
                 throw ValidationException::withMessage('check_out', 'That time has not come yet.');
             }
         }
-        if (App::db()->fetchValue("SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'correction' AND start_date = :d AND status = 'pending'", ['e' => $employeeId, 'd' => $data['date']])) {
+        $existing = App::db()->fetch("SELECT status FROM leave_requests WHERE employee_id = :e AND kind = 'correction' AND start_date = :d AND status IN ('pending','rejected') ORDER BY id DESC LIMIT 1", ['e' => $employeeId, 'd' => $data['date']]);
+        if ($existing && $existing['status'] === 'pending') {
             throw ValidationException::withMessage('date', 'You already asked HR to fix this day. Wait for the answer or cancel it first.');
+        }
+        if ($existing && $existing['status'] === 'rejected') {
+            throw ValidationException::withMessage('date', 'HR already rejected a fix request for this day. You cannot request again — please talk to HR.');
         }
         $id = App::db()->insert('leave_requests', [
             'employee_id' => $employeeId, 'kind' => 'correction', 'start_date' => $data['date'], 'end_date' => $data['date'],
