@@ -27,7 +27,7 @@ final class TrackerController extends Controller
         $tracker = App::get(TimeTrackerService::class);
         $agents = App::get(AgentTokenService::class);
         $employeeId = (int) $request->query('employee_id', 0);
-        $employee = $employeeId ? $this->db()->fetch("SELECT id, full_name, employee_code, designation FROM employees WHERE id = :id AND attendance_provider = 'remote'", ['id' => $employeeId]) : null;
+        $employee = $employeeId ? $this->db()->fetch("SELECT id, full_name, employee_code, designation FROM employees WHERE id = :id AND deleted_at IS NULL", ['id' => $employeeId]) : null;
         $rows = $tracker->overview($date);
         foreach ($rows as &$row) {
             $row['agent'] = $agents->activeFor((int) $row['id']);
@@ -73,7 +73,7 @@ final class TrackerController extends Controller
     public function issueToken(Request $request): Response
     {
         $employeeId = (int) $request->input('employee_id');
-        $employee = $this->findOrFail("SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL AND attendance_provider = 'remote'", ['id' => $employeeId]);
+        $employee = $this->findOrFail("SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL AND status = 'active'", ['id' => $employeeId]);
         $result = App::get(AgentTokenService::class)->issue((int) $employee['id'], (string) $request->input('label', ''), $this->userId());
         Session::put('tracker_new_token', ['employee' => $employee['full_name'], 'employee_id' => (int) $employee['id'], 'token' => $result['token']]);
         return $this->redirect('/tracker?employee_id=' . $employee['id'], 'Tracker token created for ' . $employee['full_name'] . '. Copy it now — it is shown only once.');
