@@ -66,7 +66,7 @@ $select = function (string $name, string $label, array $options, bool $blank = f
             <?= $field('joining_date', 'Joining date *', 'date', ['required' => 'required']) ?>
             <?= $select('department_id', 'Department', array_column($departments, 'name', 'id'), true) ?>
             <?= $field('designation', 'Designation') ?>
-            <?= $select('employment_type', 'Employment type', ['full_time' => 'Full time', 'part_time' => 'Part time', 'contract' => 'Contract', 'intern' => 'Intern', 'probation' => 'Probation']) ?>
+            <?= $select('employment_type', 'Employment type', ['full_time' => 'Full time', 'part_time' => 'Part time', 'contract' => 'Contract', 'intern' => 'Paid intern', 'intern_unpaid' => 'Unpaid intern', 'probation' => 'Probation']) ?>
             <?= $select('status', 'Status', ['active' => 'Active', 'inactive' => 'Inactive', 'resigned' => 'Resigned', 'terminated' => 'Terminated']) ?>
             <?= $field('exit_date', 'Exit date (if left)', 'date') ?>
         </div>

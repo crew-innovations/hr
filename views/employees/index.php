@@ -33,7 +33,7 @@
             </select></div>
         <div class="f"><label for="employment_type">Type</label>
             <select id="employment_type" name="employment_type" data-autosubmit><option value="">All types</option>
-                <?php foreach (['full_time', 'part_time', 'contract', 'intern', 'probation'] as $t): ?><option value="<?= $t ?>"<?= selected($t, $filters['employment_type']) ?>><?= e(human_label($t)) ?></option><?php endforeach; ?>
+                <?php foreach (['full_time', 'part_time', 'contract', 'intern', 'intern_unpaid', 'probation'] as $t): ?><option value="<?= $t ?>"<?= selected($t, $filters['employment_type']) ?>><?= e(human_label($t)) ?></option><?php endforeach; ?>
             </select></div>
         <div><button class="btn" type="submit"><?= icon('search', 'icon icon-sm') ?> Search</button> <?php if ($query): ?><a class="btn btn-ghost" href="<?= e(url('/employees')) ?>">Reset</a><?php endif; ?></div>
     </form>

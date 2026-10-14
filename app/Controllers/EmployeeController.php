@@ -32,7 +32,7 @@ final class EmployeeController extends Controller
             'search' => mb_substr((string) $request->query('search', ''), 0, 100),
             'department_id' => ctype_digit((string) $request->query('department_id', '')) ? (int) $request->query('department_id') : null,
             'status' => in_array($request->query('status'), ['active', 'inactive', 'resigned', 'terminated'], true) ? $request->query('status') : null,
-            'employment_type' => in_array($request->query('employment_type'), ['full_time', 'part_time', 'contract', 'intern', 'probation'], true) ? $request->query('employment_type') : null,
+            'employment_type' => in_array($request->query('employment_type'), ['full_time', 'part_time', 'contract', 'intern', 'intern_unpaid', 'probation'], true) ? $request->query('employment_type') : null,
         ];
     }
 

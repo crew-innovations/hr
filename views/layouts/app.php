@@ -57,7 +57,8 @@ if ($portal) {
         ['url' => '/portal', 'icon' => 'home', 'label' => 'My Dashboard', 'can' => 'portal.access', 'exact' => true],
         ['url' => '/portal/attendance', 'icon' => 'calendar-check', 'label' => 'My Attendance', 'can' => 'portal.access'],
         ['url' => '/portal/leave', 'icon' => 'leave', 'label' => 'My Leave', 'can' => 'portal.access'],
-        ['url' => '/portal/payslips', 'icon' => 'file', 'label' => 'My Payslips', 'can' => 'portal.access'],
+        is_unpaid_intern((int) $user['employee_id']) ? ['url' => '/portal/payslips', 'icon' => 'briefcase', 'label' => 'My Internship', 'can' => 'portal.access']
+            : ['url' => '/portal/payslips', 'icon' => 'file', 'label' => 'My Payslips', 'can' => 'portal.access'],
         ['url' => '/portal/advances', 'icon' => 'coins', 'label' => 'My Advances', 'can' => 'portal.access'],
     ], App\Core\App::get(App\Services\AllowanceService::class)->hasAllowances((int) $user['employee_id']) ? [
         ['url' => '/portal/allowances', 'icon' => 'receipt', 'label' => 'My Allowances', 'can' => 'portal.access'],

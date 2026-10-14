@@ -255,6 +255,9 @@ final class PortalController extends Controller
     // ------------------------------------------------------------------ payslips & advances
     public function payslips(Request $request): Response
     {
+        if (is_unpaid_intern($this->employeeId())) {
+            return $this->page('portal/internship', ['title' => 'My Internship', 'employee' => $this->employee()]);
+        }
         return $this->page('portal/payslips', ['title' => 'Payslips', 'items' => $this->finalizedItems($this->employeeId()),
             'hasAllowances' => App::get(AllowanceService::class)->hasAllowances($this->employeeId()),
             'advances' => App::get(AdvanceService::class)->list(['employee_id' => $this->employeeId()])]);
@@ -263,6 +266,9 @@ final class PortalController extends Controller
     public function download(Request $request, string $id): Response
     {
         $service = App::get(PayslipService::class);
+        if (is_unpaid_intern($this->employeeId())) {
+            throw new HttpException(404);
+        }
         $item = $service->item($this->intParam($id));
         // Never let an employee access another employee's payslip.
         if ((int) $item['employee_id'] !== $this->employeeId() || !$service->isFinal($item)) {

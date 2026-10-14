@@ -177,6 +177,18 @@ if (!function_exists('base_path')) {
 
     function human_label(string $value): string
     {
-        return ucwords(str_replace('_', ' ', $value));
+        return ['intern' => 'Paid Intern', 'intern_unpaid' => 'Unpaid Intern'][$value] ?? ucwords(str_replace('_', ' ', $value));
+    }
+}
+
+if (!function_exists('is_unpaid_intern')) {
+    /** Unpaid interns have no salary slips; the portal shows "My Internship" instead. */
+    function is_unpaid_intern(?int $employeeId): bool
+    {
+        static $cache = [];
+        if (!$employeeId) {
+            return false;
+        }
+        return $cache[$employeeId] ??= \App\Core\App::db()->fetchValue('SELECT employment_type FROM employees WHERE id = :id', ['id' => $employeeId]) === 'intern_unpaid';
     }
 }

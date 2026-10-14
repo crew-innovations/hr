@@ -91,9 +91,9 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
         <?php if (!$shots): ?><p class="muted">No screenshots for this day.</p><?php endif; ?>
         <div class="shot-grid shot-grid-lg">
             <?php foreach ($shots as $s): ?>
-                <?php $hasImg = $s['deleted_at'] === null && ($s['file_path'] || (($s['storage'] ?? 'server') === 's3' && !empty($s['object_key']) && $s['confirmed_at'] !== null)); ?>
+                <?php $hasImg = $s['deleted_at'] === null && ($s['file_path'] || (in_array($s['storage'] ?? 'server', ['s3', 'gdrive'], true) && !empty($s['object_key']) && $s['confirmed_at'] !== null)); ?>
                 <figure class="shot<?= $s['activity'] !== 'active' ? ' shot-idle' : '' ?>">
-                    <?php if ($hasImg): ?><a href="<?= e(url('/tracker/shots/' . $s['id'])) ?>" target="_blank" rel="noopener"><img loading="lazy" src="<?= e(url('/tracker/shots/' . $s['id'])) ?>" alt=""></a>
+                    <?php if ($hasImg): ?><a href="<?= e(url('/tracker/shots/' . $s['id'])) ?>" data-shot-preview><img loading="lazy" decoding="async" src="<?= e(url('/tracker/shots/' . $s['id'])) ?>" alt=""></a>
                     <?php else: ?><div class="shot-gone">Deleted after <?= (int) $keepHours ?> h</div><?php endif; ?>
                     <figcaption><?= e(date('h:i A', strtotime($s['taken_at']))) ?><?= $s['activity'] !== 'active' ? ' · <b>' . e($s['activity']) . '</b>' : '' ?></figcaption>
                 </figure>
@@ -102,3 +102,10 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
     </div>
 </div>
 <?php endif; ?>
+<dialog id="shot-viewer" style="max-width:96vw;max-height:96vh;padding:0;border:0;border-radius:8px;background:#111">
+    <img alt="" style="display:block;max-width:94vw;max-height:86vh;margin:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px;color:#fff">
+        <button class="btn btn-sm" type="button" data-step="-1">&larr; Previous</button><span class="small" data-cap></span>
+        <span><button class="btn btn-sm" type="button" data-step="1">Next &rarr;</button> <button class="btn btn-sm" type="button" data-close>Close</button></span>
+    </div>
+</dialog>

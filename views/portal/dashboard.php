@@ -37,8 +37,12 @@ $advanceTotal = App\Support\Money::fromMinor(array_sum(array_map(fn ($a) => App\
 <div class="tiles">
     <a class="tile" href="<?= e(url('/portal/leave')) ?>"><div class="t-label">Paid leave left</div><div class="t-value"><?= e(days($leave['remaining'])) ?></div><div class="t-sub">of <?= e(days($leave['available'])) ?> this month</div></a>
     <a class="tile" href="<?= e(url('/portal/attendance')) ?>"><div class="t-label">Absence &amp; Unpaid Leave</div><div class="t-value"><?= e(days($absenceDays)) ?></div><div class="t-sub">this month</div></a>
+<?php if (is_unpaid_intern((int) ($employee['id'] ?? 0))): ?>
+    <a class="tile" href="<?= e(url('/portal/payslips')) ?>"><div class="t-label">Internship</div><div class="t-value" style="font-size:18px">Unpaid</div><div class="t-sub">since <?= e(format_date($employee['joining_date'])) ?></div></a>
+<?php else: ?>
     <a class="tile" href="<?= e(url('/portal/payslips')) ?>"><div class="t-label">Last payslip</div><div class="t-value" style="font-size:18px"><?= $payslips ? e(money($payslips[0]['net_salary'])) : '—' ?></div><div class="t-sub"><?= $payslips ? e(period_label($payslips[0]['period'])) : 'None yet' ?></div></a>
     <a class="tile" href="<?= e(url('/portal/payslips#advances')) ?>"><div class="t-label">Advance balance</div><div class="t-value" style="font-size:18px"><?= e(money($advanceTotal)) ?></div><div class="t-sub"><?= count($advances) ?> active</div></a>
+<?php endif; ?>
 </div>
 
 <h2 class="section">Quick actions</h2>
@@ -46,7 +50,8 @@ $advanceTotal = App\Support\Money::fromMinor(array_sum(array_map(fn ($a) => App\
     <a class="list-item" href="<?= e(url('/portal/leave?tab=apply')) ?>"><span class="stat-icon tone-blue"><?= icon('leave') ?></span><span class="li-main"><span class="li-title">Request leave</span><span class="li-sub">Casual leave 12 h in advance · sick leave any time</span></span><?= icon('chevron-right', 'icon icon-sm') ?></a>
     <a class="list-item" href="<?= e(url('/portal/leave?tab=late')) ?>"><span class="stat-icon tone-amber"><?= icon('clock') ?></span><span class="li-main"><span class="li-title">I'll be late</span><span class="li-sub">Tell HR before the office starts</span></span><?= icon('chevron-right', 'icon icon-sm') ?></a>
     <?php if ($hasAllowances): ?><a class="list-item" href="<?= e(url('/portal/allowances')) ?>"><span class="stat-icon tone-purple"><?= icon('receipt') ?></span><span class="li-main"><span class="li-title">Allowances</span><span class="li-sub">Submit health / travel receipts</span></span><?= icon('chevron-right', 'icon icon-sm') ?></a><?php endif; ?>
-    <a class="list-item" href="<?= e(url('/portal/payslips')) ?>"><span class="stat-icon tone-green"><?= icon('file') ?></span><span class="li-main"><span class="li-title">Payslips</span><span class="li-sub">Download your salary slips</span></span><?= icon('chevron-right', 'icon icon-sm') ?></a>
+    <?php if (is_unpaid_intern((int) ($employee['id'] ?? 0))): ?><a class="list-item" href="<?= e(url('/portal/payslips')) ?>"><span class="stat-icon tone-green"><?= icon('briefcase') ?></span><span class="li-main"><span class="li-title">My Internship</span><span class="li-sub">Your internship details</span></span><?= icon('chevron-right', 'icon icon-sm') ?></a>
+    <?php else: ?><a class="list-item" href="<?= e(url('/portal/payslips')) ?>"><span class="stat-icon tone-green"><?= icon('file') ?></span><span class="li-main"><span class="li-title">Payslips</span><span class="li-sub">Download your salary slips</span></span><?= icon('chevron-right', 'icon icon-sm') ?></a><?php endif; ?>
     <button class="list-item" type="button" data-install-app hidden style="width:100%;border:0;background:none;text-align:left;font:inherit;cursor:pointer"><span class="stat-icon tone-purple"><?= icon('download') ?></span><span class="li-main"><span class="li-title">Install the app</span><span class="li-sub">Add Crew HR to your home screen</span></span></button>
 </div>
 

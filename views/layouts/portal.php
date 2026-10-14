@@ -6,7 +6,7 @@ $tabs = [
     ['/portal', 'home', 'Home', true],
     ['/portal/attendance', 'fingerprint', 'Attendance', false],
     ['/portal/leave', 'leave', 'Leave', false],
-    ['/portal/payslips', 'file', 'Payslips', false],
+    is_unpaid_intern(App\Core\App::auth()->employeeId()) ? ['/portal/payslips', 'briefcase', 'Internship', false] : ['/portal/payslips', 'file', 'Payslips', false],
     ['/portal/profile', 'user', 'Profile', false],
 ];
 $notify = App\Core\App::get(App\Services\NotifyService::class);

@@ -35,7 +35,7 @@ class EmployeeService
         'exit_date' => 'nullable|date',
         'department_id' => 'nullable|int',
         'designation' => 'nullable|max:150',
-        'employment_type' => 'required|in:full_time,part_time,contract,intern,probation',
+        'employment_type' => 'required|in:full_time,part_time,contract,intern,intern_unpaid,probation',
         'status' => 'required|in:active,inactive,resigned,terminated',
         'payment_method' => 'required|in:bank_transfer,cash,other',
         'bank_name' => 'nullable|max:150',

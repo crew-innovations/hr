@@ -512,3 +512,33 @@ document.addEventListener('click', (e) => {
     input.value = p.slice(0, 4) + '-' + p.slice(4);
     input.dispatchEvent(new Event('input', { bubbles: true }));
 });
+
+// Tracker: preview screenshots in a viewer (prev / next), nothing is saved; broken images show a note
+(function () {
+    const dlg = document.getElementById('shot-viewer');
+    document.querySelectorAll('a[data-shot-preview] img').forEach((im) => {
+        const gone = () => { const d = document.createElement('div'); d.className = 'shot-gone'; d.textContent = 'Preview not available'; im.parentNode.replaceWith(d); };
+        if (im.complete && im.naturalWidth === 0) gone(); else im.addEventListener('error', gone);
+    });
+    if (!dlg || !dlg.showModal) return;
+    const img = dlg.querySelector('img'); const cap = dlg.querySelector('[data-cap]'); let i = 0;
+    const links = () => Array.from(document.querySelectorAll('a[data-shot-preview]'));
+    const show = (n) => {
+        const l = links(); if (!l.length) { dlg.close(); return; }
+        i = (n + l.length) % l.length; img.src = l[i].href;
+        const f = l[i].closest('figure');
+        cap.textContent = (i + 1) + ' / ' + l.length + (f ? ' · ' + f.querySelector('figcaption').textContent : '');
+    };
+    document.addEventListener('click', (ev) => {
+        const a = ev.target.closest('a[data-shot-preview]');
+        if (!a) return;
+        ev.preventDefault(); show(links().indexOf(a)); dlg.showModal();
+    });
+    dlg.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-step]');
+        if (b) show(i + Number(b.dataset.step));
+        if (ev.target.closest('[data-close]') || ev.target === dlg) dlg.close();
+    });
+    document.addEventListener('keydown', (ev) => { if (dlg.open && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) show(i + (ev.key === 'ArrowRight' ? 1 : -1)); });
+    dlg.addEventListener('close', () => img.removeAttribute('src'));
+})();

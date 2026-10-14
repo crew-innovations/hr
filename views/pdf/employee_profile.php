@@ -8,7 +8,7 @@
 $v = static fn ($x) => ($x === null || $x === '') ? '—' : e((string) $x);
 $date = static fn ($d) => $d ? e(format_date($d)) : '—';
 $mask = static fn (?string $n) => $n ? str_repeat('•', max(0, strlen($n) - 4)) . substr($n, -4) : '—';
-$types = ['full_time' => 'Full time', 'part_time' => 'Part time', 'contract' => 'Contract', 'intern' => 'Intern', 'probation' => 'Probation'];
+$types = ['full_time' => 'Full time', 'part_time' => 'Part time', 'contract' => 'Contract', 'intern' => 'Paid intern', 'intern_unpaid' => 'Unpaid intern', 'probation' => 'Probation'];
 $statusColors = ['active' => '#12805c', 'inactive' => '#6b7385', 'resigned' => '#b7791f', 'terminated' => '#c0362c'];
 $years = $e['joining_date'] ? (new DateTimeImmutable($e['joining_date']))->diff(new DateTimeImmutable('today')) : null;
 $att = [
