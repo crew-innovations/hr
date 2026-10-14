@@ -49,7 +49,27 @@ final class TrackerApiController extends Controller
         } catch (\App\Exceptions\BusinessRuleException $e) {
             return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
         }
+        // old desktop apps can't update themselves: tell the worker to get the new one
+        $latest = TimeTrackerService::latestAgentVersion();
+        $mine = (string) ($request->header('X-Agent-Version') ?? '0');
+        if ($latest !== null && version_compare($mine, $latest, '<') && version_compare($mine, '1.1.0', '<')) {
+            $r['message'] = ($r['message'] ?? '') . ' NEW VERSION of Crew Tracker available - download it from your HR portal (Attendance page) and open it once; it updates itself after that.';
+        }
         return $this->json(['ok' => true] + $r);
+    }
+
+    /** The latest agent script; the desktop app downloads it to update itself (token stays saved). */
+    public function appScript(Request $request): Response
+    {
+        $path = base_path('resources/tracker-agent/crew_tracker.py');
+        if (!is_file($path)) {
+            return $this->json(['ok' => false], 404);
+        }
+        return new Response((string) file_get_contents($path), 200, [
+            'Content-Type' => 'text/plain; charset=utf-8',
+            'Cache-Control' => 'no-store',
+            'X-Agent-Latest' => (string) TimeTrackerService::latestAgentVersion(),
+        ]);
     }
 
     public function beat(Request $request): Response

@@ -34,9 +34,70 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.0.0"
-CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.ini")
+APP_VERSION = "1.1.0"
 IS_WINDOWS = sys.platform.startswith("win")
+# Settings + updates live in a fixed per-user folder, so the token survives
+# app updates and the single-file .exe (whose own folder is temporary).
+DATA_DIR = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "CrewTracker")
+CONFIG_FILE = os.path.join(DATA_DIR, "config.ini")
+UPDATE_FILE = os.path.join(DATA_DIR, "crew_tracker.py")
+LEGACY_CONFIGS = [os.path.join(os.path.dirname(os.path.abspath(p)), "config.ini")
+                  for p in (__file__, sys.executable if getattr(sys, "frozen", False) else __file__)]
+
+
+def _version_tuple(v):
+    try:
+        return tuple(int(x) for x in str(v).split("."))
+    except ValueError:
+        return (0,)
+
+
+def _file_version(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh.read(8192).splitlines():
+                if line.startswith("APP_VERSION = "):
+                    return line.split('"')[1]
+    except (OSError, IndexError):
+        pass
+    return "0"
+
+
+def _run_newer_copy():
+    """If a newer downloaded copy exists, run it instead of this one (self-update)."""
+    if os.path.abspath(__file__) == os.path.abspath(UPDATE_FILE):
+        return False
+    if _version_tuple(_file_version(UPDATE_FILE)) <= _version_tuple(APP_VERSION):
+        return False
+    import runpy
+    runpy.run_path(UPDATE_FILE, run_name="__main__")
+    return True
+
+
+def download_update(server, token, latest):
+    """Fetch the newer app from the HR server into DATA_DIR. Returns True when ready."""
+    if not latest or _version_tuple(latest) <= _version_tuple(APP_VERSION):
+        return False
+    if _version_tuple(_file_version(UPDATE_FILE)) >= _version_tuple(latest):
+        return True
+    r = requests.get(server + "/api/tracker/app-script", timeout=30,
+                     headers={"Authorization": "Bearer " + token, "X-Agent-Platform": PLATFORM,
+                              "X-Agent-Version": APP_VERSION})
+    if r.status_code != 200 or 'APP_VERSION = "' not in r.text:
+        return False
+    compile(r.text, UPDATE_FILE, "exec")  # never install a broken file
+    os.makedirs(DATA_DIR, exist_ok=True)
+    tmp = UPDATE_FILE + ".new"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(r.text)
+    os.replace(tmp, UPDATE_FILE)
+    return True
+
+
+def restart_app():
+    import subprocess
+    args = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(sys.argv[0])]
+    subprocess.Popen(args + [a for a in sys.argv[1:]], close_fds=True)
 PLATFORM = "windows" if IS_WINDOWS else ("macos" if sys.platform == "darwin" else "linux")
 
 
@@ -96,8 +157,18 @@ class Config:
 
     def load(self):
         cp = configparser.ConfigParser()
-        if os.path.isfile(CONFIG_FILE):
-            cp.read(CONFIG_FILE)
+        for path in [CONFIG_FILE] + LEGACY_CONFIGS:  # older versions kept it next to the app
+            if os.path.isfile(path):
+                cp.read(path)
+                if path != CONFIG_FILE:  # move it to the permanent place
+                    try:
+                        os.makedirs(DATA_DIR, exist_ok=True)
+                        with open(CONFIG_FILE, "w") as fh:
+                            cp.write(fh)
+                    except OSError:
+                        pass
+                break
+        if cp.has_section("crew"):
             self.server = cp.get("crew", "server", fallback="").strip().rstrip("/")
             self.token = cp.get("crew", "token", fallback="").strip()
         # environment overrides (useful for silent deployment)
@@ -107,6 +178,7 @@ class Config:
     def save(self):
         cp = configparser.ConfigParser()
         cp["crew"] = {"server": self.server, "token": self.token}
+        os.makedirs(DATA_DIR, exist_ok=True)
         with open(CONFIG_FILE, "w") as fh:
             cp.write(fh)
 
@@ -261,6 +333,10 @@ class Tracker:
             today = body.get("today", {})
             secs = int(today.get("active_seconds", 0))
             worked = "%dh %02dm" % (secs // 3600, (secs % 3600) // 60)
+
+            # HR asked for a screenshot right now
+            if body.get("shoot_now"):
+                self._shot()
 
             # idle / locked warning (only when the state changes, so it doesn't nag every minute)
             if state != self._last_state:
@@ -437,6 +513,18 @@ def run_gui():
     stop_btn.config(command=on_stop)
     root.protocol("WM_DELETE_WINDOW", on_close)
 
+    def apply_update():
+        if tracker.running():
+            return  # never interrupt tracking; it updates next time it's idle
+        set_status("Updating Crew Tracker... it will reopen in a moment.")
+        root.update()
+        try:
+            restart_app()
+        except Exception:
+            set_status("Update downloaded - close and reopen Crew Tracker to use it.")
+            return
+        root.destroy()
+
     # Reminder when the app is open but tracking is OFF during the employee's shift
     # (e.g. they forgot to press Start, or it was stopped). Checked every 2 minutes.
     def check_off():
@@ -447,6 +535,13 @@ def run_gui():
                                      headers={"Authorization": "Bearer " + cfg.token,
                                               "X-Agent-Platform": PLATFORM, "X-Agent-Version": APP_VERSION}, timeout=15)
                     data = r.json().get("config", {})
+                    # newer app on the server: update quietly (token stays saved) and reopen
+                    try:
+                        if download_update(cfg.server, cfg.token, data.get("agent_version")):
+                            root.after(0, apply_update)
+                            return
+                    except Exception:
+                        pass
                     if data.get("enabled", True) and data.get("can_track"):
                         root.after(0, alert, "off", "Your tracker is OFF - press Start now so your work and attendance are recorded.")
                 except Exception:
@@ -477,6 +572,8 @@ def run_headless():
 
 
 if __name__ == "__main__":
+    if _run_newer_copy():
+        sys.exit(0)
     if "--headless" in sys.argv:
         run_headless()
     else:

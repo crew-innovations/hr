@@ -186,4 +186,16 @@ final class TrackerAgentApiTest extends DatabaseTestCase
         $this->assertSame(AttendanceStatus::PRESENT, $record['status']);
         $this->assertSame('remote', $record['source']);
     }
+
+    public function testScreenshotNowIsSentOnceOnTheNextBeatAndAppVersionIsReported(): void
+    {
+        $id = $this->remote('Agent Shot');
+        $token = $this->t->start($id, true, '5.6.7.8', 'CrewTracker/1.1', new DateTimeImmutable('2026-09-28 09:00:00'))['token'];
+        $this->assertFalse($this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:01:00'))['shoot_now']);
+        $this->db->update('employees', ['shot_requested_at' => '2026-09-28 09:01:30'], ['id' => $id]);
+        $this->assertTrue($this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:02:00'))['shoot_now']);
+        $this->assertFalse($this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:03:00'))['shoot_now']);
+        $this->assertMatchesRegularExpression('/^\d+\.\d+\.\d+$/', (string) TimeTrackerService::latestAgentVersion());
+        $this->assertSame(TimeTrackerService::latestAgentVersion(), $this->t->agentConfig($id, new DateTimeImmutable('2026-09-28 10:00:00'))['agent_version']);
+    }
 }

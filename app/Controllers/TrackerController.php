@@ -69,6 +69,18 @@ final class TrackerController extends Controller
         return $this->redirect('/tracker');
     }
 
+    /** HR: ask a worker's tracker to take a screenshot right now (picked up on its next heartbeat, ~1 minute). */
+    public function shotNow(Request $request, string $id): Response
+    {
+        $e = $this->findOrFail('SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $this->intParam($id)]);
+        $this->db()->update('employees', ['shot_requested_at' => date('Y-m-d H:i:s')], ['id' => $e['id']]);
+        App::audit()->log('tracker.shot_requested', 'employee', $e['id'], 'Requested an on-demand screenshot of ' . $e['full_name']);
+        $online = App::get(TimeTrackerService::class)->today((int) $e['id'], date('Y-m-d'))['online'];
+        return $this->redirect('/tracker?employee_id=' . $e['id'], $online
+            ? 'Screenshot requested from ' . $e['full_name'] . ' — it appears here within about a minute. Refresh to see it.'
+            : $e['full_name'] . '\'s tracker is offline right now. The screenshot will be taken if they start tracking in the next 10 minutes.');
+    }
+
     /** Issues (or rotates) the desktop-app token for one remote worker. Shown once. */
     public function issueToken(Request $request): Response
     {

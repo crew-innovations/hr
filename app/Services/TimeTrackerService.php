@@ -186,6 +186,13 @@ final class TimeTrackerService
      * now and the cadence to use. Carries no secrets.
      * @return array{enabled:bool,can_track:bool,block:?string,work_date:string,shots_per_hour:int,idle_minutes:int,beat_seconds:int,ends_at:string,break_from:?string,break_to:?string,server_time:string}
      */
+    /** Version of the desktop app shipped with this server (read from the agent script). */
+    public static function latestAgentVersion(): ?string
+    {
+        $src = @file_get_contents(base_path('resources/tracker-agent/crew_tracker.py'), false, null, 0, 4096);
+        return is_string($src) && preg_match('/^APP_VERSION = "([0-9.]+)"/m', $src, $m) ? $m[1] : null;
+    }
+
     public function agentConfig(int $employeeId, ?DateTimeImmutable $now = null): array
     {
         $now ??= new DateTimeImmutable();
@@ -200,6 +207,7 @@ final class TimeTrackerService
             'block' => $block,
             'work_date' => $date,
             'storage' => $this->storageDriver(),
+            'agent_version' => self::latestAgentVersion(),
             'shots_per_hour' => $this->shotsPerHour(),
             'idle_minutes' => $this->idleMinutes(),
             'full_day_minutes' => $this->fullDayMinutes($date, $employee),
@@ -302,7 +310,12 @@ final class TimeTrackerService
             $this->stop($employeeId, $token, 'office_end', $now);
             return ['ok' => true, 'stop' => true, 'reason' => 'Your shift is over — tracking stopped. Have a good evening!', 'today' => $this->today($employeeId, $s['work_date'])];
         }
-        return ['ok' => true, 'stop' => false, 'reason' => null, 'today' => $this->today($employeeId, $s['work_date'])];
+        // HR asked for a screenshot right now (valid for 10 minutes): tell the app once, then clear it
+        $shootNow = (bool) App::db()->query(
+            'UPDATE employees SET shot_requested_at = NULL WHERE id = :id AND shot_requested_at IS NOT NULL AND shot_requested_at > :t',
+            ['id' => $employeeId, 't' => $now->modify('-10 minutes')->format('Y-m-d H:i:s')]
+        )->rowCount();
+        return ['ok' => true, 'stop' => false, 'reason' => null, 'shoot_now' => $shootNow, 'today' => $this->today($employeeId, $s['work_date'])];
     }
 
     public function stop(int $employeeId, string $token, string $reason = 'stopped', ?DateTimeImmutable $now = null): void

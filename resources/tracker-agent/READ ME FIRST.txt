@@ -20,3 +20,7 @@ CREW TRACKER  —  how to start (takes 1 minute)
 That's it. Next day, just open "Start Crew Tracker.bat" again and press Start.
 
 Problems?  Tell HR. More detail is in SETUP.md.
+
+UPDATES: the app now updates itself and remembers your token.
+If it says "NEW VERSION available", download the new app from your
+HR portal (Attendance page), open it once - your token is kept.
