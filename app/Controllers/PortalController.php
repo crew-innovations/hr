@@ -102,6 +102,9 @@ final class PortalController extends Controller
             'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], $period),
             'punches' => App::get(WebAttendanceService::class)->log(['employee_id' => $employee['id']], 6),
             'remoteToday' => App::get(LeaveRequestService::class)->remoteDay((int) $employee['id'], date('Y-m-d')) !== null,
+            'trackerAllowed' => $this->trackerAllowed($employee),
+            'trackerToken' => $this->pullTrackerToken(),
+            'trackerAgent' => App::get(\App\Services\AgentTokenService::class)->activeFor((int) $employee['id']),
         ]);
     }
 
@@ -424,5 +427,46 @@ final class PortalController extends Controller
             'title' => 'Notices',
             'items' => App::get(\App\Services\AnnouncementService::class)->forEmployee($this->employee()),
         ]);
+    }
+
+    // ------------------------------------------------------------------ Crew Tracker self-setup
+    /** Remote workers, or anyone with an approved work-from-home day today or later. */
+    private function trackerAllowed(array $employee): bool
+    {
+        return $employee['attendance_provider'] === 'remote' || (bool) $this->db()->fetchValue(
+            "SELECT 1 FROM leave_requests WHERE employee_id = :e AND kind = 'remote_day' AND status = 'approved' AND start_date >= :d LIMIT 1",
+            ['e' => $employee['id'], 'd' => date('Y-m-d')]
+        );
+    }
+
+    private function pullTrackerToken(): ?string
+    {
+        $t = Session::get('portal_tracker_token');
+        Session::forget('portal_tracker_token');
+        return is_string($t) ? $t : null;
+    }
+
+    /** The employee gets their own tracker token (replaces any previous one). Shown once. */
+    public function trackerToken(Request $request): Response
+    {
+        $employee = $this->employee();
+        if (!$this->trackerAllowed($employee)) {
+            throw new HttpException(403, 'The tracker is only for remote workers or an approved work-from-home day.');
+        }
+        $r = App::get(\App\Services\AgentTokenService::class)->issue((int) $employee['id'], 'Self-service', $this->userId());
+        Session::put('portal_tracker_token', $r['token']);
+        return $this->redirect('/portal/attendance#tracker-setup', 'Your tracker token is ready — copy it into the Crew Tracker app.');
+    }
+
+    public function trackerApp(Request $request): Response
+    {
+        if (!$this->trackerAllowed($this->employee())) {
+            throw new HttpException(403);
+        }
+        $path = base_path('resources/tracker-agent.zip');
+        if (!is_file($path)) {
+            throw new HttpException(404);
+        }
+        return Response::download($path, 'CrewTracker-setup.zip', 'application/zip');
     }
 }

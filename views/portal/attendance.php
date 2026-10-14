@@ -1,4 +1,23 @@
 <?php if (!empty($remoteToday)): ?><div class="alert alert-info"><?= icon('monitor') ?><div><b>You work from home today.</b> Open the <b>Crew Tracker</b> app on your computer and press <b>Start</b> — it records your time and attendance automatically. You do not sign in here.</div></div><?php endif; ?>
+<?php if (!empty($trackerAllowed)): ?>
+<div class="card" id="tracker-setup" style="margin-bottom:14px"><div class="card-body">
+    <div class="strong mb-1"><?= icon('monitor', 'icon icon-sm') ?> Crew Tracker (work from home)</div>
+    <p class="small" style="margin:0 0 8px">On your work-from-home day your time is recorded by the Crew Tracker app on your computer, with the same office timings. Set it up once:</p>
+    <ol class="small" style="margin:0 0 10px 18px">
+        <li><a href="<?= e(url('/portal/tracker-app')) ?>"><b>Download Crew Tracker</b></a> on your computer, unzip it and open <b>Start Crew Tracker</b> (or CrewTracker.exe).</li>
+        <li>Site address: <code><?= e(rtrim((string) \App\Core\Config::get('app.url'), '/')) ?></code></li>
+        <li>Press <b>Get my token</b> below and paste it in the app, then press <b>Start</b>.</li>
+    </ol>
+    <?php if (!empty($trackerToken)): ?>
+        <div class="alert alert-success" style="margin:0 0 8px"><div style="flex:1"><b>Your token (shown only once — copy it now):</b>
+            <code style="display:block;word-break:break-all;margin-top:6px;padding:8px;background:#fff;border:1px solid var(--border);border-radius:6px"><?= e($trackerToken) ?></code></div></div>
+    <?php elseif (!empty($trackerAgent)): ?>
+        <div class="small muted" style="margin-bottom:8px">✓ Tracker already set up<?= $trackerAgent['last_seen_at'] ? ' · last seen ' . e(date('d M, h:i A', strtotime($trackerAgent['last_seen_at']))) : '' ?>. Get a new token only if you changed computer or lost it.</div>
+    <?php endif; ?>
+    <form method="post" action="<?= e(url('/portal/tracker-token')) ?>"<?= !empty($trackerAgent) ? ' data-confirm="Get a new token? The old one stops working."' : '' ?>><?= csrf_field() ?>
+        <button class="btn btn-primary btn-sm" type="submit"><?= icon('key', 'icon icon-sm') ?> <?= !empty($trackerAgent) ? 'Get a new token' : 'Get my token' ?></button></form>
+</div></div>
+<?php endif; ?>
 <?= \App\Core\View::partial('portal/_punch', ['ctx' => $ctx, 'employee' => $employee]) ?>
 
 <h2 class="section" style="display:flex;justify-content:space-between;align-items:center">

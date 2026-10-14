@@ -230,6 +230,8 @@ $router->group('', ['csrf'], function ($r): void {
             $r->get('/documents/{id}', [C\PortalController::class, 'document']);
             $r->get('/photo', [C\PortalController::class, 'photo']);
             $r->get('/notices', [C\PortalController::class, 'notices']);
+            $r->get('/tracker-app', [C\PortalController::class, 'trackerApp']);
+            $r->post('/tracker-token', [C\PortalController::class, 'trackerToken'], ['throttle:5,10']);
         });
     });
 });
