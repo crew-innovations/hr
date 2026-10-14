@@ -57,6 +57,21 @@ final class LeaveRequestController extends Controller
         return \App\Core\Response::download($path, 'proof-' . $this->intParam($id) . '.' . pathinfo($rel, PATHINFO_EXTENSION), $mime, true);
     }
 
+    /** Permanently deletes a request that changed no attendance (not approved, or a work-from-home day). */
+    public function delete(Request $request, string $id): Response
+    {
+        $r = $this->findOrFail('SELECT r.*, e.full_name FROM leave_requests r JOIN employees e ON e.id = r.employee_id WHERE r.id = :id', ['id' => $this->intParam($id)]);
+        if ($r['status'] === 'approved' && $r['kind'] !== 'remote_day') {
+            throw new \App\Exceptions\BusinessRuleException('An approved request already changed attendance. Edit the attendance instead of deleting the request.');
+        }
+        if (!empty($r['proof_path']) && !str_contains((string) $r['proof_path'], '..')) {
+            @unlink(storage_path('uploads/proofs/' . $r['proof_path']));
+        }
+        $this->db()->query('DELETE FROM leave_requests WHERE id = :id', ['id' => $r['id']]);
+        App::audit()->log('leave_request.deleted', 'leave_request', $r['id'], 'Deleted ' . $r['kind'] . ' request of ' . $r['full_name'] . ' for ' . format_date($r['start_date']), $r, null);
+        return $this->back($request, 'Request deleted.', '/leave-requests?status=all');
+    }
+
     public function approve(Request $request, string $id): Response
     {
         $data = $this->validate($request, ['note' => 'nullable|max:500', 'exception_reason' => 'nullable|max:200']);

@@ -104,6 +104,7 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/leave-requests', [C\LeaveRequestController::class, 'index'], ['can:leaves.view|leave_requests.manage']);
         $r->post('/leave-requests/{id}/approve', [C\LeaveRequestController::class, 'approve'], ['can:leave_requests.manage']);
         $r->post('/leave-requests/{id}/reject', [C\LeaveRequestController::class, 'reject'], ['can:leave_requests.manage']);
+        $r->post('/leave-requests/{id}/delete', [C\LeaveRequestController::class, 'delete'], ['can:leave_requests.manage']);
         $r->get('/leave-requests/{id}/proof', [C\LeaveRequestController::class, 'proof'], ['can:leave_requests.manage']);
         $r->get('/holidays', [C\HolidayController::class, 'index'], ['can:attendance.view']);
         $r->post('/holidays', [C\HolidayController::class, 'store'], ['can:holidays.manage']);

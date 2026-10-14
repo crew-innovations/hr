@@ -36,6 +36,9 @@
                         <?php if ($r['kind'] === 'leave'): ?><button class="btn btn-xs" type="button" title="Paid, and does not use the 2-day monthly balance" data-open-dialog="exception-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/approve')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>" data-fill-exception-reason="">Approve as exception</button><?php endif; ?>
                         <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>">Reject</button>
                     <?php endif; ?>
+                    <?php if (can('leave_requests.manage') && ($r['status'] !== 'approved' || $r['kind'] === 'remote_day')): ?>
+                        <form class="inline-form" method="post" action="<?= e(url('/leave-requests/' . $r['id'] . '/delete')) ?>" data-confirm="Delete this request permanently? (Use for test or mistaken requests.)"><?= csrf_field() ?><button class="btn btn-xs" type="submit" title="Delete permanently"><?= icon('trash', 'icon icon-sm') ?></button></form>
+                    <?php endif; ?>
                 </td>
             </tr>
         <?php endforeach; ?></tbody>
