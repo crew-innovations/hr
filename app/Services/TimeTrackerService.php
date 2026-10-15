@@ -187,6 +187,13 @@ final class TimeTrackerService
      * @return array{enabled:bool,can_track:bool,block:?string,work_date:string,shots_per_hour:int,idle_minutes:int,beat_seconds:int,ends_at:string,break_from:?string,break_to:?string,server_time:string}
      */
     /** Version of the desktop app shipped with this server (read from the agent script). */
+    /** Only Crew Tracker 1.1.0+ understands "Screenshot now". No app registered yet = allowed. */
+    public static function canShootNow(int $employeeId): bool
+    {
+        $agent = App::db()->fetch('SELECT app_version FROM tracker_agents WHERE employee_id = :e AND revoked_at IS NULL ORDER BY id DESC LIMIT 1', ['e' => $employeeId]);
+        return $agent === null || version_compare((string) ($agent['app_version'] ?? '0'), '1.1.0', '>=');
+    }
+
     public static function latestAgentVersion(): ?string
     {
         $src = @file_get_contents(base_path('resources/tracker-agent/crew_tracker.py'), false, null, 0, 4096);
@@ -310,8 +317,9 @@ final class TimeTrackerService
             $this->stop($employeeId, $token, 'office_end', $now);
             return ['ok' => true, 'stop' => true, 'reason' => 'Your shift is over — tracking stopped. Have a good evening!', 'today' => $this->today($employeeId, $s['work_date'])];
         }
-        // HR asked for a screenshot right now (valid for 10 minutes): tell the app once, then clear it
-        $shootNow = (bool) App::db()->query(
+        // HR asked for a screenshot right now (valid for 10 minutes): tell the app once, then clear it.
+        // Apps older than 1.1.0 can't do it, so the request is left for when they update.
+        $shootNow = self::canShootNow($employeeId) && (bool) App::db()->query(
             'UPDATE employees SET shot_requested_at = NULL WHERE id = :id AND shot_requested_at IS NOT NULL AND shot_requested_at > :t',
             ['id' => $employeeId, 't' => $now->modify('-10 minutes')->format('Y-m-d H:i:s')]
         )->rowCount();

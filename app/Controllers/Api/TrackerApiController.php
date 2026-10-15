@@ -30,6 +30,22 @@ final class TrackerApiController extends Controller
         return (int) $request->param('_agent_employee_id');
     }
 
+    /** Records (or clears) a screenshot failure so HR sees it; break time / stopped are normal, not problems. */
+    private function shotProblem(Request $request, ?string $message): void
+    {
+        if ($message !== null && (str_starts_with($message, 'Break time') || str_starts_with($message, 'Tracking has stopped'))) {
+            return;
+        }
+        App::get(\App\Services\AgentTokenService::class)->shotProblem((int) $request->param('_agent_id'), $message);
+    }
+
+    /** The app tells us a screenshot failed on the computer (capture or upload). */
+    public function shotFailed(Request $request): Response
+    {
+        $this->shotProblem($request, trim((string) $request->input('message', 'Unknown problem')) ?: 'Unknown problem');
+        return $this->json(['ok' => true]);
+    }
+
     private function tracker(): TimeTrackerService
     {
         return App::get(TimeTrackerService::class);
@@ -88,7 +104,12 @@ final class TrackerApiController extends Controller
         try {
             $r = $this->tracker()->screenshotIntent($this->employeeId($request), (string) $request->input('token'), (string) $request->input('activity', 'active'));
         } catch (\App\Exceptions\BusinessRuleException $e) {
+            $this->shotProblem($request, $e->getMessage());
             return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            // e.g. Google Drive / bucket not reachable: tell HR instead of failing silently
+            $this->shotProblem($request, 'Storage error: ' . $e->getMessage());
+            return $this->json(['ok' => false, 'message' => 'Storage error: ' . $e->getMessage()], 422);
         }
         return $this->json(['ok' => true] + $r);
     }
@@ -99,6 +120,7 @@ final class TrackerApiController extends Controller
         // file_id is the Google Drive object id (ignored for S3, whose key is already known)
         $fileId = is_string($request->input('file_id')) ? (string) $request->input('file_id') : null;
         $this->tracker()->confirmScreenshot($this->employeeId($request), (int) $request->input('id'), (int) $request->input('size', 0), $fileId);
+        $this->shotProblem($request, null);
         return $this->json(['ok' => true]);
     }
 
@@ -117,8 +139,10 @@ final class TrackerApiController extends Controller
         try {
             $id = $this->tracker()->screenshot($this->employeeId($request), (string) $request->input('token'), $binary, (string) $request->input('activity', 'active'));
         } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
+            $this->shotProblem($request, $e->getMessage());
             return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
         }
+        $this->shotProblem($request, null);
         return $this->json(['ok' => true, 'id' => $id, 'time' => date('c')]);
     }
 

@@ -57,6 +57,7 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
                 <td><?= $r['status'] ? '<span class="badge ' . e('badge-' . (AttendanceStatus::meta($r['status'])['tone'] ?? 'gray')) . '">' . e(AttendanceStatus::meta($r['status'])['label']) . '</span>' : '<span class="muted">—</span>' ?></td>
                 <td class="nowrap"><?php $ag = $r['agent'] ?? null; if ($ag): ?>
                         <span class="badge badge-green">Set up</span><?php $latestAgent ??= \App\Services\TimeTrackerService::latestAgentVersion(); if ($latestAgent && version_compare((string) ($ag['app_version'] ?? '0'), $latestAgent, '<')): ?> <span class="badge badge-amber" title="Version <?= e($ag['app_version'] ?? '?') ?> — updates itself from <?= e($latestAgent) ?> onwards; old ones must download the new app once from the portal">Old app</span><?php endif; ?>
+                        <?php if (!empty($ag['shot_error'])): ?><div><span class="badge badge-red">Screenshots failing</span></div><div class="small" style="color:var(--red,#b91c1c);max-width:260px;white-space:normal"><?= e($ag['shot_error']) ?> <span class="muted">(<?= e(date('d M, h:i A', strtotime($ag['shot_error_at']))) ?>)</span></div><?php endif; ?>
                         <div class="small muted">Last seen <?= $ag['last_seen_at'] ? e(date('d M, h:i A', strtotime($ag['last_seen_at']))) : 'never' ?></div>
                     <?php else: ?><span class="badge badge-amber">No token</span><?php endif; ?>
                 </td>

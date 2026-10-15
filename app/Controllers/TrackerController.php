@@ -73,6 +73,10 @@ final class TrackerController extends Controller
     public function shotNow(Request $request, string $id): Response
     {
         $e = $this->findOrFail('SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $this->intParam($id)]);
+        if (!TimeTrackerService::canShootNow((int) $e['id'])) {
+            \App\Core\Session::flash('error', $e['full_name'] . ' is using the OLD Crew Tracker app, which cannot take a screenshot on request. Ask them to download the new app once from their portal (Attendance page) — their token is kept, and after that "Screenshot now" works.');
+            return $this->redirect('/tracker?employee_id=' . $e['id']);
+        }
         $this->db()->update('employees', ['shot_requested_at' => date('Y-m-d H:i:s')], ['id' => $e['id']]);
         App::audit()->log('tracker.shot_requested', 'employee', $e['id'], 'Requested an on-demand screenshot of ' . $e['full_name']);
         $online = App::get(TimeTrackerService::class)->today((int) $e['id'], date('Y-m-d'))['online'];

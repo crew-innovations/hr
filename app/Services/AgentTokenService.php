@@ -67,11 +67,18 @@ class AgentTokenService
         App::audit()->log('tracker_agent.revoked', 'tracker_agent', $id, 'Tracker token revoked');
     }
 
+    /** Remembers why the app's last screenshot failed (null clears it after a good one). */
+    public function shotProblem(int $agentId, ?string $message): void
+    {
+        App::db()->update('tracker_agents', $message === null ? ['shot_error' => null, 'shot_error_at' => null]
+            : ['shot_error' => mb_substr($message, 0, 255), 'shot_error_at' => date('Y-m-d H:i:s')], ['id' => $agentId]);
+    }
+
     /** The active token row for an employee (no secret), or null. */
     public function activeFor(int $employeeId): ?array
     {
         return App::db()->fetch(
-            'SELECT id, label, token_prefix, platform, app_version, last_seen_at, created_at FROM tracker_agents WHERE employee_id = :e AND revoked_at IS NULL ORDER BY id DESC LIMIT 1',
+            'SELECT id, label, token_prefix, platform, app_version, last_seen_at, shot_error, shot_error_at, created_at FROM tracker_agents WHERE employee_id = :e AND revoked_at IS NULL ORDER BY id DESC LIMIT 1',
             ['e' => $employeeId]
         );
     }

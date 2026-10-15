@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -94,10 +94,10 @@ def download_update(server, token, latest):
     return True
 
 
-def restart_app():
+def restart_app(*extra):
     import subprocess
     args = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(sys.argv[0])]
-    subprocess.Popen(args + [a for a in sys.argv[1:]], close_fds=True)
+    subprocess.Popen(args + [a for a in sys.argv[1:] if a != "--autostart"] + list(extra), close_fds=True)
 PLATFORM = "windows" if IS_WINDOWS else ("macos" if sys.platform == "darwin" else "linux")
 
 
@@ -376,8 +376,9 @@ class Tracker:
             buf = io.BytesIO()
             img.save(buf, format="JPEG", quality=70)
             data = buf.getvalue()
-        except Exception:
-            return  # capture failed; never stop time tracking
+        except Exception as exc:
+            self._shot_failed("Could not capture the screen on this computer: %s" % exc)
+            return  # never stop time tracking
 
         try:
             if self._storage in ("s3", "gdrive"):
@@ -387,6 +388,7 @@ class Tracker:
                 res = self._post("/api/tracker/shot-url", data={"token": self.session_token, "activity": state})
                 body = res.json()
                 if not body.get("ok"):
+                    self.on_status("Screenshot problem: %s" % (body.get("message") or "server refused"))
                     return
                 up = requests.put(body["upload_url"], data=data,
                                   headers={"Content-Type": body.get("content_type", "image/jpeg")}, timeout=30)
@@ -400,12 +402,30 @@ class Tracker:
                     if file_id:
                         payload["file_id"] = file_id
                     self._post("/api/tracker/shot-done", data=payload)
+                else:
+                    self._shot_failed("Upload to screenshot storage failed (HTTP %d): %s" % (up.status_code, up.text[:150]))
             else:
-                self._post("/api/tracker/shot",
-                           data={"token": self.session_token, "activity": state},
-                           files={"screenshot": ("shot.jpg", io.BytesIO(data), "image/jpeg")})
-        except requests.RequestException:
-            pass
+                res = self._post("/api/tracker/shot",
+                                 data={"token": self.session_token, "activity": state},
+                                 files={"screenshot": ("shot.jpg", io.BytesIO(data), "image/jpeg")})
+                if res.status_code >= 300:
+                    try:
+                        msg = res.json().get("message") or ""
+                    except Exception:
+                        msg = res.text[:150]
+                    self.on_status("Screenshot problem: %s" % (msg or "HTTP %d" % res.status_code))
+                    if res.status_code != 422:  # 422 = refused by the server, already recorded there
+                        self._shot_failed("Server did not accept the screenshot (HTTP %d) %s" % (res.status_code, msg))
+        except requests.RequestException as exc:
+            self._shot_failed("Network problem while sending the screenshot: %s" % exc)
+        except Exception as exc:
+            self._shot_failed("Screenshot error: %s" % exc)
+
+    def _shot_failed(self, message):
+        """Tell HR (and the worker) why a screenshot failed - never silently."""
+        self.on_status("Screenshot problem - HR has been told.")
+        try:
+            self._post("/api/tracker/shot-failed", data={"message": message[:250]})
         except Exception:
             pass
 
@@ -514,21 +534,25 @@ def run_gui():
     root.protocol("WM_DELETE_WINDOW", on_close)
 
     def apply_update():
-        if tracker.running():
-            return  # never interrupt tracking; it updates next time it's idle
+        # updates even while tracking: stop for a moment, reopen, and carry on tracking by itself
+        was_tracking = tracker.running()
         set_status("Updating Crew Tracker... it will reopen in a moment.")
         root.update()
+        if was_tracking:
+            tracker.stop("stopped")
         try:
-            restart_app()
+            restart_app(*(["--autostart"] if was_tracking else []))
         except Exception:
             set_status("Update downloaded - close and reopen Crew Tracker to use it.")
+            if was_tracking:
+                on_start()
             return
         root.destroy()
 
     # Reminder when the app is open but tracking is OFF during the employee's shift
     # (e.g. they forgot to press Start, or it was stopped). Checked every 2 minutes.
     def check_off():
-        if not tracker.running() and cfg.valid():
+        if cfg.valid():
             def probe():
                 try:
                     r = requests.get(cfg.server + "/api/tracker/config",
@@ -542,13 +566,15 @@ def run_gui():
                             return
                     except Exception:
                         pass
-                    if data.get("enabled", True) and data.get("can_track"):
+                    if not tracker.running() and data.get("enabled", True) and data.get("can_track"):
                         root.after(0, alert, "off", "Your tracker is OFF - press Start now so your work and attendance are recorded.")
                 except Exception:
                     pass
             threading.Thread(target=probe, daemon=True).start()
         root.after(120000, check_off)
     root.after(8000, check_off)
+    if "--autostart" in sys.argv and cfg.valid():
+        root.after(1500, on_start)  # reopened after an update while tracking: keep tracking
 
     root.mainloop()
 

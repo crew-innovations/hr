@@ -22,6 +22,7 @@ $router->group('/api/tracker', ['throttle:300,1', 'agent'], function ($r): void 
     $r->post('/shot', [TrackerApiController::class, 'shot']);
     $r->post('/shot-url', [TrackerApiController::class, 'shotUrl']);
     $r->post('/shot-done', [TrackerApiController::class, 'shotDone']);
+    $r->post('/shot-failed', [TrackerApiController::class, 'shotFailed']);
     $r->post('/stop', [TrackerApiController::class, 'stop']);
     $r->get('/app-script', [TrackerApiController::class, 'appScript']);
 });

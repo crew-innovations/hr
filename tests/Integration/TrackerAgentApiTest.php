@@ -195,6 +195,20 @@ final class TrackerAgentApiTest extends DatabaseTestCase
         $this->db->update('employees', ['shot_requested_at' => '2026-09-28 09:01:30'], ['id' => $id]);
         $this->assertTrue($this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:02:00'))['shoot_now']);
         $this->assertFalse($this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:03:00'))['shoot_now']);
+        // an old (1.0.0) app can't do it: the request is kept, not wasted
+        $agentToken = $this->tokens->issue($id, '', null)['token'];
+        $this->tokens->verify($agentToken, '5.6.7.8', 'windows', '1.0.0');
+        $this->db->update('employees', ['shot_requested_at' => '2026-09-28 09:03:30'], ['id' => $id]);
+        $this->assertFalse(TimeTrackerService::canShootNow($id));
+        $this->assertFalse($this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:04:00'))['shoot_now']);
+        $this->tokens->verify($agentToken, '5.6.7.8', 'windows', '1.1.0');
+        $this->assertTrue($this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:05:00'))['shoot_now']);
+        // a failed screenshot is shown to HR, and cleared again by a good one
+        $agentId = (int) $this->tokens->activeFor($id)['id'];
+        $this->tokens->shotProblem($agentId, 'Could not capture the screen');
+        $this->assertSame('Could not capture the screen', $this->tokens->activeFor($id)['shot_error']);
+        $this->tokens->shotProblem($agentId, null);
+        $this->assertNull($this->tokens->activeFor($id)['shot_error']);
         $this->assertMatchesRegularExpression('/^\d+\.\d+\.\d+$/', (string) TimeTrackerService::latestAgentVersion());
         $this->assertSame(TimeTrackerService::latestAgentVersion(), $this->t->agentConfig($id, new DateTimeImmutable('2026-09-28 10:00:00'))['agent_version']);
     }
