@@ -343,6 +343,82 @@ class LeaveRequestService
         return $id;
     }
 
+    /**
+     * HR picks several employees and a date range to work from home (e.g. office renovation).
+     * Every working day from today on is approved; days already set are skipped. One message per employee.
+     * @param list<int> $employeeIds
+     * @return array{days:int,employees:int}
+     */
+    public function grantRemoteDays(array $employeeIds, string $from, string $to, string $note, ?int $hrUserId, ?DateTimeImmutable $now = null): array
+    {
+        $now ??= $this->now();
+        $data = Validator::validate(['from' => $from, 'to' => $to, 'note' => $note], ['from' => 'required|date', 'to' => 'required|date', 'note' => 'max:1000']);
+        if ($data['to'] < $data['from']) {
+            throw ValidationException::withMessage('to', 'The last day must be on or after the first day.');
+        }
+        if ((new DateTimeImmutable($data['from']))->diff(new DateTimeImmutable($data['to']))->days > 92) {
+            throw ValidationException::withMessage('to', 'Choose at most 3 months at a time.');
+        }
+        $employeeIds = array_values(array_unique(array_filter(array_map('intval', $employeeIds))));
+        if (!$employeeIds) {
+            throw ValidationException::withMessage('employee_ids', 'Select at least one employee.');
+        }
+        $from = max($data['from'], $now->format('Y-m-d'));
+        $reason = trim((string) $data['note']) ?: 'Allowed by HR';
+        $days = 0;
+        $people = 0;
+        foreach ($employeeIds as $id) {
+            $employee = App::db()->fetch("SELECT * FROM employees WHERE id = :id AND deleted_at IS NULL AND status = 'active'", ['id' => $id]);
+            if ($employee === null || $employee['attendance_provider'] === 'remote' || $from > $data['to']) {
+                continue;
+            }
+            $added = [];
+            foreach ($this->workingDates($employee, $from, $data['to']) as $date) {
+                if (App::db()->fetchValue("SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'remote_day' AND start_date = :d AND status IN ('pending','approved')", ['e' => $id, 'd' => $date])) {
+                    continue;
+                }
+                App::db()->insert('leave_requests', [
+                    'employee_id' => $id, 'kind' => 'remote_day', 'start_date' => $date, 'end_date' => $date,
+                    'day_part' => 'full', 'working_days' => '0.0', 'reason' => $reason, 'status' => 'approved',
+                    'submitted_by' => $hrUserId, 'reviewed_by' => $hrUserId, 'reviewed_at' => $now->format('Y-m-d H:i:s'),
+                ]);
+                $added[] = $date;
+            }
+            if (!$added) {
+                continue;
+            }
+            $days += count($added);
+            $people++;
+            $range = format_date(min($added), 'D, d M') . (count($added) > 1 ? ' – ' . format_date(max($added), 'D, d M') : '');
+            App::audit()->log('leave_request.remote_days_granted', 'employee', $id, $employee['full_name'] . ' works from home ' . $range . ' (' . count($added) . ' day(s))', null, ['dates' => $added], $hrUserId);
+            App::get(NotifyService::class)->toEmployee($id, 'Work from home: ' . $range,
+                'HR set ' . count($added) . ' work-from-home day(s) for you. On those days open the Crew Tracker app on your computer and press Start — it records your time and attendance automatically.', '/portal/attendance', true);
+        }
+        return ['days' => $days, 'employees' => $people];
+    }
+
+    /** HR removes a work-from-home day that has not started yet. */
+    public function cancelRemoteDay(int $requestId, ?int $hrUserId): void
+    {
+        $r = App::db()->fetch("SELECT * FROM leave_requests WHERE id = :id AND kind = 'remote_day' AND status IN ('pending','approved')", ['id' => $requestId])
+            ?? throw new BusinessRuleException('Work-from-home day not found.');
+        if (App::db()->fetchValue('SELECT id FROM time_sessions WHERE employee_id = :e AND work_date = :d LIMIT 1', ['e' => $r['employee_id'], 'd' => $r['start_date']])) {
+            throw new BusinessRuleException('The employee already worked from home on that day, so it cannot be removed.');
+        }
+        App::db()->update('leave_requests', ['status' => 'cancelled', 'reviewed_by' => $hrUserId], ['id' => $requestId]);
+        App::audit()->log('leave_request.remote_day_cancelled', 'leave_request', $requestId, 'Work-from-home day ' . format_date($r['start_date']) . ' removed', $r, null, $hrUserId);
+    }
+
+    /** @return list<array<string,mixed>> upcoming (and today's) work-from-home days */
+    public function upcomingRemoteDays(string $from): array
+    {
+        return App::db()->fetchAll(
+            "SELECT r.id, r.start_date, r.status, r.reason, e.id AS employee_id, e.full_name, e.employee_code FROM leave_requests r JOIN employees e ON e.id = r.employee_id
+             WHERE r.kind = 'remote_day' AND r.status IN ('pending','approved') AND r.start_date >= :d AND e.deleted_at IS NULL ORDER BY r.start_date, e.full_name LIMIT 1000",
+            ['d' => $from]
+        );
+    }
+
     private function assertRemoteDay(array $employee, string $date, DateTimeImmutable $now): void
     {
         if ($employee['attendance_provider'] === 'remote') {

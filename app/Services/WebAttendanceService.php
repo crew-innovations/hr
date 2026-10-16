@@ -835,7 +835,8 @@ class WebAttendanceService
                 if ($now < ($this->signInClosesAt($date) ?? $this->time($date, 'work_end_time', '18:00')->modify('+30 minutes'))) {
                     continue;
                 }
-                if ($requests->hasOpenRequest((int) $e['id'], $date)) {
+                // work-from-home day: the time tracker decides it after the WFH hours
+                if ($requests->hasOpenRequest((int) $e['id'], $date) || $requests->remoteDay((int) $e['id'], $date) !== null) {
                     continue;
                 }
                 // the employee and HR are told by AttendanceService (email, app and phone)
@@ -887,8 +888,8 @@ class WebAttendanceService
             }
             // on (pending or approved) leave → do not remind. Approved leave already has a
             // record so it is excluded above; this also covers a leave request still awaiting HR.
-            if ($requests->hasOpenRequest((int) $e['id'], $date)) {
-                continue;
+            if ($requests->hasOpenRequest((int) $e['id'], $date) || $requests->remoteDay((int) $e['id'], $date) !== null) {
+                continue; // on leave, or working from home (the tracker app reminds them)
             }
             $start = $this->shift ? $shifts->window($this->shift, $date)[0] : $this->time($date, 'work_start_time', '09:00');
             $close = $this->signInClosesAt($date);

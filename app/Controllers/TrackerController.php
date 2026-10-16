@@ -85,6 +85,36 @@ final class TrackerController extends Controller
             : $e['full_name'] . '\'s tracker is offline right now. The screenshot will be taken if they start tracking in the next 10 minutes.');
     }
 
+    /** Work from home: HR picks employees and dates (e.g. during an office renovation). */
+    public function wfh(Request $request): Response
+    {
+        return $this->view('tracker/wfh', [
+            'title' => 'Work from home',
+            'employees' => $this->db()->fetchAll(
+                "SELECT e.id, e.full_name, e.employee_code, e.designation, d.name AS department FROM employees e LEFT JOIN departments d ON d.id = e.department_id
+                 WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider <> 'remote' ORDER BY e.full_name"
+            ),
+            'days' => App::get(\App\Services\LeaveRequestService::class)->upcomingRemoteDays(date('Y-m-d')),
+            'settings' => App::settings(),
+        ]);
+    }
+
+    public function wfhStore(Request $request): Response
+    {
+        $r = App::get(\App\Services\LeaveRequestService::class)->grantRemoteDays(
+            $request->array('employee_ids'), (string) $request->input('from'), (string) $request->input('to'), (string) $request->input('note', ''), $this->userId()
+        );
+        return $this->redirect('/tracker/wfh', $r['days']
+            ? $r['days'] . ' work-from-home day(s) set for ' . $r['employees'] . ' employee(s). They were told by app notification.'
+            : 'Nothing new to add — those days are already set, are not working days, or are in the past.');
+    }
+
+    public function wfhCancel(Request $request, string $id): Response
+    {
+        App::get(\App\Services\LeaveRequestService::class)->cancelRemoteDay($this->intParam($id), $this->userId());
+        return $this->redirect('/tracker/wfh', 'Work-from-home day removed.');
+    }
+
     /** Issues (or rotates) the desktop-app token for one remote worker. Shown once. */
     public function issueToken(Request $request): Response
     {

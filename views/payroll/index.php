@@ -73,6 +73,9 @@ $by = fn (?string $k) => $k && isset($users[$run[$k]]) ? ' by ' . $users[$run[$k
         <?php if (in_array($status, ['finalized', 'emailed'], true) && !$paidDone && can('payroll.mark_paid')): ?>
             <form class="inline-form" method="post" action="<?= e(url('/payroll/' . $run['id'] . '/transition')) ?>" data-confirm="Confirm salaries for <?= e($period->label()) ?> have been paid?"><?= csrf_field() ?><input type="hidden" name="to" value="paid"><button class="btn" type="submit"><?= icon('check-circle', 'icon icon-sm') ?> Mark as Paid</button></form>
         <?php endif; ?>
+        <?php if ($run && !$locked && can('payroll.calculate')): ?>
+            <form class="inline-form" method="post" action="<?= e(url('/payroll/' . $run['id'] . '/discard')) ?>" style="margin-left:auto" data-confirm="Undo the <?= e($period->label()) ?> salary calculation? The month will show as not calculated. Attendance and salaries are not changed."><?= csrf_field() ?><button class="btn btn-danger" type="submit"><?= icon('x', 'icon icon-sm') ?> Undo calculation</button></form>
+        <?php endif; ?>
         <?php if ($locked && can('payroll.reopen')): ?>
             <button class="btn btn-danger" type="button" data-open-dialog="reopen-dialog" style="margin-left:auto"><?= icon('unlock', 'icon icon-sm') ?> Reopen</button>
         <?php endif; ?>

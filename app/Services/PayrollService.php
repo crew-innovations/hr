@@ -483,6 +483,31 @@ class PayrollService
         });
     }
 
+    /**
+     * "Undo calculation": removes a payroll that is not finalized yet, so the month shows as
+     * not calculated again. Attendance, salaries and adjustments are untouched.
+     */
+    public function discard(int $runId, ?int $userId): string
+    {
+        return App::db()->transaction(function (Database $db) use ($runId, $userId) {
+            $run = $db->fetch('SELECT * FROM payroll_runs WHERE id = :id FOR UPDATE', ['id' => $runId]);
+            if ($run === null) {
+                throw new BusinessRuleException('Payroll run not found.');
+            }
+            if (in_array($run['status'], PayrollLockService::LOCKED_STATUSES, true)) {
+                throw new BusinessRuleException('This payroll is finalized. Reopen it first, then undo the calculation.');
+            }
+            $payslips = $db->fetchColumn('SELECT payslip_path FROM payroll_items WHERE payroll_run_id = :r AND payslip_path IS NOT NULL', ['r' => $runId]);
+            $db->delete('payroll_runs', ['id' => $runId]); // items and lines go with it
+            App::audit()->log('payroll.discarded', 'payroll_run', $runId, 'Payroll ' . period_label($run['period']) . ' calculation undone',
+                ['status' => $run['status'], 'net' => $run['total_net'] ?? null], null, $userId);
+            foreach ($payslips as $path) {
+                App::get(PayslipService::class)->deleteFile((string) $path);
+            }
+            return (string) $run['period'];
+        });
+    }
+
     /** Marks a run as emailed once every item has been emailed. */
     public function markEmailedIfComplete(int $runId): void
     {

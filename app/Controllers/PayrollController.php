@@ -114,6 +114,12 @@ final class PayrollController extends Controller
         return $this->redirect('/payroll?period=' . $run['period'], 'Payroll reopened. Attendance can be corrected; recalculate and finalize again when done.');
     }
 
+    public function discard(Request $request, string $id): Response
+    {
+        $period = $this->payroll->discard($this->intParam($id), $this->userId());
+        return $this->redirect('/payroll?period=' . $period, 'Calculation undone — ' . period_label($period) . ' is now not calculated. Calculate again whenever you are ready.');
+    }
+
     public function item(Request $request, string $id): Response
     {
         $item = $this->findOrFail(

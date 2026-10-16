@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.2.0"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -125,6 +125,14 @@ if IS_WINDOWS:
             return True
         user32.CloseDesktop(hdesk)
         return False
+
+    def foreground_title():
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetForegroundWindow()
+        n = user32.GetWindowTextLengthW(hwnd)
+        buf = ctypes.create_unicode_buffer(n + 1)
+        user32.GetWindowTextW(hwnd, buf, n + 1)
+        return buf.value or ""
 else:
     # Best-effort fallback: we cannot read system idle without extra packages,
     # so treat the session as active. (Windows is the supported platform.)
@@ -133,6 +141,9 @@ else:
 
     def is_locked():
         return False
+
+    def foreground_title():
+        return ""
 
 
 def now_utc():
@@ -286,6 +297,9 @@ class Tracker:
         self._full_day_min = int(body.get("full_day_minutes") or config.get("full_day_minutes") or 480)
         self._congratulated = False
         self._last_state = None
+        self._distract = [str(w).lower() for w in (body.get("distraction_words") or config.get("distraction_words") or []) if str(w).strip()]
+        self._distracted_by = ""
+        self._last_nag = 0
         ends_at = parse_iso(body.get("ends_at"))
         block_seconds = max(60, int(3600 / max(1, shots_per_hour)))
         self.on_alert("ok", body.get("message") or "Tracking on.")
@@ -314,12 +328,21 @@ class Tracker:
             return "locked"
         if idle_seconds() >= idle_minutes * 60:
             return "idle"
+        # watching YouTube etc. in the front window counts as idle too
+        try:
+            title = foreground_title().lower()
+        except Exception:
+            title = ""
+        for word in getattr(self, "_distract", []):
+            if word in title:
+                self._distracted_by = word.title()
+                return "distracted"
         return "active"
 
     def _beat(self, idle_minutes):
         state = self._state(idle_minutes)
         try:
-            res = self._post("/api/tracker/beat", data={"token": self.session_token, "state": state})
+            res = self._post("/api/tracker/beat", data={"token": self.session_token, "state": "idle" if state == "distracted" else state})
             body = res.json()
             if body.get("stop"):
                 reason = body.get("reason") or "Tracking stopped."
@@ -338,23 +361,28 @@ class Tracker:
             if body.get("shoot_now"):
                 self._shot()
 
-            # idle / locked warning (only when the state changes, so it doesn't nag every minute)
-            if state != self._last_state:
+            # idle / locked / distracted: a full-screen warning, repeated every 3 minutes while it lasts
+            nag = state != self._last_state or (state in ("idle", "distracted") and time.time() - self._last_nag >= 180)
+            if nag:
                 if state == "idle":
-                    self.on_alert("idle", "You look idle - move the mouse or type. Idle time is NOT counted.")
-                elif state == "locked":
+                    self._last_nag = time.time()
+                    self.on_alert("idle", "You are IDLE - no mouse or keyboard for %d minutes.\nThis time is NOT counted. Come back to work." % idle_minutes)
+                elif state == "distracted":
+                    self._last_nag = time.time()
+                    self.on_alert("idle", "You are watching %s.\nThis time is NOT counted as work. Close it and get back to work." % (self._distracted_by or "videos"))
+                elif state == "locked" and self._last_state != "locked":
                     self.on_alert("idle", "Your screen is locked - this time is NOT counted.")
-                elif state == "active" and self._last_state in ("idle", "locked"):
+                elif state == "active" and self._last_state in ("idle", "locked", "distracted"):
                     self.on_alert("ok", "Back to work - tracking active again (%s today)." % worked)
                 self._last_state = state
 
             # congratulate once the full day is done, but keep tracking if they want to work on
             if not self._congratulated and secs >= self._full_day_min * 60:
                 self._congratulated = True
-                hrs = self._full_day_min // 60
+                need = "%dh %02dm" % (self._full_day_min // 60, self._full_day_min % 60)
                 self.on_alert("done",
-                              "Congratulations! You've completed today's %dh shift (%s). "
-                              "You can stop now - or keep working, the tracker stays on." % (hrs, worked))
+                              "Congratulations! You have completed today's %s of work (%s).\n"
+                              "You can now sign out - press Stop. Or keep working, the tracker stays on." % (need, worked))
             elif state == "active":
                 self.on_status("Tracking - worked %s today" % worked)
         except requests.RequestException:
@@ -364,6 +392,8 @@ class Tracker:
         if self.session_token is None:
             return
         state = self._state(5)
+        if state == "distracted":
+            state = "idle"
         # capture + compress locally (keeps it off the server either way)
         try:
             import mss
@@ -456,9 +486,41 @@ def run_gui():
         except Exception:
             pass
 
+    overlay = {"win": None}
+
+    def close_overlay():
+        if overlay["win"] is not None:
+            try:
+                overlay["win"].destroy()
+            except Exception:
+                pass
+            overlay["win"] = None
+
+    def show_overlay(msg, bg):
+        # full-screen message in front of everything, so it cannot be missed
+        close_overlay()
+        try:
+            w = tk.Toplevel(root)
+            w.attributes("-fullscreen", True)
+            w.attributes("-topmost", True)
+            w.configure(bg=bg)
+            tk.Label(w, text="Crew Tracker", fg="white", bg=bg, font=("Segoe UI", 22, "bold")).pack(pady=(140, 20))
+            tk.Label(w, text=msg, fg="white", bg=bg, font=("Segoe UI", 26, "bold"), wraplength=1000, justify="center").pack(pady=20)
+            tk.Button(w, text="OK - I'm working", font=("Segoe UI", 16, "bold"), padx=24, pady=8, command=close_overlay).pack(pady=40)
+            overlay["win"] = w
+            root.bell()
+        except Exception:
+            overlay["win"] = None
+
     def alert(level, msg):
         # colour the status and, for important alerts, pop the window to the front + beep
-        set_status(msg, level)
+        set_status(msg.replace("\n", " "), level)
+        if level == "idle":
+            show_overlay(msg, "#b91c1c")
+        elif level == "done":
+            show_overlay(msg, "#1a7f37")
+        elif level == "ok":
+            close_overlay()
         if level in ("idle", "off", "done"):
             try:
                 root.deiconify()

@@ -87,6 +87,9 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/attendance/sign-ins', [C\AttendanceController::class, 'signIns'], ['can:attendance.view']);
         $r->get('/attendance/sign-ins/{id}/selfie', [C\AttendanceController::class, 'punchSelfie'], ['can:attendance.view']);
         $r->get('/tracker', [C\TrackerController::class, 'index'], ['can:attendance.view']);
+        $r->get('/tracker/wfh', [C\TrackerController::class, 'wfh'], ['can:attendance.view']);
+        $r->post('/tracker/wfh', [C\TrackerController::class, 'wfhStore'], ['can:attendance.edit']);
+        $r->post('/tracker/wfh/{id}/cancel', [C\TrackerController::class, 'wfhCancel'], ['can:attendance.edit']);
         $r->get('/tracker/zip', [C\TrackerController::class, 'zip'], ['can:attendance.view']);
         $r->get('/tracker/shots/{id}', [C\TrackerController::class, 'image'], ['can:attendance.view']);
         $r->get('/tracker/agent-app', [C\TrackerController::class, 'agentApp'], ['can:attendance.view']);
@@ -124,6 +127,7 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/payroll/history', [C\PayrollController::class, 'history'], ['can:payroll.view']);
         $r->post('/payroll/calculate', [C\PayrollController::class, 'calculate'], ['can:payroll.calculate']);
         $r->post('/payroll/{id}/transition', [C\PayrollController::class, 'transition'], ['can:payroll.review|payroll.approve|payroll.finalize|payroll.mark_paid']);
+        $r->post('/payroll/{id}/discard', [C\PayrollController::class, 'discard'], ['can:payroll.calculate']);
         $r->post('/payroll/{id}/reopen', [C\PayrollController::class, 'reopen'], ['can:payroll.reopen']);
         $r->get('/payroll/items/{id}', [C\PayrollController::class, 'item'], ['can:payroll.view']);
         $r->post('/payroll/items/{id}/recalculate', [C\PayrollController::class, 'recalculateItem'], ['can:payroll.calculate']);
