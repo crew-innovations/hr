@@ -141,6 +141,10 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/advances/create', [C\AdvanceController::class, 'create'], ['can:advances.manage']);
         $r->post('/advances', [C\AdvanceController::class, 'store'], ['can:advances.manage']);
         $r->get('/advances/{id}', [C\AdvanceController::class, 'show'], ['can:advances.view']);
+        $r->get('/advances/{id}/edit', [C\AdvanceController::class, 'edit'], ['can:advances.manage']);
+        $r->post('/advances/{id}/update', [C\AdvanceController::class, 'update'], ['can:advances.manage']);
+        $r->post('/advances/settlements/{id}/update', [C\AdvanceController::class, 'updateSettlement'], ['can:advances.manage']);
+        $r->post('/advances/settlements/{id}/delete', [C\AdvanceController::class, 'deleteSettlement'], ['can:advances.manage']);
         $r->post('/advances/{id}/cancel', [C\AdvanceController::class, 'cancel'], ['can:advances.manage']);
         $r->post('/advances/{id}/settle', [C\AdvanceController::class, 'settle'], ['can:advances.manage']);
 

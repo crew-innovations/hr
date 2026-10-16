@@ -57,6 +57,44 @@ final class AdvanceController extends Controller
         return $period->key();
     }
 
+    public function edit(Request $request, string $id): Response
+    {
+        $advance = $this->advances->find($this->intParam($id)) ?? throw new \App\Core\HttpException(404);
+        return $this->view('advances/create', [
+            'title' => 'Edit salary advance', 'advance' => $advance,
+            'employees' => [['id' => $advance['employee_id'], 'full_name' => $advance['full_name'], 'employee_code' => $advance['employee_code']]],
+            'preselect' => (int) $advance['employee_id'], 'nextPeriod' => $advance['settlement_start'],
+        ]);
+    }
+
+    public function update(Request $request, string $id): Response
+    {
+        $data = $this->validate($request, [
+            'amount' => 'required|money|min_value:1', 'advance_date' => 'required|date',
+            'reason' => 'nullable|max:255', 'payment_method' => 'required|in:bank_transfer,cash,other', 'reference' => 'nullable|max:100',
+            'settlement_start' => 'required|month', 'installment_amount' => 'nullable|money', 'notes' => 'nullable|max:2000',
+            'settlement_mode' => 'required|in:full,installments',
+        ]);
+        if ($data['settlement_mode'] === 'full') {
+            $data['installment_amount'] = null;
+        }
+        $this->advances->update($this->intParam($id), $data, $this->userId());
+        return $this->redirect('/advances/' . $this->intParam($id), 'Advance updated. Recalculate any open payroll so the deduction matches.');
+    }
+
+    public function updateSettlement(Request $request, string $id): Response
+    {
+        $data = $this->validate($request, ['amount' => 'required|money|min_value:0.01', 'notes' => 'required|max:255']);
+        $advanceId = $this->advances->updateSettlement($this->intParam($id), Money::toMinor($data['amount']), $data['notes'], $this->userId());
+        return $this->redirect('/advances/' . $advanceId, 'Repayment corrected.');
+    }
+
+    public function deleteSettlement(Request $request, string $id): Response
+    {
+        $advanceId = $this->advances->deleteSettlement($this->intParam($id), $this->userId());
+        return $this->redirect('/advances/' . $advanceId, 'Repayment deleted.');
+    }
+
     public function store(Request $request): Response
     {
         $data = $this->validate($request, [

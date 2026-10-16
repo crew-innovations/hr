@@ -175,6 +175,92 @@ class AdvanceService
         });
     }
 
+    /** Edits an advance (a mistake when recording it). The amount can't go below what is already repaid. */
+    public function update(int $advanceId, array $data, ?int $userId): void
+    {
+        $advance = App::db()->fetch('SELECT * FROM salary_advances WHERE id = :id', ['id' => $advanceId])
+            ?? throw new BusinessRuleException('Advance not found.');
+        if ($advance['status'] === 'cancelled') {
+            throw new BusinessRuleException('A cancelled advance cannot be edited.');
+        }
+        $amount = Money::toMinor($data['amount']);
+        $settled = Money::toMinor((string) App::db()->fetchValue('SELECT COALESCE(SUM(amount),0) FROM advance_settlements WHERE advance_id = :a', ['a' => $advanceId]));
+        if ($amount <= 0 || $amount < $settled) {
+            throw new BusinessRuleException('The amount must be at least what is already repaid (' . money(Money::fromMinor($settled)) . ').');
+        }
+        $installment = !empty($data['installment_amount']) ? Money::toMinor($data['installment_amount']) : null;
+        if ($installment !== null && ($installment <= 0 || $installment > $amount)) {
+            throw new BusinessRuleException('Monthly installment must be between 1 and the advance amount.');
+        }
+        $locks = App::get(PayrollLockService::class);
+        if ($data['settlement_start'] !== $advance['settlement_start']) {
+            $locks->assertUnlocked($data['settlement_start'], 'Settlement cannot start in a finalized payroll month.');
+        }
+        $fields = [
+            'amount' => Money::fromMinor($amount),
+            'advance_date' => $data['advance_date'],
+            'reason' => $data['reason'] ?? null,
+            'payment_method' => $data['payment_method'] ?? 'cash',
+            'reference' => $data['reference'] ?? null,
+            'settlement_start' => $data['settlement_start'],
+            'installment_amount' => $installment === null ? null : Money::fromMinor($installment),
+            'notes' => $data['notes'] ?? null,
+            'status' => $amount === $settled ? 'settled' : 'active',
+        ];
+        App::db()->update('salary_advances', $fields, ['id' => $advanceId]);
+        $locks->markDirty(null, min($advance['settlement_start'], $data['settlement_start']));
+        App::audit()->log('advance.updated', 'salary_advance', $advanceId, 'Salary advance edited', $advance, $fields, $userId);
+    }
+
+    /** Corrects a manual repayment that was typed wrongly (payroll deductions change only through payroll). */
+    public function updateSettlement(int $settlementId, int $amountMinor, string $notes, ?int $userId): int
+    {
+        return App::db()->transaction(function ($db) use ($settlementId, $amountMinor, $notes, $userId): int {
+            $s = $this->manualSettlement($settlementId);
+            $advance = $db->fetch('SELECT * FROM salary_advances WHERE id = :id FOR UPDATE', ['id' => $s['advance_id']]);
+            $others = Money::toMinor((string) $db->fetchValue('SELECT COALESCE(SUM(amount),0) FROM advance_settlements WHERE advance_id = :a AND id <> :id', ['a' => $s['advance_id'], 'id' => $settlementId]));
+            $max = Money::toMinor($advance['amount']) - $others;
+            if ($amountMinor <= 0 || $amountMinor > $max) {
+                throw new BusinessRuleException('The amount must be between 0 and ' . money(Money::fromMinor($max)) . '.');
+            }
+            $db->update('advance_settlements', ['amount' => Money::fromMinor($amountMinor), 'notes' => $notes], ['id' => $settlementId]);
+            $this->refreshStatus($db, $advance, $others + $amountMinor);
+            App::get(PayrollLockService::class)->markDirty(null, $s['period']);
+            App::audit()->log('advance.settlement_updated', 'salary_advance', (int) $advance['id'], 'Manual repayment corrected from ' . money($s['amount']) . ' to ' . money(Money::fromMinor($amountMinor)), $s, ['amount' => Money::fromMinor($amountMinor), 'notes' => $notes], $userId);
+            return (int) $advance['id'];
+        });
+    }
+
+    public function deleteSettlement(int $settlementId, ?int $userId): int
+    {
+        return App::db()->transaction(function ($db) use ($settlementId, $userId): int {
+            $s = $this->manualSettlement($settlementId);
+            $advance = $db->fetch('SELECT * FROM salary_advances WHERE id = :id FOR UPDATE', ['id' => $s['advance_id']]);
+            $db->delete('advance_settlements', ['id' => $settlementId]);
+            $left = Money::toMinor((string) $db->fetchValue('SELECT COALESCE(SUM(amount),0) FROM advance_settlements WHERE advance_id = :a', ['a' => $s['advance_id']]));
+            $this->refreshStatus($db, $advance, $left);
+            App::get(PayrollLockService::class)->markDirty(null, $s['period']);
+            App::audit()->log('advance.settlement_deleted', 'salary_advance', (int) $advance['id'], 'Manual repayment of ' . money($s['amount']) . ' deleted', $s, null, $userId);
+            return (int) $advance['id'];
+        });
+    }
+
+    private function manualSettlement(int $id): array
+    {
+        $s = App::db()->fetch('SELECT * FROM advance_settlements WHERE id = :id', ['id' => $id]) ?? throw new BusinessRuleException('Repayment not found.');
+        if ($s['method'] !== 'manual') {
+            throw new BusinessRuleException('Payroll deductions can only be changed by reopening that payroll.');
+        }
+        return $s;
+    }
+
+    private function refreshStatus($db, array $advance, int $settledMinor): void
+    {
+        if ($advance['status'] !== 'cancelled') {
+            $db->update('salary_advances', ['status' => $settledMinor >= Money::toMinor($advance['amount']) ? 'settled' : 'active'], ['id' => $advance['id']]);
+        }
+    }
+
     public function cancel(int $advanceId, ?int $userId): void
     {
         $advance = App::db()->fetch('SELECT * FROM salary_advances WHERE id = :id', ['id' => $advanceId]);
