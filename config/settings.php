@@ -180,6 +180,8 @@ return [
             'help' => 'Tracking stops at this time. The day is then decided from the active hours.'],
         'wfh_required_minutes' => ['label' => 'Work from home: active minutes needed for Present', 'type' => 'int', 'default' => '400',
             'help' => '400 = 6 hours 40 minutes. At least half of it = Half Day Absent, less = Absent. The app congratulates the employee once it is reached.'],
+        'wfh_saturday_minutes' => ['label' => 'Work from home on Saturday: active minutes needed for Present', 'type' => 'int', 'default' => '280',
+            'help' => '280 = 4 hours 40 minutes. Used instead of the minutes above when a work-from-home day is a Saturday. 0 = same as other days.'],
         'remote_distraction_words' => ['label' => 'Counts as idle when the open window shows', 'type' => 'string', 'default' => 'youtube, netflix, facebook, instagram, tiktok, prime video, twitch',
             'help' => 'Comma separated. When the window in front shows one of these (e.g. a YouTube video), that time is idle and the employee is told to get back to work. Leave empty to turn off.'],
         'remote_shots_per_hour' => ['label' => 'Random screenshots per hour', 'type' => 'int', 'default' => '6',

@@ -75,7 +75,11 @@ final class TimeTrackerService
         if ($end <= $start) {
             $end = $end->modify('+1 day');
         }
-        return ['start' => $start, 'end' => $end, 'minutes' => max(30, $s->int('wfh_required_minutes', 400))];
+        $minutes = $s->int('wfh_required_minutes', 400);
+        if ((int) date('N', strtotime($date)) === 6 && $s->int('wfh_saturday_minutes', 280) > 0) {
+            $minutes = $s->int('wfh_saturday_minutes', 280); // Saturday is a shorter day
+        }
+        return ['start' => $start, 'end' => $end, 'minutes' => max(30, $minutes)];
     }
 
     /** The fixed break for a day, or null (work-from-home days have none: idle time already does not count). */
