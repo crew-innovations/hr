@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -235,7 +235,8 @@ class Tracker:
         return self._running
 
     def start(self):
-        if self._running:
+        # Start always works: if an earlier run got stuck (e.g. after a network change), begin a fresh one
+        if self._running and getattr(self, "_thread", None) is not None and self._thread.is_alive():
             return
         self._running = True
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -285,9 +286,12 @@ class Tracker:
 
     def _session(self, config):
         res = self._post("/api/tracker/start", data={})
-        body = res.json()
+        try:
+            body = res.json()
+        except ValueError:
+            body = {"ok": False, "message": "The HR site did not answer properly (HTTP %d). Retrying..." % res.status_code}
         if not body.get("ok"):
-            self.on_status(body.get("message") or "Could not start.")
+            self.on_alert("off", "Could not start: " + (body.get("message") or "unknown reason") + " - retrying every minute.")
             self._sleep(60)
             return
         self.session_token = body["token"]

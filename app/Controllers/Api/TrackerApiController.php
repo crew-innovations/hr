@@ -63,8 +63,10 @@ final class TrackerApiController extends Controller
             // the native agent always monitors keyboard/mouse, so the activity check is implicit
             $r = $this->tracker()->start($this->employeeId($request), true, $request->ip(), $request->userAgent());
         } catch (\App\Exceptions\BusinessRuleException $e) {
+            $this->shotProblem($request, 'Could not start: ' . $e->getMessage()); // shown to HR on Remote Workers
             return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
         }
+        $this->shotProblem($request, null); // started fine: clear any old problem note
         // old desktop apps can't update themselves: tell the worker to get the new one
         $latest = TimeTrackerService::latestAgentVersion();
         $mine = (string) ($request->header('X-Agent-Version') ?? '0');
