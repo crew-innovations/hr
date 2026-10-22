@@ -67,6 +67,7 @@ final class PortalController extends Controller
         $employee = $this->employee();
         $period = Period::current();
         return $this->page('portal/dashboard', [
+            'trackerUpdate' => \App\Services\TimeTrackerService::needsAppUpdate(App::get(\App\Services\AgentTokenService::class)->activeFor((int) $employee['id'])),
             'docRequests' => App::get(OnboardingService::class)->openDocumentRequests($this->employeeId()),
             'announcements' => App::get(\App\Services\AnnouncementService::class)->forEmployee($employee),
             'title' => 'Home',
@@ -104,7 +105,8 @@ final class PortalController extends Controller
             'remoteToday' => App::get(LeaveRequestService::class)->remoteDay((int) $employee['id'], date('Y-m-d')) !== null,
             'trackerAllowed' => $this->trackerAllowed($employee),
             'trackerToken' => $this->pullTrackerToken(),
-            'trackerAgent' => App::get(\App\Services\AgentTokenService::class)->activeFor((int) $employee['id']),
+            'trackerAgent' => $agent = App::get(\App\Services\AgentTokenService::class)->activeFor((int) $employee['id']),
+            'trackerUpdate' => \App\Services\TimeTrackerService::needsAppUpdate($agent),
         ]);
     }
 
@@ -466,7 +468,9 @@ final class PortalController extends Controller
 
     public function trackerApp(Request $request): Response
     {
-        if (!$this->trackerAllowed($this->employee())) {
+        $employee = $this->employee();
+        // anyone who already uses the tracker may download the new version
+        if (!$this->trackerAllowed($employee) && App::get(\App\Services\AgentTokenService::class)->activeFor((int) $employee['id']) === null) {
             throw new HttpException(403);
         }
         $path = base_path('resources/tracker-agent.zip');

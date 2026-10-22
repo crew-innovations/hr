@@ -148,6 +148,16 @@ final class TrackerController extends Controller
         };
     }
 
+    /** Switch the "download the new Crew Tracker" portal notice off / on for one employee. */
+    public function toggleUpdateNotice(Request $request, string $id): Response
+    {
+        $ag = $this->findOrFail('SELECT a.id, a.employee_id, a.skip_update_notice, e.full_name FROM tracker_agents a JOIN employees e ON e.id = a.employee_id WHERE a.id = :id', ['id' => $this->intParam($id)]);
+        $off = (int) $ag['skip_update_notice'] === 1 ? 0 : 1;
+        $this->db()->update('tracker_agents', ['skip_update_notice' => $off], ['id' => $ag['id']]);
+        App::audit()->log('tracker.update_notice', 'employee', $ag['employee_id'], 'Crew Tracker update notice ' . ($off ? 'switched off' : 'switched on') . ' for ' . $ag['full_name']);
+        return $this->redirect('/tracker', $off ? $ag['full_name'] . ' will not be asked to update the tracker.' : $ag['full_name'] . ' will see the update notice again.');
+    }
+
     public function restartTracker(Request $request, string $id): Response
     {
         $e = $this->findOrFail('SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $this->intParam($id)]);

@@ -250,6 +250,14 @@ final class TimeTrackerService
         return $agent === null || version_compare((string) ($agent['app_version'] ?? '0'), '1.1.0', '>=');
     }
 
+    /** The employee's Crew Tracker is older than the one on the server (and HR has not switched the notice off). */
+    public static function needsAppUpdate(?array $agent): bool
+    {
+        $latest = self::latestAgentVersion();
+        return $agent !== null && $latest !== null && empty($agent['skip_update_notice'])
+            && version_compare((string) ($agent['app_version'] ?? '0'), $latest, '<');
+    }
+
     public static function latestAgentVersion(): ?string
     {
         $src = @file_get_contents(base_path('resources/tracker-agent/crew_tracker.py'), false, null, 0, 4096);

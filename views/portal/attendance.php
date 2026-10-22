@@ -1,3 +1,4 @@
+<?php if (!empty($trackerUpdate)): ?><a class="alert alert-warning" style="display:flex;text-decoration:none" href="<?= e(url('/portal/tracker-app')) ?>"><?= icon('download') ?><div><b>New Crew Tracker available.</b> Your tracker app is old. Tap here to download the new one, unzip it and open <b>Start Crew Tracker</b> — your token is kept.</div></a><?php endif; ?>
 <?php if (!empty($remoteToday)): ?><div class="alert alert-info"><?= icon('monitor') ?><div><b>You work from home today.</b> Open the <b>Crew Tracker</b> app on your computer and press <b>Start</b> — it records your time and attendance automatically. You do not sign in here.</div></div><?php endif; ?>
 <?php if (!empty($trackerAllowed)): ?>
 <div class="card" id="tracker-setup" style="margin-bottom:14px"><div class="card-body">

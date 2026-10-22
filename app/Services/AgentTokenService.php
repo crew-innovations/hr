@@ -83,7 +83,7 @@ class AgentTokenService
     public function activeFor(int $employeeId): ?array
     {
         return App::db()->fetch(
-            'SELECT id, label, token_prefix, platform, app_version, last_seen_at, shot_error, shot_error_at, created_at FROM tracker_agents WHERE employee_id = :e AND revoked_at IS NULL ORDER BY id DESC LIMIT 1',
+            'SELECT id, label, token_prefix, platform, app_version, last_seen_at, shot_error, shot_error_at, skip_update_notice, created_at FROM tracker_agents WHERE employee_id = :e AND revoked_at IS NULL ORDER BY id DESC LIMIT 1',
             ['e' => $employeeId]
         );
     }

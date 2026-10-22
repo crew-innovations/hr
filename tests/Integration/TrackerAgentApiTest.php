@@ -200,6 +200,9 @@ final class TrackerAgentApiTest extends DatabaseTestCase
         $this->tokens->verify($agentToken, '5.6.7.8', 'windows', '1.0.0');
         $this->db->update('employees', ['shot_requested_at' => '2026-09-28 09:03:30'], ['id' => $id]);
         $this->assertFalse(TimeTrackerService::canShootNow($id));
+        $this->assertTrue(TimeTrackerService::needsAppUpdate($this->tokens->activeFor($id)), 'old app: portal shows the update notice');
+        $this->db->update('tracker_agents', ['skip_update_notice' => 1], ['employee_id' => $id]);
+        $this->assertFalse(TimeTrackerService::needsAppUpdate($this->tokens->activeFor($id)), 'HR switched it off for this employee');
         $this->assertFalse($this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:04:00'))['shoot_now']);
         $this->tokens->verify($agentToken, '5.6.7.8', 'windows', '1.1.0');
         $this->assertTrue($this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:05:00'))['shoot_now']);

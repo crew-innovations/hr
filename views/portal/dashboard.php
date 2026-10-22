@@ -1,3 +1,4 @@
+<?php if (!empty($trackerUpdate)): ?><a class="alert alert-warning" style="display:flex;text-decoration:none" href="<?= e(url('/portal/tracker-app')) ?>"><?= icon('download') ?><div><b>New Crew Tracker available.</b> Your tracker app is old. Tap here to download the new one, unzip it and open <b>Start Crew Tracker</b> — your token is kept.</div></a><?php endif; ?>
 <?php if (!empty($docRequests)):
     $docDays = max(1, (int) setting('document_request_days', 7));
     $docCreated = min(array_map(fn ($q) => strtotime((string) ($q['created_at'] ?? 'now')), $docRequests));
