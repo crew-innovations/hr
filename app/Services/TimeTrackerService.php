@@ -339,6 +339,28 @@ final class TimeTrackerService
         ];
     }
 
+    /**
+     * The app was offline for a while (e.g. switching from a phone hotspot to Wi-Fi) and the session was
+     * closed as "lost". When it comes back within the hour and nothing else took over, carry on with the
+     * same session instead of stopping the tracker. The offline gap itself is not counted.
+     */
+    private function resumeIfLost(array $s, DateTimeImmutable $now): array
+    {
+        if ($s['ended_at'] === null || $s['end_reason'] !== 'lost') {
+            return $s;
+        }
+        $last = new DateTimeImmutable($s['last_beat_at']);
+        $employee = $this->emp((int) $s['employee_id']);
+        $other = App::db()->fetchValue('SELECT id FROM time_sessions WHERE employee_id = :e AND ended_at IS NULL AND id <> :id', ['e' => $s['employee_id'], 'id' => $s['id']]);
+        if ($other || $now->getTimestamp() - $last->getTimestamp() > 3600 || $now >= $this->windowEnd($employee, $s['work_date'])) {
+            return $s;
+        }
+        App::db()->query('UPDATE time_sessions SET ended_at = NULL, end_reason = NULL WHERE id = :id', ['id' => $s['id']]);
+        $s['ended_at'] = null;
+        $s['end_reason'] = null;
+        return $s;
+    }
+
     private function session(int $employeeId, string $token): array
     {
         $s = App::db()->fetch('SELECT * FROM time_sessions WHERE token = :t AND employee_id = :e', ['t' => $token, 'e' => $employeeId]);
@@ -355,7 +377,7 @@ final class TimeTrackerService
     public function beat(int $employeeId, string $token, string $state, ?DateTimeImmutable $now = null): array
     {
         $now ??= new DateTimeImmutable();
-        $s = $this->session($employeeId, $token);
+        $s = $this->resumeIfLost($this->session($employeeId, $token), $now);
         if ($s['ended_at'] !== null) {
             return ['ok' => false, 'stop' => true, 'reason' => $s['end_reason'] === 'replaced' ? 'Tracking continues in another window or computer.' : 'Tracking has stopped.', 'today' => $this->today($employeeId, $s['work_date'])];
         }
@@ -471,7 +493,7 @@ final class TimeTrackerService
     /** Shared guards before a screenshot is accepted: session live, not break, under the hourly cap. */
     private function assertCanShoot(int $employeeId, string $token, DateTimeImmutable $now): array
     {
-        $s = $this->session($employeeId, $token);
+        $s = $this->resumeIfLost($this->session($employeeId, $token), $now);
         if ($s['ended_at'] !== null) {
             throw new BusinessRuleException('Tracking has stopped.');
         }

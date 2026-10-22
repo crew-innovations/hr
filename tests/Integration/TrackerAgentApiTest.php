@@ -212,4 +212,21 @@ final class TrackerAgentApiTest extends DatabaseTestCase
         $this->assertMatchesRegularExpression('/^\d+\.\d+\.\d+$/', (string) TimeTrackerService::latestAgentVersion());
         $this->assertSame(TimeTrackerService::latestAgentVersion(), $this->t->agentConfig($id, new DateTimeImmutable('2026-09-28 10:00:00'))['agent_version']);
     }
+
+    public function testSwitchingNetworksResumesTheSameSession(): void
+    {
+        $id = $this->remote('Agent Wifi');
+        $token = $this->t->start($id, true, '5.6.7.8', 'CrewTracker/1.2', new DateTimeImmutable('2026-09-28 09:00:00'))['token'];
+        $this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:01:00'));
+        // offline for 8 minutes: the server closes the session as lost
+        $this->t->closeStale(new DateTimeImmutable('2026-09-28 09:08:00'));
+        $this->assertSame('lost', $this->db->fetchValue('SELECT end_reason FROM time_sessions WHERE token = :t', ['t' => $token]));
+        // back online on Wi-Fi: same session continues, no stop
+        $r = $this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:09:00'));
+        $this->assertFalse($r['stop']);
+        $this->assertNull($this->db->fetchValue('SELECT ended_at FROM time_sessions WHERE token = :t', ['t' => $token]));
+        // a session lost long ago is not revived
+        $this->t->closeStale(new DateTimeImmutable('2026-09-28 09:20:00'));
+        $this->assertTrue($this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 11:00:00'))['stop']);
+    }
 }

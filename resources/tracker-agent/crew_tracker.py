@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -305,8 +305,13 @@ class Tracker:
         self.on_alert("ok", body.get("message") or "Tracking on.")
 
         next_beat = time.time()
-        # schedule the first screenshot at a random point in the first block
-        next_shot = time.time() + random.randint(5, block_seconds)
+        # first screenshot within the first few minutes; after a reconnect keep the existing plan
+        planned = getattr(self, "_next_shot", 0)
+        if planned and time.time() < planned <= time.time() + block_seconds:
+            next_shot = planned
+        else:
+            next_shot = time.time() + random.randint(30, min(180, block_seconds))
+        retries = 0
 
         while self._running and self.session_token:
             if ends_at and now_utc() >= ends_at:
@@ -318,9 +323,13 @@ class Tracker:
                 self._beat(idle_minutes)
                 next_beat = now + beat_seconds
             if now >= next_shot:
-                self._shot()
-                next_shot = now + block_seconds  # one per block, at a fresh random offset next loop
-                next_shot = time.time() + random.randint(int(block_seconds * 0.2), block_seconds)
+                if self._shot() or retries >= 5:
+                    retries = 0
+                    next_shot = time.time() + random.randint(int(block_seconds * 0.3), block_seconds)
+                else:
+                    retries += 1
+                    next_shot = time.time() + 60  # no internet / server busy: try again in a minute
+                self._next_shot = next_shot
             time.sleep(1)
 
     def _state(self, idle_minutes):
@@ -385,12 +394,13 @@ class Tracker:
                               "You can now sign out - press Stop. Or keep working, the tracker stays on." % (need, worked))
             elif state == "active":
                 self.on_status("Tracking - worked %s today" % worked)
-        except requests.RequestException:
-            self.on_status("Offline - retrying...")
+        except Exception:
+            # no internet, switching networks, or a Wi-Fi login page: keep the session and retry
+            self.on_status("Offline - reconnecting... (tracking resumes by itself)")
 
     def _shot(self):
         if self.session_token is None:
-            return
+            return False
         state = self._state(5)
         if state == "distracted":
             state = "idle"
@@ -408,7 +418,7 @@ class Tracker:
             data = buf.getvalue()
         except Exception as exc:
             self._shot_failed("Could not capture the screen on this computer: %s" % exc)
-            return  # never stop time tracking
+            return True  # a capture problem is not fixed by retrying at once; never stop time tracking
 
         try:
             if self._storage in ("s3", "gdrive"):
@@ -419,7 +429,7 @@ class Tracker:
                 body = res.json()
                 if not body.get("ok"):
                     self.on_status("Screenshot problem: %s" % (body.get("message") or "server refused"))
-                    return
+                    return False
                 up = requests.put(body["upload_url"], data=data,
                                   headers={"Content-Type": body.get("content_type", "image/jpeg")}, timeout=30)
                 if up.status_code < 300:
@@ -432,8 +442,10 @@ class Tracker:
                     if file_id:
                         payload["file_id"] = file_id
                     self._post("/api/tracker/shot-done", data=payload)
+                    return True
                 else:
                     self._shot_failed("Upload to screenshot storage failed (HTTP %d): %s" % (up.status_code, up.text[:150]))
+                    return False
             else:
                 res = self._post("/api/tracker/shot",
                                  data={"token": self.session_token, "activity": state},
@@ -446,10 +458,14 @@ class Tracker:
                     self.on_status("Screenshot problem: %s" % (msg or "HTTP %d" % res.status_code))
                     if res.status_code != 422:  # 422 = refused by the server, already recorded there
                         self._shot_failed("Server did not accept the screenshot (HTTP %d) %s" % (res.status_code, msg))
-        except requests.RequestException as exc:
-            self._shot_failed("Network problem while sending the screenshot: %s" % exc)
+                    return False
+                return True
+        except requests.RequestException:
+            self.on_status("No internet - the screenshot will be sent again in a minute.")
+            return False
         except Exception as exc:
             self._shot_failed("Screenshot error: %s" % exc)
+            return False
 
     def _shot_failed(self, message):
         """Tell HR (and the worker) why a screenshot failed - never silently."""
