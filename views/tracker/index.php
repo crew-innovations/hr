@@ -28,6 +28,24 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
     <span>Screenshots are stored in: <b><?= e($storeLabel) ?></b><?php if (($storageMode ?? 'server') === 'server'): ?> · <a href="<?= e(url('/settings/remote')) ?>">change</a><?php else: ?> <span class="badge badge-green">off this server</span><?php endif; ?></span>
     <?php if (can('attendance.edit')): ?><form method="post" action="<?= e(url('/tracker/storage-test')) ?>" style="display:inline"><?= csrf_field() ?><button class="btn btn-xs" type="submit"><?= icon('check-circle', 'icon icon-sm') ?> Test storage now</button></form><?php endif; ?>
 </div>
+<?php if (!empty($issues)): ?>
+<div class="card mb-2" style="border-left:4px solid var(--red,#dc2626)">
+    <div class="card-head"><h2><?= icon('alert') ?> Tracker issues (<?= count($issues) ?>)</h2></div>
+    <div class="table-wrap"><table class="table table-compact">
+        <thead><tr><th>Employee</th><th>Problem</th><th>How to fix</th><th></th></tr></thead>
+        <tbody><?php foreach ($issues as $is): $emp = $is['employee']; ?>
+            <tr><td class="strong nowrap"><?= e($emp['full_name']) ?><div class="small muted"><?= $is['at'] ? e(date('d M, h:i A', strtotime($is['at']))) : '' ?></div></td>
+                <td class="small" style="max-width:320px;white-space:normal"><?= e($is['problem']) ?></td>
+                <td class="small" style="max-width:380px;white-space:normal"><?= e($is['fix']) ?></td>
+                <td class="actions nowrap"><?php if (can('attendance.edit')): ?>
+                    <form method="post" action="<?= e(url('/tracker/' . $emp['id'] . '/restart')) ?>" style="display:inline" data-confirm="Restart the tracker for <?= e($emp['full_name']) ?>?"><?= csrf_field() ?><button class="btn btn-xs btn-primary" type="submit"><?= icon('refresh', 'icon icon-sm') ?> Restart tracker</button></form>
+                    <form method="post" action="<?= e(url('/tracker/' . $emp['id'] . '/resolve')) ?>" style="display:inline"><?= csrf_field() ?><button class="btn btn-xs" type="submit"><?= icon('check', 'icon icon-sm') ?> Resolved</button></form>
+                <?php endif; ?></td></tr>
+        <?php endforeach; ?></tbody>
+    </table></div>
+    <div class="card-body small muted" style="border-top:1px solid var(--border)">Every problem is also saved in the audit log. "Restart tracker" makes their app start a fresh session by itself; "New token" (below) if their token was lost.</div>
+</div>
+<?php endif; ?>
 <?php if (!empty($newToken)): ?>
 <div class="alert alert-success">
     <?= icon('key') ?>

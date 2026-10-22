@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -279,8 +279,9 @@ class Tracker:
                 self.on_status("Offline - will keep trying...")
                 self._sleep(backoff)
                 backoff = min(backoff * 2, 60)
-            except Exception as exc:  # never crash the agent
+            except Exception as exc:  # never crash the agent; HR sees it (Remote Workers + audit log)
                 self.on_status("Problem: %s" % exc)
+                self._shot_failed("App error: %s" % exc)
                 self._sleep(30)
         self.on_stop("Stopped.")
 
@@ -473,7 +474,7 @@ class Tracker:
 
     def _shot_failed(self, message):
         """Tell HR (and the worker) why a screenshot failed - never silently."""
-        self.on_status("Screenshot problem - HR has been told.")
+        self.on_status("Problem reported to HR: " + message[:120])
         try:
             self._post("/api/tracker/shot-failed", data={"message": message[:250]})
         except Exception:

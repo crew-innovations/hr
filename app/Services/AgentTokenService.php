@@ -70,6 +70,11 @@ class AgentTokenService
     /** Remembers why the app's last screenshot failed (null clears it after a good one). */
     public function shotProblem(int $agentId, ?string $message): void
     {
+        // every new problem (crash, failed screenshot, could not start) is kept in the audit log
+        $row = App::db()->fetch('SELECT a.employee_id, a.shot_error, e.full_name FROM tracker_agents a JOIN employees e ON e.id = a.employee_id WHERE a.id = :id', ['id' => $agentId]);
+        if ($message !== null && $row !== null && $row['shot_error'] !== mb_substr($message, 0, 255)) {
+            App::audit()->log('tracker.problem', 'employee', (int) $row['employee_id'], 'Crew Tracker problem for ' . $row['full_name'] . ': ' . mb_substr($message, 0, 400));
+        }
         App::db()->update('tracker_agents', $message === null ? ['shot_error' => null, 'shot_error_at' => null]
             : ['shot_error' => mb_substr($message, 0, 255), 'shot_error_at' => date('Y-m-d H:i:s')], ['id' => $agentId]);
     }

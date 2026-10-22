@@ -75,7 +75,7 @@ final class TimeTrackerService
         if ($end <= $start) {
             $end = $end->modify('+1 day');
         }
-        $minutes = $s->int('wfh_required_minutes', 400);
+        $minutes = $s->int('wfh_required_minutes', 420);
         if ((int) date('N', strtotime($date)) === 6 && $s->int('wfh_saturday_minutes', 280) > 0) {
             $minutes = $s->int('wfh_saturday_minutes', 280); // Saturday is a shorter day
         }
@@ -359,6 +359,14 @@ final class TimeTrackerService
         $s['ended_at'] = null;
         $s['end_reason'] = null;
         return $s;
+    }
+
+    /** HR "Restart tracker": closes any open session so the app starts a fresh one by itself within a minute. */
+    public function restartFor(int $employeeId, ?int $userId): void
+    {
+        App::db()->query("UPDATE time_sessions SET ended_at = last_beat_at, end_reason = 'stopped' WHERE employee_id = :e AND ended_at IS NULL", ['e' => $employeeId]);
+        App::db()->query('UPDATE tracker_agents SET shot_error = NULL, shot_error_at = NULL WHERE employee_id = :e', ['e' => $employeeId]);
+        App::audit()->log('tracker.restarted', 'employee', $employeeId, 'HR restarted the Crew Tracker', null, null, $userId);
     }
 
     private function session(int $employeeId, string $token): array
@@ -850,6 +858,7 @@ final class TimeTrackerService
         foreach ($stale as $s) {
             $at = new DateTimeImmutable($s['last_beat_at']);
             App::db()->query("UPDATE time_sessions SET ended_at = last_beat_at, end_reason = 'lost' WHERE id = :id AND ended_at IS NULL", ['id' => $s['id']]);
+            App::audit()->log('tracker.offline', 'employee', (int) $s['employee_id'], 'Crew Tracker went offline at ' . $at->format('h:i A') . ' (no internet, PC off or app closed)');
             $this->alertStopped((int) $s['employee_id'], $s, 'lost', $at);
         }
         return count($stale);

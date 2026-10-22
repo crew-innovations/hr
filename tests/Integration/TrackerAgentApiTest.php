@@ -209,6 +209,12 @@ final class TrackerAgentApiTest extends DatabaseTestCase
         $this->assertSame('Could not capture the screen', $this->tokens->activeFor($id)['shot_error']);
         $this->tokens->shotProblem($agentId, null);
         $this->assertNull($this->tokens->activeFor($id)['shot_error']);
+        $this->assertGreaterThan(0, (int) $this->db->fetchValue("SELECT COUNT(*) FROM audit_logs WHERE action = 'tracker.problem'"));
+        // HR "Restart tracker" ends the open session and clears the problem
+        $this->tokens->shotProblem($agentId, 'App error: boom');
+        $this->t->restartFor($id, null);
+        $this->assertNull($this->tokens->activeFor($id)['shot_error']);
+        $this->assertSame(0, (int) $this->db->fetchValue('SELECT COUNT(*) FROM time_sessions WHERE employee_id = :e AND ended_at IS NULL', ['e' => $id]));
         $this->assertMatchesRegularExpression('/^\d+\.\d+\.\d+$/', (string) TimeTrackerService::latestAgentVersion());
         $this->assertSame(TimeTrackerService::latestAgentVersion(), $this->t->agentConfig($id, new DateTimeImmutable('2026-09-28 10:00:00'))['agent_version']);
     }

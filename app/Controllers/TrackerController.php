@@ -38,7 +38,23 @@ final class TrackerController extends Controller
             );
         }
         unset($row);
+        // problems HR can see and fix in one place
+        $issues = [];
+        foreach ($rows as $row) {
+            $ag = $row['agent'] ?? null;
+            if ($ag && !empty($ag['shot_error'])) {
+                $issues[] = ['employee' => $row, 'problem' => $ag['shot_error'], 'at' => $ag['shot_error_at'], 'fix' => self::fixFor((string) $ag['shot_error'])];
+            } elseif ($date === date('Y-m-d') && !$row['today']['online']) {
+                $lost = $this->db()->fetch("SELECT ended_at FROM time_sessions WHERE employee_id = :e AND work_date = :d ORDER BY id DESC LIMIT 1", ['e' => (int) $row['id'], 'd' => $date]);
+                $reason = $lost ? $this->db()->fetchValue('SELECT end_reason FROM time_sessions WHERE employee_id = :e AND work_date = :d ORDER BY id DESC LIMIT 1', ['e' => (int) $row['id'], 'd' => $date]) : null;
+                if ($reason === 'lost') {
+                    $issues[] = ['employee' => $row, 'problem' => 'Went offline at ' . date('h:i A', strtotime((string) $lost['ended_at'])) . ' and has not come back.', 'at' => $lost['ended_at'],
+                        'fix' => 'Their internet dropped, the PC was turned off or the app was closed. Ask them to check the internet and press Start in Crew Tracker.'];
+                }
+            }
+        }
         return $this->view('tracker/index', [
+            'issues' => $issues,
             'title' => 'Remote workers',
             'date' => $date,
             'rows' => $rows,
@@ -113,6 +129,38 @@ final class TrackerController extends Controller
     {
         App::get(\App\Services\LeaveRequestService::class)->cancelRemoteDay($this->intParam($id), $this->userId());
         return $this->redirect('/tracker/wfh', 'Work-from-home day removed.');
+    }
+
+    /** Plain-language fix for a problem the Crew Tracker app reported. */
+    private static function fixFor(string $problem): string
+    {
+        $p = strtolower($problem);
+        return match (true) {
+            str_contains($p, 'only for remote workers') => 'Today is not set as their work-from-home day. Add it on the Work from Home page — the app then starts by itself.',
+            str_contains($p, 'already marked absent'), str_contains($p, 'you are on') => 'Their attendance for today says Absent / Leave. Change today\'s attendance for them, then the app starts by itself.',
+            str_contains($p, 'not started yet'), str_contains($p, 'starts at'), str_contains($p, 'shift is over') => 'They tried outside the allowed hours. Nothing to fix.',
+            str_contains($p, 'profile must be approved') => 'Approve their profile on the Employees page.',
+            str_contains($p, 'capture the screen') => 'Their PC blocked the screen capture. Ask them to close Crew Tracker and open it again; if it repeats, restart the PC.',
+            str_contains($p, 'storage'), str_contains($p, 'upload') => 'Screenshot storage problem on our side. Press "Test storage now" above; for Google Drive reconnect it in Settings → Remote work.',
+            str_contains($p, 'too many') => 'Too many screenshots in one hour — it fixes itself.',
+            str_contains($p, 'network'), str_contains($p, 'internet') => 'Their internet is weak or dropped. It retries by itself.',
+            default => 'Press "Restart tracker". If it continues, ask them to close and reopen Crew Tracker, or give them a new token.',
+        };
+    }
+
+    public function restartTracker(Request $request, string $id): Response
+    {
+        $e = $this->findOrFail('SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $this->intParam($id)]);
+        App::get(TimeTrackerService::class)->restartFor((int) $e['id'], $this->userId());
+        return $this->redirect('/tracker', 'Tracker restarted for ' . $e['full_name'] . '. If their app is open it starts again by itself within a minute.');
+    }
+
+    public function resolveIssue(Request $request, string $id): Response
+    {
+        $e = $this->findOrFail('SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $this->intParam($id)]);
+        $this->db()->query('UPDATE tracker_agents SET shot_error = NULL, shot_error_at = NULL WHERE employee_id = :e', ['e' => $e['id']]);
+        App::audit()->log('tracker.problem_resolved', 'employee', $e['id'], 'Crew Tracker problem marked resolved for ' . $e['full_name']);
+        return $this->redirect('/tracker', 'Marked as resolved.');
     }
 
     /** Issues (or rotates) the desktop-app token for one remote worker. Shown once. */

@@ -3,7 +3,7 @@
  * HR: choose who works from home and on which dates (e.g. office renovation).
  * @var list<array> $employees @var list<array> $days @var \App\Services\SettingsService $settings
  */
-$mins = (int) $settings->int('wfh_required_minutes', 400);
+$mins = (int) $settings->int('wfh_required_minutes', 420);
 $t = static fn (string $v) => date('h:i A', strtotime($v));
 ?>
 <div class="page-head">
