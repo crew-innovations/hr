@@ -76,8 +76,8 @@ final class TimeTrackerService
             $end = $end->modify('+1 day');
         }
         $minutes = $s->int('wfh_required_minutes', 420);
-        if ((int) date('N', strtotime($date)) === 6 && $s->int('wfh_saturday_minutes', 280) > 0) {
-            $minutes = $s->int('wfh_saturday_minutes', 280); // Saturday is a shorter day
+        if ((int) date('N', strtotime($date)) === 6 && $s->int('wfh_saturday_minutes', 300) > 0) {
+            $minutes = $s->int('wfh_saturday_minutes', 300); // Saturday is a shorter day
         }
         return ['start' => $start, 'end' => $end, 'minutes' => max(30, $minutes)];
     }

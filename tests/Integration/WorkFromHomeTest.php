@@ -61,7 +61,7 @@ final class WorkFromHomeTest extends DatabaseTestCase
         $this->assertSame(400, $t->agentConfig($a, new DateTimeImmutable('2026-09-28 14:00:00'))['full_day_minutes']);
         // Saturday needs fewer hours (Settings → Remote work)
         App::get(LeaveRequestService::class)->grantRemoteDays([$a], '2026-10-03', '2026-10-03', '', null, new DateTimeImmutable('2026-10-02 10:00:00'));
-        $this->assertSame(280, $t->fullDayMinutes('2026-10-03', $emp));
+        $this->assertSame(300, $t->fullDayMinutes('2026-10-03', $emp), '5 hours on Saturday by default');
         App::settings()->set('wfh_saturday_minutes', '0');
         $this->assertSame(400, $t->fullDayMinutes('2026-10-03', $emp));
         App::settings()->set('wfh_saturday_minutes', '280');
