@@ -136,6 +136,9 @@ final class TrackerController extends Controller
     {
         $p = strtolower($problem);
         return match (true) {
+            str_contains($p, 'could not connect') && str_contains($p, 'antivirus') => 'Their PC could not make a secure connection to the HR site. Ask them to allow Crew Tracker (python / pythonw) in their antivirus or turn off its "HTTPS scanning", and to switch off any VPN.',
+            str_contains($p, 'could not connect') && str_contains($p, 'date / time') => 'The date / time on their PC is wrong. Ask them to set it to automatic in Windows settings.',
+            str_contains($p, 'could not connect') => 'Their PC could not reach the HR site for a while (internet, firewall or VPN). It is working again now.',
             str_contains($p, 'only for remote workers') => 'Today is not set as their work-from-home day. Add it on the Work from Home page — the app then starts by itself.',
             str_contains($p, 'already marked absent'), str_contains($p, 'you are on') => 'Their attendance for today says Absent / Leave. Change today\'s attendance for them, then the app starts by itself.',
             str_contains($p, 'not started yet'), str_contains($p, 'starts at'), str_contains($p, 'shift is over') => 'They tried outside the allowed hours. Nothing to fix.',

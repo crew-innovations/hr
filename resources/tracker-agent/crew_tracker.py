@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.2.3"
+APP_VERSION = "1.2.4"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -43,6 +43,66 @@ CONFIG_FILE = os.path.join(DATA_DIR, "config.ini")
 UPDATE_FILE = os.path.join(DATA_DIR, "crew_tracker.py")
 LEGACY_CONFIGS = [os.path.join(os.path.dirname(os.path.abspath(p)), "config.ini")
                   for p in (__file__, sys.executable if getattr(sys, "frozen", False) else __file__)]
+
+
+def _trust_windows_certificates():
+    """Trust the same certificates as the browser (Windows store + the normal list), so antivirus
+    HTTPS scanning or a company proxy does not make the app look offline. Verification stays ON."""
+    try:
+        import ssl
+        if not hasattr(ssl, "enum_certificates"):
+            return
+        import certifi
+        pems = [open(certifi.where(), encoding="utf-8").read()]
+        for store in ("ROOT", "CA"):
+            for cert, enc, _trust in ssl.enum_certificates(store):
+                if enc == "x509_asn":
+                    pems.append(ssl.DER_cert_to_PEM_cert(cert))
+        os.makedirs(DATA_DIR, exist_ok=True)
+        path = os.path.join(DATA_DIR, "ca-bundle.pem")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("\n".join(pems))
+        os.environ["REQUESTS_CA_BUNDLE"] = path
+    except Exception:
+        pass
+
+
+def _ipv4_only():
+    """Some home routers have broken IPv6: fall back to IPv4 like a browser does."""
+    try:
+        import socket
+        import urllib3.util.connection as conn
+        conn.allowed_gai_family = lambda: socket.AF_INET
+    except Exception:
+        pass
+
+
+def describe_error(exc):
+    """A short, plain reason for a connection problem."""
+    text = str(exc)
+    if datetime.now().year < 2025:
+        return "the date / time on this computer is wrong - fix it in Windows settings"
+    if isinstance(exc, requests.exceptions.SSLError) or "CERTIFICATE" in text.upper() or "SSL" in text.upper():
+        return "secure connection blocked (antivirus HTTPS scanning, firewall or VPN)"
+    if isinstance(exc, requests.exceptions.Timeout):
+        return "the HR site is not answering (slow or blocked internet)"
+    if "getaddrinfo" in text or "Name or service" in text or "NameResolution" in text:
+        return "cannot find the HR site (DNS) - check the site address"
+    if isinstance(exc, requests.exceptions.ProxyError):
+        return "a proxy / VPN is blocking the connection"
+    return text[:160]
+
+
+def log_problem(message):
+    try:
+        os.makedirs(DATA_DIR, exist_ok=True)
+        path = os.path.join(DATA_DIR, "crew_tracker.log")
+        if os.path.exists(path) and os.path.getsize(path) > 200000:
+            os.replace(path, path + ".old")
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write("%s  %s\n" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), message))
+    except Exception:
+        pass
 
 
 def _version_tuple(v):
@@ -264,6 +324,11 @@ class Tracker:
                     self.on_stop("Token rejected.")
                     return
                 data = cfg.json().get("config", {})
+                if getattr(self, "_offline_reason", None):
+                    # connected again: tell HR why it could not connect before (Remote Workers + audit log)
+                    self._shot_failed("Could not connect for a while: %s" % self._offline_reason)
+                    self._offline_reason = None
+                    self._offline_count = 0
                 if not data.get("enabled", True):
                     self.on_status("Tracking is switched off by HR.")
                     self._sleep(60)
@@ -275,8 +340,14 @@ class Tracker:
                 self._storage = data.get("storage", "server")
                 self._session(data)
                 backoff = 5
-            except requests.RequestException:
-                self.on_status("Offline - will keep trying...")
+            except requests.RequestException as exc:
+                reason = describe_error(exc)
+                log_problem("Cannot connect: %r" % exc)
+                self._offline_reason = reason
+                self._offline_count = getattr(self, "_offline_count", 0) + 1
+                if self._offline_count == 2:
+                    _ipv4_only()  # browser works but we don't: try IPv4 only
+                self.on_status("Cannot connect - %s. Will keep trying..." % reason)
                 self._sleep(backoff)
                 backoff = min(backoff * 2, 60)
             except Exception as exc:  # never crash the agent; HR sees it (Remote Workers + audit log)
@@ -681,6 +752,7 @@ def run_headless():
 
 
 if __name__ == "__main__":
+    _trust_windows_certificates()
     if _run_newer_copy():
         sys.exit(0)
     if "--headless" in sys.argv:
