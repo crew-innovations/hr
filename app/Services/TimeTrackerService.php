@@ -390,7 +390,7 @@ final class TimeTrackerService
      * Heartbeat: adds the time since the last one as active or idle.
      * @return array{ok:bool,stop:bool,reason:?string,today:array<string,int>}
      */
-    public function beat(int $employeeId, string $token, string $state, ?DateTimeImmutable $now = null): array
+    public function beat(int $employeeId, string $token, string $state, ?DateTimeImmutable $now = null, ?string $window = null): array
     {
         $now ??= new DateTimeImmutable();
         $s = $this->resumeIfLost($this->session($employeeId, $token), $now);
@@ -404,6 +404,15 @@ final class TimeTrackerService
         $gap = $at->getTimestamp() - $last->getTimestamp();
         // a fixed break is never counted (flexible break: idle already does not count)
         $counted = $gap > 0 && $gap <= self::MAX_GAP ? $this->activeBetween($employee, $s['work_date'], $last, $at) : 0;
+        // what app / website was in front, and whether HR has paused this person ("mark idle")
+        $app = $this->classifyApp((string) $window);
+        $held = (int) App::db()->fetchValue('SELECT tracker_hold FROM employees WHERE id = :id', ['id' => $employeeId]) === 1;
+        if ($held || $app['category'] === 'distraction') {
+            $state = 'idle'; // HR paused them, or a distraction (WhatsApp / YouTube …) is in front
+        }
+        if ($window !== null && $gap > 0 && $gap <= self::MAX_GAP) {
+            $this->recordApp($employeeId, $s['work_date'], $app, $gap, $at);
+        }
         $active = $state === 'active';
         App::db()->query(
             'UPDATE time_sessions SET last_beat_at = :b, active_seconds = active_seconds + :a, idle_seconds = idle_seconds + :i,
@@ -421,7 +430,7 @@ final class TimeTrackerService
             'UPDATE employees SET shot_requested_at = NULL WHERE id = :id AND shot_requested_at IS NOT NULL AND shot_requested_at > :t',
             ['id' => $employeeId, 't' => $now->modify('-10 minutes')->format('Y-m-d H:i:s')]
         )->rowCount();
-        return ['ok' => true, 'stop' => false, 'reason' => null, 'shoot_now' => $shootNow, 'today' => $this->today($employeeId, $s['work_date'])];
+        return ['ok' => true, 'stop' => false, 'reason' => null, 'shoot_now' => $shootNow, 'held' => $held, 'today' => $this->today($employeeId, $s['work_date'])];
     }
 
     public function stop(int $employeeId, string $token, string $reason = 'stopped', ?DateTimeImmutable $now = null): void
@@ -762,6 +771,53 @@ final class TimeTrackerService
     }
 
     /** @return list<array<string,mixed>> */
+    /** Decides what an in-front window is: a distraction (WhatsApp / YouTube …) or a work app, and a short name. */
+    public function classifyApp(string $window): array
+    {
+        $title = trim(mb_strtolower($window));
+        if ($title === '') {
+            return ['key' => 'Other', 'category' => 'other'];
+        }
+        foreach ($this->distractionWords() as $word) {
+            if (mb_strpos($title, $word) !== false) {
+                return ['key' => ucwords($word), 'category' => 'distraction'];
+            }
+        }
+        // the application is usually the last part of the window title ("file.py - Visual Studio Code")
+        $parts = array_values(array_filter(array_map('trim', explode(' - ', $window)), fn ($p) => $p !== ''));
+        $name = $parts ? end($parts) : $window;
+        return ['key' => mb_substr($name, 0, 60), 'category' => 'work'];
+    }
+
+    /** Adds the seconds since the last beat to this employee's app/website usage for the day. */
+    private function recordApp(int $employeeId, string $date, array $app, int $seconds, DateTimeImmutable $at): void
+    {
+        App::db()->query(
+            'INSERT INTO time_app_usage (employee_id, work_date, app_key, category, seconds, last_at)
+             VALUES (:e, :d, :k, :c, :s, :t)
+             ON DUPLICATE KEY UPDATE seconds = seconds + VALUES(seconds), last_at = VALUES(last_at), category = VALUES(category)',
+            ['e' => $employeeId, 'd' => $date, 'k' => $app['key'], 'c' => $app['category'], 's' => max(0, min($seconds, self::MAX_GAP)), 't' => $at->format('Y-m-d H:i:s')]
+        );
+    }
+
+    /** @return list<array<string,mixed>> apps and websites used on the day, most-used first. */
+    public function appUsage(int $employeeId, string $date): array
+    {
+        return App::db()->fetchAll(
+            'SELECT app_key, category, seconds, last_at FROM time_app_usage WHERE employee_id = :e AND work_date = :d AND seconds >= 30 ORDER BY seconds DESC LIMIT 100',
+            ['e' => $employeeId, 'd' => $date]
+        );
+    }
+
+    /** HR "mark idle" / "resume": while on hold, every beat counts as idle (not working). */
+    public function setHold(int $employeeId, bool $on, ?int $userId): void
+    {
+        App::db()->update('employees', ['tracker_hold' => $on ? 1 : 0, 'tracker_hold_at' => $on ? date('Y-m-d H:i:s') : null], ['id' => $employeeId]);
+        $name = (string) App::db()->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $employeeId]);
+        App::audit()->log($on ? 'tracker.hold_on' : 'tracker.hold_off', 'employee', $employeeId,
+            $on ? 'HR marked ' . $name . ' idle on the tracker (time paused)' : 'HR resumed ' . $name . ' on the tracker', null, null, $userId);
+    }
+
     public function sessions(int $employeeId, string $date): array
     {
         return App::db()->fetchAll('SELECT * FROM time_sessions WHERE employee_id = :e AND work_date = :d ORDER BY started_at', ['e' => $employeeId, 'd' => $date]);
@@ -771,7 +827,7 @@ final class TimeTrackerService
     public function overview(string $date, ?DateTimeImmutable $now = null): array
     {
         $rows = App::db()->fetchAll(
-            "SELECT e.id, e.full_name, e.employee_code, e.designation, e.attendance_provider, e.shift_id, a.status, a.check_in, a.check_out, a.worked_minutes
+            "SELECT e.id, e.full_name, e.employee_code, e.designation, e.attendance_provider, e.shift_id, e.tracker_hold, a.status, a.check_in, a.check_out, a.worked_minutes
              FROM employees e LEFT JOIN attendance_records a ON a.employee_id = e.id AND a.attendance_date = :d
              WHERE e.deleted_at IS NULL AND e.status = 'active' AND (e.attendance_provider = 'remote'
                 OR EXISTS (SELECT 1 FROM leave_requests r WHERE r.employee_id = e.id AND r.kind = 'remote_day' AND r.status = 'approved' AND r.start_date = :d2))

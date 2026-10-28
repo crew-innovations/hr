@@ -93,7 +93,7 @@ final class TrackerApiController extends Controller
     public function beat(Request $request): Response
     {
         try {
-            $r = $this->tracker()->beat($this->employeeId($request), (string) $request->input('token'), (string) $request->input('state', 'active'));
+            $r = $this->tracker()->beat($this->employeeId($request), (string) $request->input('token'), (string) $request->input('state', 'active'), null, is_string($request->input('window')) ? (string) $request->input('window') : null);
         } catch (\App\Exceptions\BusinessRuleException $e) {
             return $this->json(['ok' => false, 'stop' => true, 'reason' => $e->getMessage()], 422);
         }

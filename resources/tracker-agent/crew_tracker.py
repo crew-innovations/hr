@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.2.4"
+APP_VERSION = "1.2.5"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -427,7 +427,11 @@ class Tracker:
     def _beat(self, idle_minutes):
         state = self._state(idle_minutes)
         try:
-            res = self._post("/api/tracker/beat", data={"token": self.session_token, "state": "idle" if state == "distracted" else state})
+            win = foreground_title()[:120]
+        except Exception:
+            win = ""
+        try:
+            res = self._post("/api/tracker/beat", data={"token": self.session_token, "state": "idle" if state == "distracted" else state, "window": win})
             body = res.json()
             if body.get("stop"):
                 reason = body.get("reason") or "Tracking stopped."
@@ -437,6 +441,11 @@ class Tracker:
                     self.on_alert("done", reason)
                 else:
                     self.on_alert("off", "Your tracker is OFF: " + reason)
+                return
+            if body.get("held"):
+                if self._last_state != "held":
+                    self.on_alert("idle", "HR has paused your tracker (for example a meeting). Your time is NOT counting right now. It resumes when HR presses Resume.")
+                    self._last_state = "held"
                 return
             today = body.get("today", {})
             secs = int(today.get("active_seconds", 0))

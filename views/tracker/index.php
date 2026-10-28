@@ -66,7 +66,7 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
         <tbody><?php foreach ($rows as $r): $t = $r['today']; $pct = min(100, (int) round($t['active_seconds'] / 60 / max(1, $fullDay) * 100)); ?>
             <tr class="<?= $employee && (int) $employee['id'] === (int) $r['id'] ? 'row-selected' : '' ?>">
                 <td><a class="strong" href="<?= e(url('/employees/' . $r['id'])) ?>"><?= e($r['full_name']) ?></a><div class="small muted"><?= e($r['designation'] ?? '') ?></div></td>
-                <td><?= $t['online'] ? '<span class="badge badge-green">Tracking</span>' : '<span class="badge">Offline</span>' ?></td>
+                <td><?= !empty($r['tracker_hold']) ? '<span class="badge badge-amber" title="HR paused this person">Paused</span> ' : '' ?><?= $t['online'] ? '<span class="badge badge-green">Tracking</span>' : '<span class="badge">Offline</span>' ?></td>
                 <td><?= e($time($t['first_start'])) ?></td>
                 <td><?= e($time($t['last_beat'])) ?></td>
                 <td class="nowrap"><b><?= e($fmt($t['active_seconds'])) ?></b><div class="meter" title="<?= $pct ?>% of a full day"><span style="width:<?= $pct ?>%"></span></div></td>
@@ -84,6 +84,7 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
                 </td>
                 <td class="actions"><a class="btn btn-xs" href="<?= e(url('/tracker', ['date' => $date, 'employee_id' => $r['id']])) ?>"><?= icon('eye', 'icon icon-sm') ?> Screenshots</a>
                     <?php if (can('attendance.edit') && $date === date('Y-m-d')): ?><form method="post" action="<?= e(url('/tracker/' . $r['id'] . '/shot-now')) ?>" style="display:inline"><?= csrf_field() ?><button class="btn btn-xs btn-primary" type="submit" title="Take a screenshot of their screen now"><?= icon('monitor', 'icon icon-sm') ?> Screenshot now</button></form><?php endif; ?>
+                    <?php if (can('attendance.edit') && $date === date('Y-m-d')): ?><form method="post" action="<?= e(url('/tracker/' . $r['id'] . '/hold')) ?>" style="display:inline"><?= csrf_field() ?><input type="hidden" name="employee_id" value="<?= $employee ? (int) $employee['id'] : '' ?>"><button class="btn btn-xs <?= !empty($r['tracker_hold']) ? 'btn-primary' : '' ?>" type="submit" title="<?= !empty($r['tracker_hold']) ? 'Resume — their time counts again' : 'Mark idle — pause their time (meeting, not replying, …)' ?>"><?= icon(!empty($r['tracker_hold']) ? 'login' : 'clock', 'icon icon-sm') ?> <?= !empty($r['tracker_hold']) ? 'Resume' : 'Mark idle' ?></button></form><?php endif; ?>
                     <?php if (can('attendance.edit')): ?>
                         <form method="post" action="<?= e(url('/tracker/agents')) ?>" style="display:inline"<?= $ag ? ' data-confirm="Create a new token for ' . e($r['full_name']) . '? The current one stops working."' : '' ?>><?= csrf_field() ?><input type="hidden" name="employee_id" value="<?= (int) $r['id'] ?>"><button class="btn btn-xs" type="submit"><?= icon('key', 'icon icon-sm') ?> <?= $ag ? 'New token' : 'Set up app' ?></button></form>
                         <?php if ($ag): ?><form method="post" action="<?= e(url('/tracker/agents/' . $ag['id'] . '/revoke')) ?>" style="display:inline" data-confirm="Revoke the tracker token for <?= e($r['full_name']) ?>?"><?= csrf_field() ?><button class="btn btn-xs btn-danger" type="submit"><?= icon('x', 'icon icon-sm') ?></button></form><?php endif; ?>
@@ -108,6 +109,25 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
                 <td class="small"><?= e($ends[$s['end_reason']] ?? '') ?></td><td><?= $s['activity_check'] ? 'On' : '<span class="badge badge-amber">Off</span>' ?></td></tr>
         <?php endforeach; ?></tbody>
     </table></div>
+    <?php endif; ?>
+    <?php if (!empty($apps)):
+        $fmtm = static fn (int $s) => $s >= 3600 ? intdiv($s, 3600) . 'h ' . intdiv($s % 3600, 60) . 'm' : intdiv($s, 60) . 'm';
+        $distract = array_sum(array_map(fn ($a) => (int) $a['seconds'], array_filter($apps, fn ($a) => $a['category'] === 'distraction')));
+    ?>
+    <div class="card-body" style="border-top:1px solid var(--border)">
+        <div class="strong mb-1">Apps &amp; websites used <span class="small muted">(what was in front, and for how long)</span></div>
+        <?php if ($distract > 0): ?><p class="small" style="color:var(--red,#b91c1c);margin:0 0 8px"><?= icon('alert', 'icon icon-sm') ?> <b><?= e($fmtm($distract)) ?></b> on WhatsApp / YouTube / social — this time is <b>not counted</b> as work.</p><?php endif; ?>
+        <div class="table-wrap"><table class="table table-compact">
+            <thead><tr><th>App / website</th><th>Type</th><th class="num">Time</th><th>Last used</th></tr></thead>
+            <tbody><?php foreach ($apps as $a): ?>
+                <tr><td><?= e($a['app_key']) ?></td>
+                    <td><?= $a['category'] === 'distraction' ? '<span class="badge badge-red">Not counted</span>' : ($a['category'] === 'work' ? '<span class="badge badge-green">Work</span>' : '<span class="badge">Other</span>') ?></td>
+                    <td class="num strong"><?= e($fmtm((int) $a['seconds'])) ?></td>
+                    <td class="muted small"><?= e(date('h:i A', strtotime((string) $a['last_at']))) ?></td></tr>
+            <?php endforeach; ?></tbody>
+        </table></div>
+        <p class="small muted" style="margin-top:6px">This shows the window that was in front, minute by minute. It cannot list browser tabs that were open in the background.</p>
+    </div>
     <?php endif; ?>
     <div class="card-body">
         <?php if (!$shots): ?><p class="muted">No screenshots for this day.</p><?php endif; ?>

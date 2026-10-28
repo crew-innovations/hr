@@ -95,6 +95,7 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/tracker/agent-app', [C\TrackerController::class, 'agentApp'], ['can:attendance.view']);
         $r->post('/tracker/{id}/shot-now', [C\TrackerController::class, 'shotNow'], ['can:attendance.edit', 'throttle:20,1']);
         $r->post('/tracker/agents/{id}/update-notice', [C\TrackerController::class, 'toggleUpdateNotice'], ['can:attendance.edit']);
+        $r->post('/tracker/{id}/hold', [C\TrackerController::class, 'hold'], ['can:attendance.edit']);
         $r->post('/tracker/{id}/restart', [C\TrackerController::class, 'restartTracker'], ['can:attendance.edit']);
         $r->post('/tracker/{id}/resolve', [C\TrackerController::class, 'resolveIssue'], ['can:attendance.edit']);
         $r->post('/tracker/storage-test', [C\TrackerController::class, 'storageTest'], ['can:attendance.edit', 'throttle:10,1']);

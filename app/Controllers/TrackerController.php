@@ -61,6 +61,7 @@ final class TrackerController extends Controller
             'employee' => $employee,
             'shots' => $employee ? $tracker->screenshots((int) $employee['id'], $date) : [],
             'sessions' => $employee ? $tracker->sessions((int) $employee['id'], $date) : [],
+            'apps' => $employee ? $tracker->appUsage((int) $employee['id'], $date) : [],
             'fullDay' => $tracker->fullDayMinutes($date),
             'keepHours' => $tracker->keepHours(),
             'enabled' => $tracker->enabled(),
@@ -129,6 +130,16 @@ final class TrackerController extends Controller
     {
         App::get(\App\Services\LeaveRequestService::class)->cancelRemoteDay($this->intParam($id), $this->userId());
         return $this->redirect('/tracker/wfh', 'Work-from-home day removed.');
+    }
+
+    /** HR "Mark idle" / "Resume": pause or resume a person's tracked time (meeting, not replying, …). */
+    public function hold(Request $request, string $id): Response
+    {
+        $e = $this->findOrFail('SELECT id, full_name, tracker_hold FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $this->intParam($id)]);
+        $on = (int) $e['tracker_hold'] === 0;
+        App::get(TimeTrackerService::class)->setHold((int) $e['id'], $on, $this->userId());
+        return $this->redirect('/tracker?' . http_build_query(['date' => $this->date($request), 'employee_id' => $request->input('employee_id') ?: null]),
+            $on ? $e['full_name'] . ' is marked idle — their time is paused until you press Resume.' : $e['full_name'] . ' resumed — their time counts again.');
     }
 
     /** Plain-language fix for a problem the Crew Tracker app reported. */
