@@ -34,7 +34,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.2.5"
+APP_VERSION = "1.2.6"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -722,7 +722,7 @@ def run_gui():
                                      headers={"Authorization": "Bearer " + cfg.token,
                                               "X-Agent-Platform": PLATFORM, "X-Agent-Version": APP_VERSION}, timeout=15)
                     data = r.json().get("config", {})
-                    # newer app on the server: update quietly (token stays saved) and reopen
+                    # newer app on the server (or HR pressed "Update all"): update quietly and reopen
                     try:
                         if download_update(cfg.server, cfg.token, data.get("agent_version")):
                             root.after(0, apply_update)
@@ -734,8 +734,8 @@ def run_gui():
                 except Exception:
                     pass
             threading.Thread(target=probe, daemon=True).start()
-        root.after(120000, check_off)
-    root.after(8000, check_off)
+        root.after(60000, check_off)
+    root.after(5000, check_off)
     if "--autostart" in sys.argv and cfg.valid():
         root.after(1500, on_start)  # reopened after an update while tracking: keep tracking
 

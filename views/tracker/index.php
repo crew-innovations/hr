@@ -17,6 +17,7 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
             <?php if ($employee): ?><input type="hidden" name="employee_id" value="<?= (int) $employee['id'] ?>"><?php endif; ?>
             <input type="date" name="date" value="<?= e($date) ?>" max="<?= e(date('Y-m-d')) ?>" data-autosubmit aria-label="Date">
         </form>
+        <?php if (can('attendance.edit')): ?><form method="post" action="<?= e(url('/tracker/update-all')) ?>" style="display:inline" data-confirm="Send the latest Crew Tracker to all employees? Their apps update by themselves within about 2 minutes — no reinstall."><?= csrf_field() ?><button class="btn" type="submit" title="Push the newest tracker to everyone"><?= icon('refresh') ?> Update all trackers</button></form><?php endif; ?>
         <a class="btn" href="<?= e(url('/tracker/wfh')) ?>"><?= icon('home') ?> Work from home</a>
         <a class="btn" href="<?= e(url('/tracker/agent-app')) ?>"><?= icon('download') ?> Crew Tracker app</a>
         <a class="btn btn-primary" href="<?= e(url('/tracker/zip', ['date' => $date] + ($employee ? ['employee_id' => $employee['id']] : []))) ?>"><?= icon('download') ?> Download ZIP<?= $employee ? '' : ' (everyone)' ?></a>

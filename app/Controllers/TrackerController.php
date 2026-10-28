@@ -132,6 +132,32 @@ final class TrackerController extends Controller
         return $this->redirect('/tracker/wfh', 'Work-from-home day removed.');
     }
 
+    /** HR presses "Update all trackers": every running app updates itself within ~2 minutes (no reinstall). */
+    public function updateAllTrackers(Request $request): Response
+    {
+        $latest = TimeTrackerService::latestAgentVersion();
+        $agents = $this->db()->fetchAll(
+            "SELECT a.app_version, a.last_seen_at FROM tracker_agents a JOIN employees e ON e.id = a.employee_id
+             WHERE a.revoked_at IS NULL AND e.deleted_at IS NULL AND e.status = 'active'"
+        );
+        $ok = 0; $willUpdate = 0; $offline = 0;
+        foreach ($agents as $a) {
+            $old = $latest && version_compare((string) ($a['app_version'] ?? '0'), $latest, '<');
+            if (!$old) {
+                $ok++;
+            } elseif ($a['last_seen_at'] && strtotime((string) $a['last_seen_at']) >= strtotime('-15 minutes')) {
+                $willUpdate++;
+            } else {
+                $offline++;
+            }
+        }
+        App::settings()->set('tracker_update_pushed_at', date('Y-m-d H:i:s'), $this->userId());
+        App::audit()->log('tracker.update_all', null, null, 'HR pushed the Crew Tracker update (' . $latest . ') to all employees');
+        $msg = 'Update sent to version ' . $latest . '. ' . $ok . ' already up to date; ' . $willUpdate . ' open now will update by themselves within about 2 minutes';
+        $msg .= $offline ? '; ' . $offline . ' are closed/offline and will update the next time they open Crew Tracker.' : '.';
+        return $this->redirect('/tracker', $msg);
+    }
+
     /** HR "Mark idle" / "Resume": pause or resume a person's tracked time (meeting, not replying, …). */
     public function hold(Request $request, string $id): Response
     {

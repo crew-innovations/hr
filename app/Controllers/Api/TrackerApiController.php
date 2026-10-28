@@ -53,8 +53,10 @@ final class TrackerApiController extends Controller
 
     public function config(Request $request): Response
     {
-        return $this->json(['ok' => true, 'config' => $this->tracker()->agentConfig($this->employeeId($request))])
-            ->withHeader('Cache-Control', 'no-store');
+        $config = $this->tracker()->agentConfig($this->employeeId($request));
+        $pushed = App::settings()->get('tracker_update_pushed_at');
+        $config['update_now'] = $pushed !== null && $pushed !== '' && strtotime((string) $pushed) >= strtotime('-20 minutes');
+        return $this->json(['ok' => true, 'config' => $config])->withHeader('Cache-Control', 'no-store');
     }
 
     public function start(Request $request): Response
