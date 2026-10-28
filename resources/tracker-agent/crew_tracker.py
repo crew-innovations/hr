@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.2.7"
+APP_VERSION = "1.2.8"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -416,13 +416,11 @@ class Tracker:
         self.on_alert("ok", body.get("message") or "Tracking on.")
 
         next_beat = time.time()
-        # first screenshot within the first few minutes; after a reconnect keep the existing plan
-        planned = getattr(self, "_next_shot", 0)
-        if planned and time.time() < planned <= time.time() + block_seconds:
-            next_shot = planned
-        else:
-            next_shot = time.time() + random.randint(30, min(180, block_seconds))
+        next_shot = time.time() + random.randint(20, min(120, block_seconds))
         retries = 0
+        self._budget = max(1, shots_per_hour)   # screenshots allowed per clock hour
+        self._shot_hour = -1
+        self._shot_count = 0
 
         while self._running and self.session_token:
             if ends_at and now_utc() >= ends_at:
@@ -430,16 +428,38 @@ class Tracker:
                 self.on_status("Shift over - tracking stopped. Good evening!")
                 return
             now = time.time()
+            # reset the hourly screenshot budget when the clock hour changes
+            hour = time.localtime().tm_hour
+            if hour != self._shot_hour:
+                self._shot_hour = hour
+                self._shot_count = 0
+
             if now >= next_beat:
-                self._beat(idle_minutes)
+                state = self._state(idle_minutes)
+                self._beat(idle_minutes, state)
                 next_beat = now + beat_seconds
+                # a distraction (WhatsApp / YouTube / social) is open: capture it every minute until the
+                # hour's budget is used, then take no more that hour (so distraction time is what gets caught)
+                if state == "distracted" and self._shot_count < self._budget:
+                    if self._shot():
+                        self._shot_count += 1
+                        next_shot = now + block_seconds  # don't also fire a scheduled shot right now
+
             if now >= next_shot:
-                if self._shot() or retries >= 5:
-                    retries = 0
-                    next_shot = time.time() + random.randint(int(block_seconds * 0.3), block_seconds)
+                if self._shot_count >= self._budget:
+                    next_shot = now + 120            # budget used for this hour: wait, re-check next hour
                 else:
-                    retries += 1
-                    next_shot = time.time() + 60  # no internet / server busy: try again in a minute
+                    ok = self._shot()
+                    if ok:
+                        self._shot_count += 1
+                        retries = 0
+                        next_shot = now + random.randint(int(block_seconds * 0.3), block_seconds)
+                    elif retries >= 5:
+                        retries = 0
+                        next_shot = now + random.randint(int(block_seconds * 0.3), block_seconds)
+                    else:
+                        retries += 1
+                        next_shot = now + 60         # no internet / server busy: try again in a minute
                 self._next_shot = next_shot
             time.sleep(1)
 
@@ -459,8 +479,9 @@ class Tracker:
                 return "distracted"
         return "active"
 
-    def _beat(self, idle_minutes):
-        state = self._state(idle_minutes)
+    def _beat(self, idle_minutes, state=None):
+        if state is None:
+            state = self._state(idle_minutes)
         try:
             win = foreground_title()[:120]
         except Exception:

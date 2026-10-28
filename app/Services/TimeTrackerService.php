@@ -40,7 +40,7 @@ final class TimeTrackerService
 
     public function shotsPerHour(): int
     {
-        return max(1, min(30, $this->settings()->int('remote_shots_per_hour', 6)));
+        return max(1, min(60, $this->settings()->int('remote_shots_per_hour', 10)));
     }
 
     public function idleMinutes(): int

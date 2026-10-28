@@ -74,7 +74,7 @@ final class TimeTrackerTest extends DatabaseTestCase
             $this->assertStringContainsString('08:50 AM', $e->getMessage());
         }
         $s = $this->t->start($id, true, '1.2.3.4', 'phpunit', $this->at('09:05:00'));
-        $this->assertSame(6, $s['shots_per_hour']);
+        $this->assertSame(10, $s['shots_per_hour']);
         $rec = $this->record($id);
         $this->assertSame(['present', '09:05:00', 'remote'], [$rec['status'], $rec['check_in'], $rec['source']]);
 
