@@ -62,6 +62,8 @@ final class TrackerController extends Controller
             'shots' => $employee ? $tracker->screenshots((int) $employee['id'], $date) : [],
             'sessions' => $employee ? $tracker->sessions((int) $employee['id'], $date) : [],
             'apps' => $employee ? $tracker->appUsage((int) $employee['id'], $date) : [],
+            'openTabs' => $employee ? $tracker->openTabs((int) $employee['id'], $date) : [],
+            'penalties' => $employee ? $tracker->penalties((int) $employee['id'], $date) : [],
             'fullDay' => $tracker->fullDayMinutes($date),
             'keepHours' => $tracker->keepHours(),
             'enabled' => $tracker->enabled(),

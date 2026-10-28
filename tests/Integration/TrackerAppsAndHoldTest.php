@@ -41,8 +41,17 @@ final class TrackerAppsAndHoldTest extends DatabaseTestCase
         $this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:01:00'), 'main.py - Visual Studio Code');
         $this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:02:00'), 'main.py - Visual Studio Code');
         $this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:03:00'), 'main.py - Visual Studio Code');
-        $this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:04:00'), 'Chat - WhatsApp - Google Chrome');
+        $this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:04:00'), 'Chat - WhatsApp - Google Chrome', ['main.py - Visual Studio Code', '(2) WhatsApp', 'Lofi beats - YouTube']);
         $r = $this->t->beat($id, $token, 'active', new DateTimeImmutable('2026-09-28 09:05:00'), 'Chat - WhatsApp - Google Chrome');
+
+        // open browser tabs seen in the background are recorded (titles only)
+        $tabs = [];
+        foreach ($this->t->openTabs($id, '2026-09-28') as $tab) {
+            $tabs[$tab['title']] = $tab['category'];
+        }
+        $this->assertSame('distraction', $tabs['(2) WhatsApp'] ?? null);
+        $this->assertSame('distraction', $tabs['Lofi beats - YouTube'] ?? null);
+        $this->assertSame('work', $tabs['main.py - Visual Studio Code'] ?? null);
 
         $apps = $this->t->appUsage($id, '2026-09-28');
         $byKey = [];

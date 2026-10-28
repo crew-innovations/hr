@@ -25,6 +25,7 @@ package). Build a single CrewTracker.exe with build_exe.bat if you prefer.
 import base64
 import configparser
 import io
+import json
 import os
 import random
 import sys
@@ -34,7 +35,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.2.6"
+APP_VERSION = "1.2.7"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -204,6 +205,40 @@ else:
 
     def foreground_title():
         return ""
+
+
+def browser_tab_titles():
+    """Best-effort: titles of all open Chrome / Edge tabs via Windows accessibility. [] if unavailable.
+    Reads only titles (enough to spot WhatsApp Web / YouTube / Netflix), never passwords or page content."""
+    if not IS_WINDOWS:
+        return []
+    try:
+        import uiautomation as auto
+    except Exception:
+        return []
+    titles = []
+    try:
+        auto.SetGlobalSearchTimeout(1.5)
+        for win in auto.GetRootControl().GetChildren():
+            if getattr(win, "ClassName", "") != "Chrome_WidgetWin_1":
+                continue
+            try:
+                tabctrl = win.TabControl(searchDepth=12)
+                if not tabctrl.Exists(0.3, 0.1):
+                    continue
+                for tab in tabctrl.GetChildren():
+                    t = (getattr(tab, "Name", "") or "").strip()
+                    if t and t.lower() not in ("new tab",):
+                        titles.append(t)
+            except Exception:
+                continue
+    except Exception:
+        return []
+    out = []
+    for t in titles:
+        if t not in out:
+            out.append(t)
+    return out[:40]
 
 
 def now_utc():
@@ -431,7 +466,11 @@ class Tracker:
         except Exception:
             win = ""
         try:
-            res = self._post("/api/tracker/beat", data={"token": self.session_token, "state": "idle" if state == "distracted" else state, "window": win})
+            tabs = browser_tab_titles()
+        except Exception:
+            tabs = []
+        try:
+            res = self._post("/api/tracker/beat", data={"token": self.session_token, "state": "idle" if state == "distracted" else state, "window": win, "tabs": json.dumps(tabs)[:6000]})
             body = res.json()
             if body.get("stop"):
                 reason = body.get("reason") or "Tracking stopped."

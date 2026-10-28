@@ -390,7 +390,7 @@ final class TimeTrackerService
      * Heartbeat: adds the time since the last one as active or idle.
      * @return array{ok:bool,stop:bool,reason:?string,today:array<string,int>}
      */
-    public function beat(int $employeeId, string $token, string $state, ?DateTimeImmutable $now = null, ?string $window = null): array
+    public function beat(int $employeeId, string $token, string $state, ?DateTimeImmutable $now = null, ?string $window = null, ?array $tabs = null): array
     {
         $now ??= new DateTimeImmutable();
         $s = $this->resumeIfLost($this->session($employeeId, $token), $now);
@@ -413,11 +413,24 @@ final class TimeTrackerService
         if ($window !== null && $gap > 0 && $gap <= self::MAX_GAP) {
             $this->recordApp($employeeId, $s['work_date'], $app, $gap, $at);
         }
+        if ($tabs) {
+            $this->recordOpenTabs($employeeId, $s['work_date'], $tabs, $at);
+        }
         $active = $state === 'active';
+        // hidden penalty: every long continuous idle stretch deducts minutes (reset on activity / offline)
+        $bigGap = !($gap > 0 && $gap <= self::MAX_GAP);
+        $idleRun = ($bigGap || $active) ? 0 : (int) $s['idle_run_seconds'] + $counted;
+        $blocksDone = ($bigGap || $active) ? 0 : (int) $s['idle_penalty_blocks'];
+        $penMin = max(0, $this->settings()->int('tracker_idle_penalty_minutes', 10));
+        $after = max(1, $this->settings()->int('tracker_idle_penalty_after', 30)) * 60;
+        $blocks = $penMin > 0 ? intdiv($idleRun, $after) : $blocksDone;
+        for ($b = $blocksDone + 1; $b <= $blocks; $b++) {
+            $this->addPenalty($employeeId, $s['work_date'], $penMin, 'Idle ' . ($after / 60 * $b) . ' min or more');
+        }
         App::db()->query(
             'UPDATE time_sessions SET last_beat_at = :b, active_seconds = active_seconds + :a, idle_seconds = idle_seconds + :i,
-                    last_active_at = IF(:act = 1, :b2, last_active_at) WHERE id = :id',
-            ['b' => $at->format('Y-m-d H:i:s'), 'a' => $active ? $counted : 0, 'i' => $active ? 0 : $counted, 'act' => $active ? 1 : 0, 'b2' => $at->format('Y-m-d H:i:s'), 'id' => $s['id']]
+                    last_active_at = IF(:act = 1, :b2, last_active_at), idle_run_seconds = :ir, idle_penalty_blocks = :ib WHERE id = :id',
+            ['b' => $at->format('Y-m-d H:i:s'), 'a' => $active ? $counted : 0, 'i' => $active ? 0 : $counted, 'act' => $active ? 1 : 0, 'b2' => $at->format('Y-m-d H:i:s'), 'ir' => $idleRun, 'ib' => max($blocksDone, $blocks), 'id' => $s['id']]
         );
         $this->syncRecord($employeeId, $s['work_date'], $at);
         if ($now >= $end) {
@@ -475,14 +488,42 @@ final class TimeTrackerService
     /** Keeps the day's attendance record up to date: last activity as sign-out, tracked minutes as worked. */
     private function syncRecord(int $employeeId, string $date, DateTimeImmutable $at): void
     {
-        $t = $this->today($employeeId, $date);
+        $w = max(0, intdiv((int) $this->today($employeeId, $date)['active_seconds'], 60) - $this->penaltyMinutes($employeeId, $date));
         App::db()->query(
             "UPDATE attendance_records SET check_out = :o, worked_minutes = :w WHERE employee_id = :e AND attendance_date = :d AND source = 'remote'",
-            ['o' => $at->format('H:i:s'), 'w' => intdiv($t['active_seconds'], 60), 'e' => $employeeId, 'd' => $date]
+            ['o' => $at->format('H:i:s'), 'w' => $w, 'e' => $employeeId, 'd' => $date]
         );
     }
 
     /** @return array{active_seconds:int,idle_seconds:int,sessions:int,screenshots:int,first_start:?string,last_beat:?string,online:bool,activity_percent:int} */
+    /** Records a hidden penalty (deducted from worked minutes; the employee is not told). */
+    public function addPenalty(int $employeeId, string $date, int $minutes, string $reason): void
+    {
+        if ($minutes <= 0) {
+            return;
+        }
+        App::db()->insert('tracker_penalties', ['employee_id' => $employeeId, 'work_date' => $date, 'minutes' => $minutes, 'reason' => $reason]);
+    }
+
+    /** Total penalty minutes for a day (idle stretches + low activity). */
+    public function penaltyMinutes(int $employeeId, string $date): int
+    {
+        return (int) App::db()->fetchValue('SELECT COALESCE(SUM(minutes),0) FROM tracker_penalties WHERE employee_id = :e AND work_date = :d', ['e' => $employeeId, 'd' => $date]);
+    }
+
+    /** @return list<array<string,mixed>> the day's penalties, for HR (never shown to the employee). */
+    public function penalties(int $employeeId, string $date): array
+    {
+        return App::db()->fetchAll('SELECT minutes, reason, created_at FROM tracker_penalties WHERE employee_id = :e AND work_date = :d ORDER BY id', ['e' => $employeeId, 'd' => $date]);
+    }
+
+    /** Active minutes minus penalties — what attendance is actually decided on. */
+    public function effectiveMinutes(int $employeeId, string $date): int
+    {
+        $active = intdiv((int) $this->today($employeeId, $date)['active_seconds'], 60);
+        return max(0, $active - $this->penaltyMinutes($employeeId, $date));
+    }
+
     public function today(int $employeeId, string $date, ?DateTimeImmutable $now = null): array
     {
         $now ??= new DateTimeImmutable();
@@ -499,6 +540,8 @@ final class TimeTrackerService
             'online' => (int) $row['open_sessions'] > 0 && $row['l'] && $now->getTimestamp() - strtotime($row['l']) <= self::MAX_GAP,
             // Upwork-style activity level: share of tracked time with keyboard / mouse movement
             'activity_percent' => ($tot = (int) $row['a'] + (int) $row['i']) > 0 ? (int) round((int) $row['a'] / $tot * 100) : 0,
+            'penalty_minutes' => $this->penaltyMinutes($employeeId, $date),
+            'effective_minutes' => max(0, intdiv((int) $row['a'], 60) - $this->penaltyMinutes($employeeId, $date)),
         ];
     }
 
@@ -800,6 +843,40 @@ final class TimeTrackerService
         );
     }
 
+    /** Remembers the browser tabs that were open (titles only), so HR can see WhatsApp Web / YouTube / Netflix in the background. */
+    private function recordOpenTabs(int $employeeId, string $date, array $tabs, DateTimeImmutable $at): void
+    {
+        $ts = $at->format('Y-m-d H:i:s');
+        $seen = [];
+        foreach ($tabs as $raw) {
+            $title = trim((string) $raw);
+            if ($title === '' || isset($seen[$title])) {
+                continue;
+            }
+            $seen[$title] = true;
+            if (count($seen) > 40) {
+                break;
+            }
+            $cat = $this->classifyApp($title)['category'];
+            App::db()->query(
+                'INSERT INTO time_open_tabs (employee_id, work_date, title, category, first_at, last_at)
+                 VALUES (:e, :d, :t, :c, :a, :a2)
+                 ON DUPLICATE KEY UPDATE last_at = VALUES(last_at), category = VALUES(category)',
+                ['e' => $employeeId, 'd' => $date, 't' => mb_substr($title, 0, 160), 'c' => $cat, 'a' => $ts, 'a2' => $ts]
+            );
+        }
+    }
+
+    /** @return list<array<string,mixed>> browser tabs seen open during the day. */
+    public function openTabs(int $employeeId, string $date): array
+    {
+        return App::db()->fetchAll(
+            "SELECT title, category, first_at, last_at FROM time_open_tabs WHERE employee_id = :e AND work_date = :d
+             ORDER BY (category = 'distraction') DESC, last_at DESC LIMIT 200",
+            ['e' => $employeeId, 'd' => $date]
+        );
+    }
+
     /** @return list<array<string,mixed>> apps and websites used on the day, most-used first. */
     public function appUsage(int $employeeId, string $date): array
     {
@@ -966,7 +1043,14 @@ final class TimeTrackerService
                     continue;
                 }
                 $t = $this->today((int) $r['employee_id'], $date, $now);
-                $minutes = intdiv($t['active_seconds'], 60);
+                // hidden penalty: activity below the set % for the day (once)
+                $minPct = max(0, $this->settings()->int('tracker_low_activity_percent', 90));
+                $penMin = max(0, $this->settings()->int('tracker_idle_penalty_minutes', 10));
+                if ($penMin > 0 && $minPct > 0 && (int) $t['active_seconds'] > 0 && (int) $t['activity_percent'] < $minPct
+                    && (int) App::db()->fetchValue("SELECT COUNT(*) FROM tracker_penalties WHERE employee_id = :e AND work_date = :d AND reason LIKE 'Activity below%'", ['e' => (int) $r['employee_id'], 'd' => $date]) === 0) {
+                    $this->addPenalty((int) $r['employee_id'], $date, $penMin, 'Activity below ' . $minPct . '% (' . (int) $t['activity_percent'] . '%)');
+                }
+                $minutes = max(0, intdiv((int) $t['active_seconds'], 60) - $this->penaltyMinutes((int) $r['employee_id'], $date));
                 $full = $this->fullDayMinutes($date, $employee);
                 $base = $r;
                 // the status the sign-in gave is kept in the remark, so a re-run decides from it again

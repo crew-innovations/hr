@@ -101,6 +101,14 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
 <div class="card mt-2">
     <div class="card-head"><h2><?= e($employee['full_name']) ?> — <?= e(format_date($date, 'D, d M Y')) ?></h2>
         <a class="btn btn-sm" href="<?= e(url('/tracker/zip', ['date' => $date, 'employee_id' => $employee['id']])) ?>"><?= icon('download', 'icon icon-sm') ?> ZIP</a></div>
+    <?php if (!empty($penalties)): $penTotal = array_sum(array_map(fn ($x) => (int) $x['minutes'], $penalties)); ?>
+    <div class="card-body" style="border-top:1px solid var(--border);background:#fff7ed">
+        <div class="strong" style="color:#b45309"><?= icon('alert', 'icon icon-sm') ?> Penalties today: &minus;<?= (int) $penTotal ?> min <span class="small muted">(HR only — not shown to the employee)</span></div>
+        <ul class="small" style="margin:6px 0 0 18px">
+            <?php foreach ($penalties as $pen): ?><li>&minus;<?= (int) $pen['minutes'] ?> min — <?= e($pen['reason']) ?> <span class="muted">(<?= e(date('h:i A', strtotime((string) $pen['created_at']))) ?>)</span></li><?php endforeach; ?>
+        </ul>
+    </div>
+    <?php endif; ?>
     <?php if ($sessions): ?>
     <div class="table-wrap"><table class="table table-compact">
         <thead><tr><th>Session</th><th>From</th><th>To</th><th>Active</th><th>Idle</th><th>Ended because</th><th>Activity check</th></tr></thead>
@@ -127,7 +135,23 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
                     <td class="muted small"><?= e(date('h:i A', strtotime((string) $a['last_at']))) ?></td></tr>
             <?php endforeach; ?></tbody>
         </table></div>
-        <p class="small muted" style="margin-top:6px">This shows the window that was in front, minute by minute. It cannot list browser tabs that were open in the background.</p>
+        <p class="small muted" style="margin-top:6px">This shows the window that was in front, minute by minute.</p>
+    </div>
+    <?php endif; ?>
+    <?php if (!empty($openTabs)): $distTabs = array_filter($openTabs, fn ($x) => $x['category'] === 'distraction'); ?>
+    <div class="card-body" style="border-top:1px solid var(--border)">
+        <div class="strong mb-1">Browser tabs open <span class="small muted">(Chrome / Edge — WhatsApp Web, YouTube, Netflix … even in a background tab)</span></div>
+        <?php if ($distTabs): ?><p class="small" style="color:var(--red,#b91c1c);margin:0 0 8px"><?= icon('alert', 'icon icon-sm') ?> <b><?= count($distTabs) ?></b> distraction tab(s) were open today.</p><?php endif; ?>
+        <div class="table-wrap"><table class="table table-compact">
+            <thead><tr><th>Tab (website)</th><th>Type</th><th>First seen</th><th>Last seen</th></tr></thead>
+            <tbody><?php foreach ($openTabs as $tab): ?>
+                <tr><td><?= e($tab['title']) ?></td>
+                    <td><?= $tab['category'] === 'distraction' ? '<span class="badge badge-red">Distraction</span>' : ($tab['category'] === 'work' ? '<span class="badge badge-green">Work</span>' : '<span class="badge">Other</span>') ?></td>
+                    <td class="muted small"><?= e(date('h:i A', strtotime((string) $tab['first_at']))) ?></td>
+                    <td class="muted small"><?= e(date('h:i A', strtotime((string) $tab['last_at']))) ?></td></tr>
+            <?php endforeach; ?></tbody>
+        </table></div>
+        <p class="small muted" style="margin-top:6px">Tab names are read from the browser. Only the tab the person was actually viewing is subtracted from work time; a tab merely left open is shown here but not subtracted.</p>
     </div>
     <?php endif; ?>
     <div class="card-body">
