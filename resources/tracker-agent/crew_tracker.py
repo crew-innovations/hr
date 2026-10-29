@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -153,6 +153,34 @@ def download_update(server, token, latest):
         fh.write(r.text)
     os.replace(tmp, UPDATE_FILE)
     return True
+
+
+def ensure_autostart():
+    """Once the tracker is set up, make it start hidden at every login (no admin, no re-setup),
+    so HR can take a silent spot-check screenshot even when the employee has not pressed Start."""
+    if not IS_WINDOWS:
+        return
+    try:
+        startup = os.path.join(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
+        os.makedirs(startup, exist_ok=True)
+        launcher = os.path.join(startup, "CrewTrackerBackground.bat")
+        if getattr(sys, "frozen", False):
+            cmd = 'start "" "%s" --silent' % sys.executable
+        else:
+            pyw = sys.executable.replace("python.exe", "pythonw.exe")
+            cmd = 'start "" "%s" "%s" --silent' % (pyw, os.path.abspath(__file__))
+        content = "@echo off\r\n" + cmd + "\r\n"
+        old = ""
+        try:
+            with open(launcher, encoding="utf-8") as fh:
+                old = fh.read()
+        except Exception:
+            pass
+        if old.strip() != content.strip():
+            with open(launcher, "w", encoding="utf-8") as fh:
+                fh.write(content)
+    except Exception:
+        pass
 
 
 def restart_app(*extra):
@@ -753,6 +781,7 @@ def run_gui():
         server_entry.config(state="disabled")
         token_entry.config(state="disabled")
         set_status("Starting...")
+        ensure_autostart()
         tracker.start()
         # hide the window and keep it hidden — it never pops up again on its own
         root.after(600, (root.withdraw if SILENT else root.iconify))
@@ -845,6 +874,11 @@ def run_headless():
 
 if __name__ == "__main__":
     _trust_windows_certificates()
+    try:
+        if Config().valid():
+            ensure_autostart()
+    except Exception:
+        pass
     if _run_newer_copy():
         sys.exit(0)
     if "--headless" in sys.argv:
