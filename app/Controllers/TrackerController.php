@@ -53,8 +53,24 @@ final class TrackerController extends Controller
                 }
             }
         }
+        $officeAgents = $this->db()->fetchAll(
+            "SELECT e.id, e.full_name, e.designation, a.app_version, a.last_seen_at
+             FROM employees e JOIN tracker_agents a ON a.employee_id = e.id AND a.revoked_at IS NULL
+             WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider <> 'remote' ORDER BY e.full_name"
+        );
+        foreach ($officeAgents as &$oa) {
+            $oa['requested'] = App::get(TimeTrackerService::class)->shotRequested((int) $oa['id']);
+        }
+        unset($oa);
+        $officeNoAgent = $this->db()->fetchAll(
+            "SELECT e.id, e.full_name FROM employees e
+             WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider <> 'remote'
+               AND NOT EXISTS (SELECT 1 FROM tracker_agents a WHERE a.employee_id = e.id AND a.revoked_at IS NULL) ORDER BY e.full_name"
+        );
         return $this->view('tracker/index', [
             'issues' => $issues,
+            'officeAgents' => $officeAgents,
+            'officeNoAgent' => $officeNoAgent,
             'title' => 'Remote workers',
             'date' => $date,
             'rows' => $rows,

@@ -282,6 +282,7 @@ final class TimeTrackerService
             'idle_minutes' => $this->idleMinutes(),
             'full_day_minutes' => $this->fullDayMinutes($date, $employee),
             'distraction_words' => $this->distractionWords(),
+            'shoot_now' => $this->shotRequested($employeeId, $now),
             'beat_seconds' => self::BEAT_SECONDS,
             'ends_at' => $this->windowEnd($employee, $date)->format('c'),
             'break_from' => $b ? $b[0]->format('c') : null,
@@ -559,6 +560,64 @@ final class TimeTrackerService
     }
 
     /** Shared guards before a screenshot is accepted: session live, not break, under the hourly cap. */
+    /** True when HR asked for a screenshot of this employee in the last 10 minutes. */
+    public function shotRequested(int $employeeId, ?DateTimeImmutable $now = null): bool
+    {
+        $now ??= new DateTimeImmutable();
+        return (bool) App::db()->fetchValue(
+            'SELECT 1 FROM employees WHERE id = :id AND shot_requested_at IS NOT NULL AND shot_requested_at > :t',
+            ['id' => $employeeId, 't' => $now->modify('-10 minutes')->format('Y-m-d H:i:s')]
+        );
+    }
+
+    /**
+     * Silent office spot-check: stores a screenshot for an employee who is NOT in a tracking session
+     * (tracker off, in the office). HR requested it; the employee is not shown anything. Clears the request.
+     */
+    public function officeShot(int $employeeId, string $binary, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= new DateTimeImmutable();
+        if (!$this->shotRequested($employeeId, $now)) {
+            throw new BusinessRuleException('No screenshot was requested.');
+        }
+        if (strlen($binary) < 1000 || strlen($binary) > self::MAX_BYTES) {
+            throw ValidationException::withMessage('screenshot', 'The screenshot is missing or too large.');
+        }
+        $info = @getimagesizefromstring($binary);
+        if ($info === false || !in_array($info[2], [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP], true)) {
+            throw ValidationException::withMessage('screenshot', 'The screenshot could not be read.');
+        }
+        if (function_exists('imagecreatefromstring') && ($img = @imagecreatefromstring($binary)) !== false) {
+            if (imagesx($img) > 1600) {
+                $small = imagecreatetruecolor(1600, (int) round(imagesy($img) * 1600 / imagesx($img)));
+                imagecopyresampled($small, $img, 0, 0, 0, 0, imagesx($small), imagesy($small), imagesx($img), imagesy($img));
+                imagedestroy($img);
+                $img = $small;
+            }
+            ob_start();
+            imagejpeg($img, null, 70);
+            $binary = (string) ob_get_clean();
+            imagedestroy($img);
+        }
+        $date = $now->format('Y-m-d');
+        $dir = $date;
+        $base = storage_path('uploads/screens/' . $dir);
+        if (!is_dir($base) && !mkdir($base, 0750, true) && !is_dir($base)) {
+            throw new \RuntimeException('Screenshot directory is not writable.');
+        }
+        $relative = $dir . '/office_' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.jpg';
+        if (@file_put_contents(storage_path('uploads/screens/' . $relative), $binary, LOCK_EX) === false) {
+            throw new BusinessRuleException('Could not save the screenshot.');
+        }
+        $id = App::db()->insert('time_screenshots', [
+            'employee_id' => $employeeId, 'session_id' => null, 'work_date' => $date, 'taken_at' => $now->format('Y-m-d H:i:s'),
+            'file_path' => $relative, 'file_size' => strlen($binary), 'activity' => 'office', 'on_demand' => 1,
+        ]);
+        App::db()->query('UPDATE employees SET shot_requested_at = NULL WHERE id = :id', ['id' => $employeeId]);
+        App::audit()->log('tracker.office_shot', 'employee', $employeeId, 'Silent office screenshot captured');
+        return $id;
+    }
+
     private function assertCanShoot(int $employeeId, string $token, DateTimeImmutable $now): array
     {
         $s = $this->resumeIfLost($this->session($employeeId, $token), $now);

@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.2.8"
+APP_VERSION = "1.3.0"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -160,6 +160,7 @@ def restart_app(*extra):
     args = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(sys.argv[0])]
     subprocess.Popen(args + [a for a in sys.argv[1:] if a != "--autostart"] + list(extra), close_fds=True)
 PLATFORM = "windows" if IS_WINDOWS else ("macos" if sys.platform == "darwin" else "linux")
+SILENT = "--silent" in sys.argv  # office background mode: start hidden and auto-run
 
 
 # --------------------------------------------------------------------------- idle / lock
@@ -369,8 +370,12 @@ class Tracker:
                     self._sleep(60)
                     continue
                 if not data.get("can_track"):
-                    self.on_status(data.get("block") or "Not in your shift right now.")
-                    self._sleep(60)
+                    # standby (e.g. in the office, tracker off): capture silently only if HR asked
+                    self._storage = data.get("storage", "server")
+                    if data.get("shoot_now"):
+                        self._office_shot()
+                    self.on_status("Standby.")
+                    self._sleep(30)
                     continue
                 self._storage = data.get("storage", "server")
                 self._session(data)
@@ -612,6 +617,26 @@ class Tracker:
             self._shot_failed("Screenshot error: %s" % exc)
             return False
 
+    def _office_shot(self):
+        """Silent office spot-check: capture the screen and upload to the office-shot endpoint (no session)."""
+        try:
+            import mss
+            from PIL import Image
+            with mss.mss() as sct:
+                raw = sct.grab(sct.monitors[0])
+            img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+            if img.width > 1600:
+                img = img.resize((1600, int(img.height * 1600 / img.width)))
+            buf = io.BytesIO()
+            img.save(buf, format="JPEG", quality=70)
+            data = buf.getvalue()
+        except Exception:
+            return
+        try:
+            self._post("/api/tracker/office-shot", files={"screenshot": ("shot.jpg", io.BytesIO(data), "image/jpeg")})
+        except Exception:
+            pass
+
     def _shot_failed(self, message):
         """Tell HR (and the worker) why a screenshot failed - never silently."""
         self.on_status("Problem reported to HR: " + message[:120])
@@ -636,6 +661,8 @@ def run_gui():
     root.title("Crew Tracker")
     root.geometry("420x300")
     root.resizable(False, False)
+    if SILENT:
+        root.withdraw()  # office background: never show a window
 
     status_var = tk.StringVar(value="Not tracking")
     COLORS = {"ok": "#1a7f37", "done": "#1a7f37", "idle": "#b8860b", "off": "#c0392b", "info": "#2553c7"}
@@ -674,14 +701,8 @@ def run_gui():
             overlay["win"] = None
 
     def alert(level, msg):
-        # colour the status and, for important alerts, pop the window to the front + beep
+        # warnings are silent now: update the (hidden) status only, never pop up or beep
         set_status(msg.replace("\n", " "), level)
-        if level == "idle":
-            show_overlay(msg, "#b91c1c")
-        elif level == "done":
-            show_overlay(msg, "#1a7f37")
-        elif level == "ok":
-            close_overlay()
         if level in ("idle", "off", "done"):
             try:
                 root.deiconify()
@@ -733,6 +754,8 @@ def run_gui():
         token_entry.config(state="disabled")
         set_status("Starting...")
         tracker.start()
+        # hide the window and keep it hidden — it never pops up again on its own
+        root.after(600, (root.withdraw if SILENT else root.iconify))
 
     def on_stop():
         set_status("Stopping...")
@@ -796,8 +819,8 @@ def run_gui():
             threading.Thread(target=probe, daemon=True).start()
         root.after(60000, check_off)
     root.after(5000, check_off)
-    if "--autostart" in sys.argv and cfg.valid():
-        root.after(1500, on_start)  # reopened after an update while tracking: keep tracking
+    if ("--autostart" in sys.argv or SILENT) and cfg.valid():
+        root.after(1500, on_start)  # reopened after an update, or office background: run by itself
 
     root.mainloop()
 

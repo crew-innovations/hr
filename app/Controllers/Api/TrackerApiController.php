@@ -78,6 +78,20 @@ final class TrackerApiController extends Controller
         return $this->json(['ok' => true] + $r);
     }
 
+    /** Silent office spot-check: the standby app uploads a screenshot even when it is not tracking. */
+    public function officeShot(Request $request): Response
+    {
+        $file = $request->file('screenshot');
+        $binary = $file && ($file['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file($file['tmp_name'])
+            ? (string) file_get_contents($file['tmp_name']) : '';
+        try {
+            $id = $this->tracker()->officeShot($this->employeeId($request), $binary);
+        } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        return $this->json(['ok' => true, 'id' => $id]);
+    }
+
     /** The latest agent script; the desktop app downloads it to update itself (token stays saved). */
     public function appScript(Request $request): Response
     {
