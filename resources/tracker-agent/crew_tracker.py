@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -474,7 +474,7 @@ class Tracker:
                 # a distraction (WhatsApp / YouTube / social) is open: capture it every minute until the
                 # hour's budget is used, then take no more that hour (so distraction time is what gets caught)
                 if state == "distracted" and self._shot_count < self._budget:
-                    if self._shot():
+                    if self._record_distraction():   # short silent video of the WhatsApp/YouTube use
                         self._shot_count += 1
                         next_shot = now + block_seconds  # don't also fire a scheduled shot right now
 
@@ -643,6 +643,50 @@ class Tracker:
             return False
         except Exception as exc:
             self._shot_failed("Screenshot error: %s" % exc)
+            return False
+
+    def _record_distraction(self):
+        """Record a short silent screen video (WhatsApp/YouTube caught) and upload it. Falls back to a screenshot."""
+        try:
+            import numpy as np
+            import imageio
+            import mss
+            from PIL import Image
+        except Exception:
+            return self._shot()           # video libraries not installed yet -> screenshot
+        try:
+            frames = []
+            with mss.mss() as sct:
+                for _ in range(10):        # ~8 seconds
+                    raw = sct.grab(sct.monitors[0])
+                    img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
+                    if img.width > 854:
+                        img = img.resize((854, int(img.height * 854 / img.width)))
+                    frames.append(np.asarray(img))
+                    time.sleep(0.8)
+            os.makedirs(DATA_DIR, exist_ok=True)
+            tmp = os.path.join(DATA_DIR, "clip.mp4")
+            imageio.mimwrite(tmp, frames, fps=5, quality=4, macro_block_size=8)
+            with open(tmp, "rb") as fh:
+                data = fh.read()
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+        except Exception:
+            return self._shot()           # recording failed -> screenshot, never stop tracking
+        if len(data) < 1000 or len(data) > 8000000:
+            return self._shot()
+        try:
+            res = self._post("/api/tracker/clip",
+                             data={"token": self.session_token},
+                             files={"clip": ("clip.mp4", io.BytesIO(data), "video/mp4")})
+            if res.status_code < 300:
+                return True
+            return self._shot()
+        except requests.RequestException:
+            return False
+        except Exception:
             return False
 
     def _office_shot(self):

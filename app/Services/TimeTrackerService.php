@@ -27,6 +27,7 @@ final class TimeTrackerService
     /** A gap longer than this between heartbeats is not counted (the PC was off / offline). */
     private const MAX_GAP = 150;
     private const MAX_BYTES = 2_500_000;
+    private const VIDEO_MAX = 8_000_000;
 
     private function settings(): SettingsService
     {
@@ -616,6 +617,40 @@ final class TimeTrackerService
         App::db()->query('UPDATE employees SET shot_requested_at = NULL WHERE id = :id', ['id' => $employeeId]);
         App::audit()->log('tracker.office_shot', 'employee', $employeeId, 'Silent office screenshot captured');
         return $id;
+    }
+
+    /** Stores a short silent screen video captured while a distraction (WhatsApp/YouTube) was open. */
+    public function clip(int $employeeId, string $token, string $binary, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= new DateTimeImmutable();
+        $s = $this->assertCanShoot($employeeId, $token, $now);
+        $len = strlen($binary);
+        if ($len < 1000 || $len > self::VIDEO_MAX) {
+            throw ValidationException::withMessage('clip', 'The video is missing or too large.');
+        }
+        $isMp4 = substr($binary, 4, 4) === 'ftyp';
+        $isWebm = substr($binary, 0, 4) === "\x1a\x45\xdf\xa3";
+        if (!$isMp4 && !$isWebm) {
+            throw ValidationException::withMessage('clip', 'The video could not be read.');
+        }
+        $ext = $isWebm ? 'webm' : 'mp4';
+        $dir = $s['work_date'];
+        $base = storage_path('uploads/screens/' . $dir);
+        if (!is_dir($base) && !mkdir($base, 0750, true) && !is_dir($base)) {
+            throw new \RuntimeException('Screenshot directory is not writable.');
+        }
+        $free = @disk_free_space(storage_path());
+        if ($free !== false && $free < 200 * 1024 * 1024) {
+            throw new BusinessRuleException('Server storage is low — clip skipped (tracking continues).');
+        }
+        $relative = $dir . '/clip_' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
+        if (@file_put_contents(storage_path('uploads/screens/' . $relative), $binary, LOCK_EX) === false) {
+            throw new BusinessRuleException('Could not save the clip (tracking continues).');
+        }
+        return App::db()->insert('time_screenshots', [
+            'employee_id' => $employeeId, 'session_id' => $s['id'], 'work_date' => $s['work_date'], 'taken_at' => $now->format('Y-m-d H:i:s'),
+            'file_path' => $relative, 'file_size' => $len, 'activity' => 'idle', 'media' => 'video',
+        ]);
     }
 
     private function assertCanShoot(int $employeeId, string $token, DateTimeImmutable $now): array

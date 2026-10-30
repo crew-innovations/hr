@@ -2,3 +2,6 @@ requests>=2.28
 mss>=9.0
 Pillow>=9.0
 uiautomation>=2.0.18
+numpy
+imageio>=2.19
+imageio-ffmpeg

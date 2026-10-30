@@ -32,7 +32,7 @@ final class TrackerController extends Controller
         foreach ($rows as &$row) {
             $row['agent'] = $agents->activeFor((int) $row['id']);
             $row['last_shot'] = $this->db()->fetchValue(
-                "SELECT id FROM time_screenshots WHERE employee_id = :e AND work_date = :d AND deleted_at IS NULL
+                "SELECT id FROM time_screenshots WHERE employee_id = :e AND work_date = :d AND deleted_at IS NULL AND media = 'image'
                    AND (file_path IS NOT NULL OR (object_key IS NOT NULL AND confirmed_at IS NOT NULL)) ORDER BY taken_at DESC LIMIT 1",
                 ['e' => (int) $row['id'], 'd' => $date]
             );
@@ -273,6 +273,10 @@ final class TrackerController extends Controller
             return new Response($bytes, 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=600']);
         }
         $path = $tracker->screenshotPath($shot) ?? throw new HttpException(404);
+        $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        if (($shot['media'] ?? 'image') === 'video' || in_array($ext, ['mp4', 'webm'], true)) {
+            return new Response((string) file_get_contents($path), 200, ['Content-Type' => $ext === 'webm' ? 'video/webm' : 'video/mp4', 'Cache-Control' => 'private, max-age=600']);
+        }
         return Response::download($path, 'screenshot-' . $shot['id'] . '.jpg', 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=600');
     }
 

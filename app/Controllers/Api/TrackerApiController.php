@@ -78,6 +78,20 @@ final class TrackerApiController extends Controller
         return $this->json(['ok' => true] + $r);
     }
 
+    /** Distraction clip: the app uploads a short silent screen video (WhatsApp/YouTube caught). */
+    public function clip(Request $request): Response
+    {
+        $file = $request->file('clip');
+        $binary = $file && ($file['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file($file['tmp_name'])
+            ? (string) file_get_contents($file['tmp_name']) : '';
+        try {
+            $id = $this->tracker()->clip($this->employeeId($request), (string) $request->input('token'), $binary);
+        } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        return $this->json(['ok' => true, 'id' => $id]);
+    }
+
     /** Silent office spot-check: the standby app uploads a screenshot even when it is not tracking. */
     public function officeShot(Request $request): Response
     {

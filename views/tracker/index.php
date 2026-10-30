@@ -191,10 +191,12 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
         <div class="shot-grid shot-grid-lg">
             <?php foreach ($shots as $s): ?>
                 <?php $hasImg = $s['deleted_at'] === null && ($s['file_path'] || (in_array($s['storage'] ?? 'server', ['s3', 'gdrive'], true) && !empty($s['object_key']) && $s['confirmed_at'] !== null)); ?>
+                <?php $isVideo = ($s['media'] ?? 'image') === 'video'; ?>
                 <figure class="shot<?= $s['activity'] !== 'active' ? ' shot-idle' : '' ?>">
-                    <?php if ($hasImg): ?><a href="<?= e(url('/tracker/shots/' . $s['id'])) ?>" data-shot-preview><img loading="lazy" decoding="async" src="<?= e(url('/tracker/shots/' . $s['id'])) ?>" alt=""></a>
+                    <?php if ($hasImg && $isVideo): ?><video controls preload="none" style="width:100%;border-radius:4px" src="<?= e(url('/tracker/shots/' . $s['id'])) ?>"></video>
+                    <?php elseif ($hasImg): ?><a href="<?= e(url('/tracker/shots/' . $s['id'])) ?>" data-shot-preview><img loading="lazy" decoding="async" src="<?= e(url('/tracker/shots/' . $s['id'])) ?>" alt=""></a>
                     <?php else: ?><div class="shot-gone">Deleted after <?= (int) $keepHours ?> h</div><?php endif; ?>
-                    <figcaption><?= e(date('h:i A', strtotime($s['taken_at']))) ?><?= $s['activity'] !== 'active' ? ' · <b>' . e($s['activity']) . '</b>' : '' ?></figcaption>
+                    <figcaption><?= e(date('h:i A', strtotime($s['taken_at']))) ?><?= $isVideo ? ' · <b>video</b>' : ($s['activity'] !== 'active' ? ' · <b>' . e($s['activity']) . '</b>' : '') ?></figcaption>
                 </figure>
             <?php endforeach; ?>
         </div>
