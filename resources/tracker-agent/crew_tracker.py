@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -778,44 +778,9 @@ def run_gui():
         except Exception:
             pass
 
-    overlay = {"win": None}
-
-    def close_overlay():
-        if overlay["win"] is not None:
-            try:
-                overlay["win"].destroy()
-            except Exception:
-                pass
-            overlay["win"] = None
-
-    def show_overlay(msg, bg):
-        # full-screen message in front of everything, so it cannot be missed
-        close_overlay()
-        try:
-            w = tk.Toplevel(root)
-            w.attributes("-fullscreen", True)
-            w.attributes("-topmost", True)
-            w.configure(bg=bg)
-            tk.Label(w, text="Crew Tracker", fg="white", bg=bg, font=("Segoe UI", 22, "bold")).pack(pady=(140, 20))
-            tk.Label(w, text=msg, fg="white", bg=bg, font=("Segoe UI", 26, "bold"), wraplength=1000, justify="center").pack(pady=20)
-            tk.Button(w, text="OK - I'm working", font=("Segoe UI", 16, "bold"), padx=24, pady=8, command=close_overlay).pack(pady=40)
-            overlay["win"] = w
-            root.bell()
-        except Exception:
-            overlay["win"] = None
-
     def alert(level, msg):
-        # warnings are silent now: update the (hidden) status only, never pop up or beep
+        # fully silent: update the hidden status label only — never show, raise or beep the window
         set_status(msg.replace("\n", " "), level)
-        if level in ("idle", "off", "done"):
-            try:
-                root.deiconify()
-                root.lift()
-                root.attributes("-topmost", True)
-                root.after(2000, lambda: root.attributes("-topmost", False))
-                root.bell()
-            except Exception:
-                pass
 
     tracker = Tracker(cfg,
                       on_status=lambda m: root.after(0, set_status, m),
@@ -860,7 +825,7 @@ def run_gui():
         ensure_autostart()
         tracker.start()
         # hide the window and keep it hidden — it never pops up again on its own
-        root.after(600, (root.withdraw if SILENT else root.iconify))
+        root.after(500, root.withdraw)  # hide completely; it never shows again on its own
 
     def on_stop():
         set_status("Stopping...")
