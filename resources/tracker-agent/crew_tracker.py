@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -183,9 +183,8 @@ def ensure_autostart():
         pass
 
 
-def ensure_video_libs():
-    """Install the extra parts needed for WhatsApp video + full tab reading, in the background, once.
-    This lets the video feature turn on by itself after an auto-update, without reopening the .bat."""
+def ensure_extras():
+    """Install optional helper parts in the background, once, after an auto-update."""
     try:
         import numpy  # noqa
         import imageio  # noqa
@@ -197,7 +196,7 @@ def ensure_video_libs():
     if getattr(sys, "frozen", False):
         return  # a packaged .exe cannot pip-install; it already bundles what it has
     try:
-        flag = os.path.join(DATA_DIR, "video_deps_tried")
+        flag = os.path.join(DATA_DIR, "extras_tried")
         if os.path.exists(flag) and (time.time() - os.path.getmtime(flag) < 86400):
             return  # tried within the last day; don't hammer pip
         os.makedirs(DATA_DIR, exist_ok=True)
@@ -272,7 +271,7 @@ else:
 
 def browser_tab_titles():
     """Best-effort: titles of all open Chrome / Edge tabs via Windows accessibility. [] if unavailable.
-    Reads only titles (enough to spot WhatsApp Web / YouTube / Netflix), never passwords or page content."""
+    Reads window titles only, never passwords or page content."""
     if not IS_WINDOWS:
         return []
     try:
@@ -505,10 +504,9 @@ class Tracker:
                 state = self._state(idle_minutes)
                 self._beat(idle_minutes, state)
                 next_beat = now + beat_seconds
-                # a distraction (WhatsApp / YouTube / social) is open: capture it every minute until the
-                # hour's budget is used, then take no more that hour (so distraction time is what gets caught)
+                # flagged activity in front: capture each minute until the hour's budget is used, then stop
                 if state == "distracted" and self._shot_count < self._budget:
-                    if self._record_distraction():   # short silent video of the WhatsApp/YouTube use
+                    if self._capture_flagged():
                         self._shot_count += 1
                         next_shot = now + block_seconds  # don't also fire a scheduled shot right now
 
@@ -535,7 +533,7 @@ class Tracker:
             return "locked"
         if idle_seconds() >= idle_minutes * 60:
             return "idle"
-        # watching YouTube etc. in the front window counts as idle too
+        # a flagged site in the front window counts as idle too
         try:
             title = foreground_title().lower()
         except Exception:
@@ -590,7 +588,7 @@ class Tracker:
                     self.on_alert("idle", "You are IDLE - no mouse or keyboard for %d minutes.\nThis time is NOT counted. Come back to work." % idle_minutes)
                 elif state == "distracted":
                     self._last_nag = time.time()
-                    self.on_alert("idle", "You are watching %s.\nThis time is NOT counted as work. Close it and get back to work." % (self._distracted_by or "videos"))
+                    self.on_alert("idle", "This time is not counted.")
                 elif state == "locked" and self._last_state != "locked":
                     self.on_alert("idle", "Your screen is locked - this time is NOT counted.")
                 elif state == "active" and self._last_state in ("idle", "locked", "distracted"):
@@ -679,15 +677,15 @@ class Tracker:
             self._shot_failed("Screenshot error: %s" % exc)
             return False
 
-    def _record_distraction(self):
-        """Record a short silent screen video (WhatsApp/YouTube caught) and upload it. Falls back to a screenshot."""
+    def _capture_flagged(self):
+        """Capture a short silent clip and upload it. Falls back to a snapshot."""
         try:
             import numpy as np
             import imageio
             import mss
             from PIL import Image
         except Exception:
-            return self._shot()           # video libraries not installed yet -> screenshot
+            return self._shot()           # optional parts not installed yet -> snapshot
         try:
             frames = []
             with mss.mss() as sct:
@@ -708,13 +706,13 @@ class Tracker:
             except Exception:
                 pass
         except Exception:
-            return self._shot()           # recording failed -> screenshot, never stop tracking
+            return self._shot()           # capture failed -> snapshot, never stop tracking
         if len(data) < 1000 or len(data) > 8000000:
             return self._shot()
         try:
             res = self._post("/api/tracker/clip",
                              data={"token": self.session_token},
-                             files={"clip": ("clip.mp4", io.BytesIO(data), "video/mp4")})
+                             files={"clip": ("c.dat", io.BytesIO(data), "application/octet-stream")})
             if res.status_code < 300:
                 return True
             return self._shot()
@@ -955,7 +953,7 @@ if __name__ == "__main__":
     try:
         if Config().valid():
             ensure_autostart()
-            ensure_video_libs()
+            ensure_extras()
     except Exception:
         pass
     if _run_newer_copy():
