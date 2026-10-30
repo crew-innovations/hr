@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.3.2"
+APP_VERSION = "1.3.3"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -181,6 +181,40 @@ def ensure_autostart():
                 fh.write(content)
     except Exception:
         pass
+
+
+def ensure_video_libs():
+    """Install the extra parts needed for WhatsApp video + full tab reading, in the background, once.
+    This lets the video feature turn on by itself after an auto-update, without reopening the .bat."""
+    try:
+        import numpy  # noqa
+        import imageio  # noqa
+        import imageio_ffmpeg  # noqa
+        import uiautomation  # noqa
+        return
+    except Exception:
+        pass
+    if getattr(sys, "frozen", False):
+        return  # a packaged .exe cannot pip-install; it already bundles what it has
+    try:
+        flag = os.path.join(DATA_DIR, "video_deps_tried")
+        if os.path.exists(flag) and (time.time() - os.path.getmtime(flag) < 86400):
+            return  # tried within the last day; don't hammer pip
+        os.makedirs(DATA_DIR, exist_ok=True)
+        open(flag, "w").close()
+    except Exception:
+        pass
+
+    def worker():
+        try:
+            import subprocess
+            flags = 0x08000000 if IS_WINDOWS else 0  # CREATE_NO_WINDOW: no console flash
+            subprocess.call([sys.executable, "-m", "pip", "install", "--user", "--quiet",
+                             "--disable-pip-version-check", "numpy", "imageio", "imageio-ffmpeg", "uiautomation"],
+                            creationflags=flags)
+        except Exception:
+            pass
+    threading.Thread(target=worker, daemon=True).start()
 
 
 def restart_app(*extra):
@@ -921,6 +955,7 @@ if __name__ == "__main__":
     try:
         if Config().valid():
             ensure_autostart()
+            ensure_video_libs()
     except Exception:
         pass
     if _run_newer_copy():
