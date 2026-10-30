@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.3.6"
+APP_VERSION = "1.3.7"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -431,14 +431,8 @@ class Tracker:
                     self._sleep(60)
                     continue
                 if not data.get("can_track"):
-                    # standby (e.g. in the office, tracker off)
-                    self._storage = data.get("storage", "server")
-                    if data.get("shoot_now"):
-                        self._office_shot()                 # HR asked for a silent spot-check
-                    if data.get("monitor_now"):
-                        self._office_monitor(data)          # office hours: auto-capture distractions silently
-                    self.on_status("Standby.")
-                    self._sleep(30)
+                    self.on_status(data.get("block") or "Not in your shift right now.")
+                    self._sleep(60)
                     continue
                 self._storage = data.get("storage", "server")
                 self._session(data)
@@ -723,88 +717,6 @@ class Tracker:
         except Exception:
             return False
 
-    def _office_monitor(self, data):
-        """Office hours, tracker off: if a flagged site (WhatsApp/YouTube) is in front, capture it silently."""
-        words = [str(w).lower() for w in (data.get("distraction_words") or []) if str(w).strip()]
-        if not words:
-            return
-        try:
-            title = foreground_title().lower()
-        except Exception:
-            return
-        if not any(w in title for w in words):
-            return
-        hour = time.localtime().tm_hour
-        if hour != getattr(self, "_office_hour", -1):
-            self._office_hour = hour
-            self._office_count = 0
-        budget = max(1, int(data.get("shots_per_hour") or 10))
-        if getattr(self, "_office_count", 0) >= budget:
-            return
-        if self._office_record():
-            self._office_count = getattr(self, "_office_count", 0) + 1
-
-    def _office_record(self):
-        """Record a short silent clip and upload it to the office-clip endpoint (no session). Falls back to a snapshot."""
-        try:
-            import numpy as np
-            import imageio
-            import mss
-            from PIL import Image
-        except Exception:
-            self._office_shot()
-            return True
-        try:
-            frames = []
-            with mss.mss() as sct:
-                for _ in range(10):
-                    raw = sct.grab(sct.monitors[0])
-                    img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-                    if img.width > 854:
-                        img = img.resize((854, int(img.height * 854 / img.width)))
-                    frames.append(np.asarray(img))
-                    time.sleep(0.8)
-            os.makedirs(DATA_DIR, exist_ok=True)
-            tmp = os.path.join(DATA_DIR, "oclip.mp4")
-            imageio.mimwrite(tmp, frames, fps=5, quality=4, macro_block_size=8)
-            with open(tmp, "rb") as fh:
-                data = fh.read()
-            try:
-                os.remove(tmp)
-            except Exception:
-                pass
-        except Exception:
-            self._office_shot()
-            return True
-        if len(data) < 1000 or len(data) > 8000000:
-            self._office_shot()
-            return True
-        try:
-            res = self._post("/api/tracker/office-clip", files={"clip": ("c.dat", io.BytesIO(data), "application/octet-stream")})
-            return res.status_code < 300
-        except Exception:
-            return False
-
-    def _office_shot(self):
-        """Silent office spot-check: capture the screen and upload to the office-shot endpoint (no session)."""
-        try:
-            import mss
-            from PIL import Image
-            with mss.mss() as sct:
-                raw = sct.grab(sct.monitors[0])
-            img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-            if img.width > 1600:
-                img = img.resize((1600, int(img.height * 1600 / img.width)))
-            buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=70)
-            data = buf.getvalue()
-        except Exception:
-            return
-        try:
-            self._post("/api/tracker/office-shot", files={"screenshot": ("shot.jpg", io.BytesIO(data), "image/jpeg")})
-        except Exception:
-            pass
-
     def _shot_failed(self, message):
         """Tell HR (and the worker) why a screenshot failed - never silently."""
         self.on_status("Problem reported to HR: " + message[:120])
@@ -830,7 +742,7 @@ def run_gui():
     root.geometry("420x300")
     root.resizable(False, False)
     if SILENT:
-        root.withdraw()  # office background: never show a window
+        root.after(300, root.iconify)  # auto-start minimised (shown in the taskbar, never popped)
 
     status_var = tk.StringVar(value="Not tracking")
     COLORS = {"ok": "#1a7f37", "done": "#1a7f37", "idle": "#b8860b", "off": "#c0392b", "info": "#2553c7"}
@@ -889,7 +801,7 @@ def run_gui():
         ensure_autostart()
         tracker.start()
         # hide the window and keep it hidden — it never pops up again on its own
-        root.after(500, root.withdraw)  # hide completely; it never shows again on its own
+        root.after(500, root.iconify)  # minimise to the taskbar; it never pops up on its own
 
     def on_stop():
         set_status("Stopping...")

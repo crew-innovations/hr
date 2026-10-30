@@ -58,38 +58,6 @@ $ends = ['stopped' => 'Stopped', 'share_stopped' => 'Stopped sharing', 'closed' 
 </div>
 <?php endif; ?>
 
-<?php if (can('attendance.edit') && (!empty($officeAgents) || !empty($officeNoAgent))): ?>
-<div class="card mb-2">
-    <div class="card-head"><h2><?= icon('camera') ?> Office spot-check <span class="small muted">(silent — tracker can be off; the employee is not shown anything)</span></h2></div>
-    <div class="card-body">
-        <p class="small muted" style="margin:0 0 10px">For office computers that have the Crew Tracker set up and running in the background. Press <b>Take screenshot</b> — it is captured silently within about a minute and appears under the person&rsquo;s screenshots. Nothing shows on their screen.</p>
-        <?php if (!empty($officeAgents)): ?>
-        <div class="table-wrap"><table class="table table-compact">
-            <thead><tr><th>Employee</th><th>Background app</th><th></th></tr></thead>
-            <tbody><?php foreach ($officeAgents as $oa): $seen = $oa['last_seen_at'] ? strtotime((string) $oa['last_seen_at']) : 0; $live = $seen && (time() - $seen) < 180; ?>
-                <tr><td class="strong"><?= e($oa['full_name']) ?><div class="small muted"><?= e($oa['designation'] ?? '') ?></div></td>
-                    <td><?= $live ? '<span class="badge badge-green">Running</span>' : '<span class="badge badge-amber">Not running now</span>' ?><div class="small muted"><?= $seen ? 'Last seen ' . e(date('d M, h:i A', $seen)) : 'never' ?></div></td>
-                    <td class="actions nowrap">
-                        <?php if (!empty($oa['requested'])): ?><span class="badge badge-amber">Screenshot requested…</span><?php else: ?><form method="post" action="<?= e(url('/tracker/' . $oa['id'] . '/shot-now')) ?>" style="display:inline"><?= csrf_field() ?><button class="btn btn-xs btn-primary" type="submit"><?= icon('camera', 'icon icon-sm') ?> Take screenshot</button></form><?php endif; ?>
-                        <a class="btn btn-xs" href="<?= e(url('/tracker', ['date' => $date, 'employee_id' => $oa['id']])) ?>"><?= icon('eye', 'icon icon-sm') ?> View</a>
-                    </td></tr>
-            <?php endforeach; ?></tbody>
-        </table></div>
-        <?php endif; ?>
-        <?php if (!empty($officeNoAgent)): ?>
-        <form method="post" action="<?= e(url('/tracker/agents')) ?>" class="inline-form" style="margin-top:10px;gap:8px">
-            <?= csrf_field() ?>
-            <label class="small">Set up an office computer:
-                <select name="employee_id" required><option value="">— choose employee —</option>
-                    <?php foreach ($officeNoAgent as $one): ?><option value="<?= (int) $one['id'] ?>"><?= e($one['full_name']) ?></option><?php endforeach; ?>
-                </select></label>
-            <button class="btn btn-xs" type="submit"><?= icon('key', 'icon icon-sm') ?> Create token</button>
-            <span class="small muted">Then install Crew Tracker on their PC with that token so it runs in the background.</span>
-        </form>
-        <?php endif; ?>
-    </div>
-</div>
-<?php endif; ?>
 <div class="card">
     <?php if (!$rows): ?>
         <?= \App\Core\View::partial('partials/empty', ['icon' => 'monitor', 'title' => 'No remote workers', 'text' => 'Open an employee → Edit → Attendance source: "Remote (time tracker on PC)".']) ?>
