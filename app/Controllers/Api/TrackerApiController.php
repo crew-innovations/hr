@@ -78,6 +78,20 @@ final class TrackerApiController extends Controller
         return $this->json(['ok' => true] + $r);
     }
 
+    /** Office auto-capture: the background standby app uploads a silent distraction clip during office hours. */
+    public function officeClip(Request $request): Response
+    {
+        $file = $request->file('clip');
+        $binary = $file && ($file['error'] ?? 1) === UPLOAD_ERR_OK && is_uploaded_file($file['tmp_name'])
+            ? (string) file_get_contents($file['tmp_name']) : '';
+        try {
+            $id = $this->tracker()->officeClip($this->employeeId($request), $binary);
+        } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
+            return $this->json(['ok' => false, 'message' => $e->getMessage()], 422);
+        }
+        return $this->json(['ok' => true, 'id' => $id]);
+    }
+
     /** Distraction clip: the app uploads a short silent screen video (WhatsApp/YouTube caught). */
     public function clip(Request $request): Response
     {

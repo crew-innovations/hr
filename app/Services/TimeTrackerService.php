@@ -284,6 +284,7 @@ final class TimeTrackerService
             'full_day_minutes' => $this->fullDayMinutes($date, $employee),
             'distraction_words' => $this->distractionWords(),
             'shoot_now' => $this->shotRequested($employeeId, $now),
+            'monitor_now' => $this->withinWorkHours($employee, $now),
             'beat_seconds' => self::BEAT_SECONDS,
             'ends_at' => $this->windowEnd($employee, $date)->format('c'),
             'break_from' => $b ? $b[0]->format('c') : null,
@@ -569,6 +570,64 @@ final class TimeTrackerService
             'SELECT 1 FROM employees WHERE id = :id AND shot_requested_at IS NOT NULL AND shot_requested_at > :t',
             ['id' => $employeeId, 't' => $now->modify('-10 minutes')->format('Y-m-d H:i:s')]
         );
+    }
+
+    /** True when now is inside this employee's normal working hours on a working day (for office monitoring). */
+    public function withinWorkHours(array $employee, DateTimeImmutable $now): bool
+    {
+        $date = $now->format('Y-m-d');
+        if (($employee['status'] ?? '') !== 'active' || ($employee['profile_status'] ?? '') !== 'approved') {
+            return false;
+        }
+        if (!empty($employee['joining_date']) && $date < $employee['joining_date']) {
+            return false;
+        }
+        if (!empty($employee['exit_date']) && $date > $employee['exit_date']) {
+            return false;
+        }
+        if (!$this->isWorkingDate($employee, $date)) {
+            return false;
+        }
+        return $now >= $this->windowOpens($employee, $date) && $now < $this->windowEnd($employee, $date);
+    }
+
+    /** Silent office auto-capture: stores a distraction clip (no session, no HR request) during office hours. */
+    public function officeClip(int $employeeId, string $binary, ?DateTimeImmutable $now = null): int
+    {
+        $now ??= new DateTimeImmutable();
+        $employee = $this->employee($employeeId);
+        if (!$this->withinWorkHours($employee, $now)) {
+            throw new BusinessRuleException('Outside working hours.');
+        }
+        $len = strlen($binary);
+        if ($len < 1000 || $len > self::VIDEO_MAX) {
+            throw ValidationException::withMessage('clip', 'The video is missing or too large.');
+        }
+        if (substr($binary, 4, 4) !== 'ftyp' && substr($binary, 0, 4) !== "\x1a\x45\xdf\xa3") {
+            throw ValidationException::withMessage('clip', 'The video could not be read.');
+        }
+        $ext = substr($binary, 0, 4) === "\x1a\x45\xdf\xa3" ? 'webm' : 'mp4';
+        $date = $now->format('Y-m-d');
+        $hourly = (int) App::db()->fetchValue('SELECT COUNT(*) FROM time_screenshots WHERE employee_id = :e AND taken_at > :t', ['e' => $employeeId, 't' => $now->modify('-1 hour')->format('Y-m-d H:i:s')]);
+        if ($hourly >= $this->shotsPerHour() + 2) {
+            throw new BusinessRuleException('Hourly limit reached.');
+        }
+        $base = storage_path('uploads/screens/' . $date);
+        if (!is_dir($base) && !mkdir($base, 0750, true) && !is_dir($base)) {
+            throw new \RuntimeException('Screenshot directory is not writable.');
+        }
+        $free = @disk_free_space(storage_path());
+        if ($free !== false && $free < 200 * 1024 * 1024) {
+            throw new BusinessRuleException('Server storage is low.');
+        }
+        $relative = $date . '/omon_' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
+        if (@file_put_contents(storage_path('uploads/screens/' . $relative), $binary, LOCK_EX) === false) {
+            throw new BusinessRuleException('Could not save the clip.');
+        }
+        return App::db()->insert('time_screenshots', [
+            'employee_id' => $employeeId, 'session_id' => null, 'work_date' => $date, 'taken_at' => $now->format('Y-m-d H:i:s'),
+            'file_path' => $relative, 'file_size' => $len, 'activity' => 'idle', 'media' => 'video', 'on_demand' => 1,
+        ]);
     }
 
     /**
