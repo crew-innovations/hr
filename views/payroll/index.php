@@ -122,7 +122,19 @@ $by = fn (?string $k) => $k && isset($users[$run[$k]]) ? ' by ' . $users[$run[$k
                     <td><?= e($i['department_name'] ?? '—') ?></td>
                     <td class="num"><?= e(money($i['gross_earnings'])) ?></td>
                     <td class="num"><?= e(days($i['paid_leave_days'])) ?><?php if ((float) ($i['exception_leave_days'] ?? 0) > 0): ?><div class="small" style="color:var(--purple)" title="Exception leave: paid, not from the balance">+<?= e(days($i['exception_leave_days'])) ?> exc.</div><?php endif; ?></td>
-                    <td class="num"><?= (float) $i['total_unpaid_days'] > 0 ? '<span style="color:var(--red)">' . e(days($i['total_unpaid_days'])) . '</span>' : '0' ?></td>
+                    <td class="num"><?php if ((float) $i['total_unpaid_days'] > 0):
+                        // show WHAT the unpaid days are made of, so HR can see it is not always "unpaid leave"
+                        $parts = [];
+                        if ((float) ($i['unpaid_leave_days'] ?? 0) > 0) { $parts[] = days($i['unpaid_leave_days']) . ' unpaid leave'; }
+                        if ((float) ($i['absent_days'] ?? 0) > 0) { $parts[] = days($i['absent_days']) . ' absent'; }
+                        if ((float) ($i['half_day_absent_days'] ?? 0) > 0) { $parts[] = days($i['half_day_absent_days']) . ' half-day absent'; }
+                        if ((float) ($i['late_days'] ?? 0) > 0) { $parts[] = days($i['late_days']) . ' late arrivals'; }
+                        if ((float) ($i['not_employed_days'] ?? 0) > 0) { $parts[] = days($i['not_employed_days']) . ' before joining / after exit'; }
+                        $known = (float) ($i['unpaid_leave_days'] ?? 0) + (float) ($i['absent_days'] ?? 0) + (float) ($i['half_day_absent_days'] ?? 0) + (float) ($i['late_days'] ?? 0) + (float) ($i['not_employed_days'] ?? 0);
+                        if ((float) $i['total_unpaid_days'] - $known > 0.01) { $parts[] = 'unmarked days (counted as absent)'; }
+                        ?><span style="color:var(--red)"><?= e(days($i['total_unpaid_days'])) ?></span>
+                        <?php if ($parts): ?><div class="small muted" style="white-space:normal;max-width:150px;line-height:1.3"><?= e(implode(' · ', $parts)) ?></div><?php endif; ?>
+                    <?php else: ?>0<?php endif; ?></td>
                     <td class="num"><?= e(money(App\Support\Money::fromMinor(App\Support\Money::toMinor($i['total_deductions']) - App\Support\Money::toMinor($i['advance_deduction'])))) ?></td>
                     <td class="num"><?= (float) $i['advance_deduction'] > 0 ? e(money($i['advance_deduction'])) : '—' ?></td>
                     <td class="num strong"><?= e(money($i['net_salary'])) ?></td>
