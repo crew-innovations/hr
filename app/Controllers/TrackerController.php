@@ -208,8 +208,10 @@ final class TrackerController extends Controller
         }
         App::settings()->set('tracker_update_pushed_at', date('Y-m-d H:i:s'), $this->userId());
         App::audit()->log('tracker.update_all', null, null, 'HR pushed the Crew Tracker update (' . $latest . ') to all employees');
-        $msg = 'Update sent to version ' . $latest . '. ' . $ok . ' already up to date; ' . $willUpdate . ' open now will update by themselves within about 2 minutes';
-        $msg .= $offline ? '; ' . $offline . ' are closed/offline and will update the next time they open Crew Tracker.' : '.';
+        $msg = 'Update sent to version ' . $latest . '. ' . $ok . ' already up to date; ' . $willUpdate . ' online now will update themselves within about 2 minutes';
+        $msg .= $offline
+            ? '; ' . $offline . ' are offline right now and will update themselves automatically the next time the computer is on and connected to the internet — nobody needs to open the app.'
+            : '.';
         return $this->redirect('/tracker', $msg);
     }
 
