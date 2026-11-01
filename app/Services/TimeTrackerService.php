@@ -284,7 +284,8 @@ final class TimeTrackerService
             'full_day_minutes' => $this->fullDayMinutes($date, $employee),
             'distraction_words' => $this->distractionWords(),
             'shoot_now' => $this->shotRequested($employeeId, $now),
-            'monitor_now' => $this->withinWorkHours($employee, $now),
+            // auto-record WhatsApp/YouTube video in the office only for the people HR ticked for it
+            'monitor_now' => $this->officeVideoOn($employeeId) && $this->withinWorkHours($employee, $now),
             'beat_seconds' => self::BEAT_SECONDS,
             'ends_at' => $this->windowEnd($employee, $date)->format('c'),
             'break_from' => $b ? $b[0]->format('c') : null,
@@ -570,6 +571,12 @@ final class TimeTrackerService
             'SELECT 1 FROM employees WHERE id = :id AND shot_requested_at IS NOT NULL AND shot_requested_at > :t',
             ['id' => $employeeId, 't' => $now->modify('-10 minutes')->format('Y-m-d H:i:s')]
         );
+    }
+
+    /** True when HR ticked this employee for silent office WhatsApp/YouTube video recording. */
+    public function officeVideoOn(int $employeeId): bool
+    {
+        return (bool) App::db()->fetchValue('SELECT office_video FROM employees WHERE id = :id', ['id' => $employeeId]);
     }
 
     /** True when now is inside this employee's normal working hours on a working day (for office monitoring). */

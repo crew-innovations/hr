@@ -3,7 +3,7 @@ title Crew Tracker - office background setup
 cd /d "%~dp0"
 echo.
 echo This makes Crew Tracker start automatically and silently when this
-echo computer is switched on (for office spot-check screenshots).
+echo computer is switched on, for office monitoring by HR.
 echo.
 echo First make sure you have already opened Crew Tracker once and pressed
 echo Start with the site address and token, so it is saved.
@@ -36,8 +36,8 @@ start "" %PYW% "%~dp0crew_tracker.py" --silent
 
 echo.
 echo Done. Crew Tracker will now run quietly in the background every time
-echo this computer starts. It shows nothing on screen. HR can take a
-echo silent spot-check screenshot any time from the Remote Workers page.
+echo this computer starts. It shows nothing on screen. HR can monitor it
+echo any time from the Office PCs page.
 echo.
 echo To remove it later: delete this file -
 echo    %LAUNCH%

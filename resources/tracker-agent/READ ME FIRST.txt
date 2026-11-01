@@ -14,8 +14,8 @@ CREW TRACKER  —  how to start (takes 1 minute)
      - Token:         the code your HR gave you (it starts with  cta_ )
 
 4. Press  Start.  Minimise the window and work normally.
-   It records your time and takes occasional screenshots during your
-   shift, and stops by itself at the end of the day.
+   It records your working time during your shift and stops by itself
+   at the end of the day.
 
 That's it. Next day, just open "Start Crew Tracker.bat" again and press Start.
 

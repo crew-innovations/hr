@@ -1,8 +1,8 @@
 # Crew Tracker — desktop time tracker
 
-Crew Tracker records your working time, keyboard/mouse activity and occasional
-screenshots **on your own computer** and sends them to Crew HR. It replaces the
-old in-browser screen-share tracker and is far lighter on the server.
+Crew Tracker records your working time and keyboard/mouse activity **on your own
+computer** and sends it to Crew HR. It replaces the old in-browser tracker and is
+far lighter on the server.
 
 It only talks to your company's Crew HR site over HTTPS, using a personal token
 HR gives you. Nobody else can track as you unless they have that token, so keep
@@ -16,20 +16,9 @@ it secret.
 - A **heartbeat** every minute reports whether the keyboard/mouse were used.
   Time with no input for a few minutes, or while the screen is locked, does
   **not** count.
-- A **screenshot** is taken at a random moment in each block and uploaded. HR can
-  see them for a short while; they are deleted automatically after ~48 hours.
-- The 1 PM–2 PM break (or your shift's break) is never tracked and has no
-  screenshots.
+- The 1 PM–2 PM break (or your shift's break) is never tracked.
 - At the end of the day the hours worked decide your attendance: enough active
   hours = Present, about half = Half Day Absent, too little = Absent.
-
-The app also keeps you informed while it runs:
-- If the tracker is **OFF** during your shift, it turns red and pops up to remind
-  you to press **Start**.
-- If you go **idle** (no keyboard/mouse) or lock the screen, it warns you that the
-  time is **not** being counted.
-- When you reach your **full day** (e.g. 8 hours), it congratulates you — your
-  shift is done. You can stop, or **keep working**; the tracker stays on.
 
 ## Install (simple way — needs Python)
 

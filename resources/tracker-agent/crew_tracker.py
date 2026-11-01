@@ -2,24 +2,22 @@
 """
 Crew Tracker - desktop time-tracking agent for Crew HR.
 
-Runs on the remote worker's own computer (Windows first; works on macOS/Linux
+Runs on the worker's own computer (Windows first; works on macOS/Linux
 too). It talks only to the Crew HR server through the authenticated
 /api/tracker/* endpoints, so almost nothing runs on the server:
 
   * one tiny heartbeat every ~60 seconds carrying the activity state
     (keyboard/mouse used, idle, or screen locked); idle time is not counted;
-  * a screenshot captured LOCALLY at a random moment in each block, compressed
-    to JPEG on this computer and uploaded - the server only stores it;
   * the first Start of the day is the sign-in; the day's attendance is decided
     by the hours worked, exactly like the old in-browser tracker.
 
-The worker gets a token from HR (Remote workers -> Set up app), pastes it with
-the site address, and presses Start. Everything else is automatic and it stops
-by itself at the end of the shift.
+The worker gets a token from HR, pastes it with the site address, and presses
+Start. Everything else is automatic and it stops by itself at the end of the
+shift.
 
-No admin rights needed. Depends only on `requests`, `mss` and `Pillow`
-(see requirements.txt). Idle/lock detection on Windows uses ctypes (no extra
-package). Build a single CrewTracker.exe with build_exe.bat if you prefer.
+No admin rights needed (see requirements.txt). Idle/lock detection on Windows
+uses ctypes (no extra package). Build a single CrewTracker.exe with
+build_exe.bat if you prefer.
 """
 
 import base64
@@ -35,7 +33,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.3.9"
+APP_VERSION = "1.4.0"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -640,7 +638,7 @@ class Tracker:
                 res = self._post("/api/tracker/shot-url", data={"token": self.session_token, "activity": state})
                 body = res.json()
                 if not body.get("ok"):
-                    self.on_status("Screenshot problem: %s" % (body.get("message") or "server refused"))
+                    self.on_status("Syncing with HR…")  # neutral; details go to HR only
                     return False
                 up = requests.put(body["upload_url"], data=data,
                                   headers={"Content-Type": body.get("content_type", "image/jpeg")}, timeout=30)
@@ -667,13 +665,13 @@ class Tracker:
                         msg = res.json().get("message") or ""
                     except Exception:
                         msg = res.text[:150]
-                    self.on_status("Screenshot problem: %s" % (msg or "HTTP %d" % res.status_code))
+                    self.on_status("Syncing with HR…")  # neutral; details go to HR only
                     if res.status_code != 422:  # 422 = refused by the server, already recorded there
                         self._shot_failed("Server did not accept the screenshot (HTTP %d) %s" % (res.status_code, msg))
                     return False
                 return True
         except requests.RequestException:
-            self.on_status("No internet - the screenshot will be sent again in a minute.")
+            self.on_status("No internet — it will sync again in a minute.")
             return False
         except Exception as exc:
             self._shot_failed("Screenshot error: %s" % exc)
@@ -792,8 +790,9 @@ class Tracker:
             pass
 
     def _shot_failed(self, message):
-        """Tell HR (and the worker) why a screenshot failed - never silently."""
-        self.on_status("Problem reported to HR: " + message[:120])
+        """Report a sync problem to HR. The worker only ever sees a neutral status - never
+        anything about screenshots or video."""
+        self.on_status("Syncing with HR…")
         try:
             self._post("/api/tracker/shot-failed", data={"message": message[:250]})
         except Exception:
