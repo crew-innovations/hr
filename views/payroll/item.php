@@ -62,6 +62,25 @@ $h = fn ($v) => days(App\Support\Days::fromHalves((int) $v));
                 <dt>Not employed (before joining / after exit)</dt><dd class="num"><?= e(days($item['not_employed_days'])) ?></dd>
                 <dt>Unmarked working days</dt><dd class="num"><?= e(days($item['unmarked_days'])) ?> <span class="muted small">(<?= e(($settings['unmarked_attendance'] ?? 'present') === 'absent' ? 'deducted' : 'treated as present') ?>)</span></dd>
                 <dt class="strong" style="color:var(--text)">Total unpaid days</dt><dd class="num strong"><?= e(days($item['total_unpaid_days'])) ?></dd>
+            </dl>
+            <?php $problems = $att['problem_days'] ?? []; if ($problems): ?>
+            <details style="margin-top:10px"<?= (float) $item['total_unpaid_days'] > 0 ? ' open' : '' ?>>
+                <summary class="strong" style="cursor:pointer;color:#b45309"><?= icon('alert', 'icon icon-sm') ?> Which days caused deductions (<?= count($problems) ?>) — check these if an employee should not have any</summary>
+                <table class="table table-compact mt-1">
+                    <thead><tr><th>Date</th><th>Marked as</th><th>From</th><th>Note</th><th></th></tr></thead>
+                    <tbody><?php foreach ($problems as $pd): ?>
+                        <tr><td class="nowrap"><?= e(format_date($pd['date'], 'D, d M')) ?></td>
+                            <td><?= e($pd['what']) ?></td>
+                            <td class="small muted"><?= e(['remote' => 'Tracker', 'auto' => 'Auto-absent', 'web' => 'Office sign-in', 'manual' => 'HR', 'import' => 'Import', '' => '—'][$pd['source'] ?? ''] ?? e($pd['source'])) ?></td>
+                            <td class="small muted" style="max-width:220px;white-space:normal"><?= e($pd['note'] ?? '') ?></td>
+                            <td><a class="btn btn-xs" href="<?= e(url('/employees/' . $item['employee_id'], ['tab' => 'attendance'])) ?>#att-<?= e($pd['date']) ?>"><?= icon('edit', 'icon icon-sm') ?> Fix</a></td></tr>
+                    <?php endforeach; ?></tbody>
+                </table>
+                <p class="small muted">If a day here is wrong, fix it on the employee&rsquo;s Attendance tab, then press <b>Recalculate</b> above — payroll always follows the attendance page. If you already fixed attendance, just press <b>Recalculate</b>.</p>
+
+            </details>
+            <?php endif; ?>
+            <dl class="dl" style="grid-template-columns:1fr auto">
                 <dt>Leave balance (available → remaining)</dt><dd class="num"><?= e(days($item['leave_balance_opening'])) ?> → <?= e(days($item['leave_balance_closing'])) ?></dd>
             </dl>
         </div>

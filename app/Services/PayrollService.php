@@ -266,7 +266,7 @@ class PayrollService
     {
         $records = [];
         foreach (App::db()->fetchAll(
-            'SELECT a.attendance_date, a.status, a.paid_leave_days, a.unpaid_days, a.late_minutes, a.remarks, COALESCE(lt.always_paid, 0) AS always_paid
+            'SELECT a.attendance_date, a.status, a.paid_leave_days, a.unpaid_days, a.late_minutes, a.remarks, a.source, COALESCE(lt.always_paid, 0) AS always_paid
              FROM attendance_records a LEFT JOIN leave_types lt ON lt.id = a.leave_type_id
              WHERE a.employee_id = :e AND a.attendance_date BETWEEN :s AND :t',
             ['e' => $employee['id'], 's' => $period->start()->format('Y-m-d'), 't' => $period->end()->format('Y-m-d')]
@@ -274,7 +274,8 @@ class PayrollService
             $records[$row['attendance_date']] = $row;
         }
         $s = ['present' => 0, 'paid_leave' => 0, 'exception_leave' => 0, 'exception_days' => [], 'unpaid_leave' => 0, 'absent' => 0, 'half_day_absent' => 0,
-            'not_employed' => 0, 'unmarked' => 0, 'holidays' => 0, 'weekly_off' => 0, 'late_count' => 0, 'by_status' => []];
+            'not_employed' => 0, 'unmarked' => 0, 'holidays' => 0, 'weekly_off' => 0, 'late_count' => 0, 'by_status' => [],
+            'problem_days' => []];  // the exact absent / unpaid / unmarked days, so HR can find and fix wrong attendance
         $grace = App::settings()->int('grace_minutes', 15);
 
         foreach ($period->dates() as $date) {
@@ -290,6 +291,7 @@ class PayrollService
             if ($record === null) {
                 if ($working) {
                     $s['unmarked'] += 2;
+                    $s['problem_days'][] = ['date' => $date, 'what' => 'Not marked', 'source' => '', 'note' => ''];
                 } elseif ($this->calendar->isHoliday($date)) {
                     $s['holidays'] += 2;
                 } else {
@@ -318,6 +320,10 @@ class PayrollService
                 AttendanceStatus::WEEKLY_OFF => $s['weekly_off'] += 2,
                 default => null,
             };
+            if ($unpaid > 0 && in_array($status, [AttendanceStatus::ABSENT, AttendanceStatus::HALF_DAY_ABSENT, AttendanceStatus::LEAVE, AttendanceStatus::HALF_DAY_LEAVE, AttendanceStatus::UNPAID_LEAVE], true)) {
+                $src = $record['source'] ?? '';
+                $s['problem_days'][] = ['date' => $date, 'what' => $meta['label'], 'source' => $src, 'note' => mb_substr((string) ($record['remarks'] ?? ''), 0, 80)];
+            }
             if ($status === AttendanceStatus::PRESENT && (int) ($record['late_minutes'] ?? 0) > $grace) {
                 $s['late_count']++;
             }
