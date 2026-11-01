@@ -149,6 +149,14 @@ class Scheduler
     /** @return array<string,string> task => result */
     public function runDue(bool $webOnly = false, bool $force = false): array
     {
+        // When triggered opportunistically after a web request (no real cron), do the full
+        // sweep at most once a minute. Otherwise every single page load would run ~17 task
+        // checks (two writes each), which is what made the site feel slow on shared hosting.
+        // One cheap gated UPDATE decides it; the great majority of requests do no scheduler work.
+        if ($webOnly && !$force && !$this->webGateDue(55)) {
+            return [];
+        }
+
         $results = [];
         foreach ($this->tasks() as $name => $task) {
             if ($webOnly && !$task['web']) {
@@ -172,6 +180,21 @@ class Scheduler
         return $results;
     }
 
+    /**
+     * Cheap once-per-interval gate for the opportunistic web sweep. Returns true (and claims the
+     * slot) at most once every $seconds across all web requests, so page loads are not slowed.
+     */
+    private function webGateDue(int $seconds): bool
+    {
+        $db = App::db();
+        $db->query('INSERT IGNORE INTO scheduled_tasks (task_name) VALUES (:n)', ['n' => '_web_gate']);
+        $due = date('Y-m-d H:i:s', time() - $seconds);
+        return $db->query(
+            'UPDATE scheduled_tasks SET last_run_at = :now WHERE task_name = :n AND (last_run_at IS NULL OR last_run_at <= :due)',
+            ['now' => date('Y-m-d H:i:s'), 'n' => '_web_gate', 'due' => $due]
+        )->rowCount() === 1;
+    }
+
     private function acquire(string $name, int $interval, bool $force): bool
     {
         $db = App::db();
@@ -191,7 +214,7 @@ class Scheduler
     /** @return list<array<string,mixed>> */
     public function status(): array
     {
-        return App::db()->fetchAll('SELECT * FROM scheduled_tasks ORDER BY task_name');
+        return App::db()->fetchAll("SELECT * FROM scheduled_tasks WHERE task_name <> '_web_gate' ORDER BY task_name");
     }
 
     /** Warn HR once a day when free storage runs low, before writes start failing. */
@@ -213,7 +236,7 @@ class Scheduler
     /** Minutes since any scheduled task last ran, or null if none has ever run. */
     public function minutesSinceLastRun(): ?int
     {
-        $last = App::db()->fetchValue('SELECT MAX(last_run_at) FROM scheduled_tasks');
+        $last = App::db()->fetchValue("SELECT MAX(last_run_at) FROM scheduled_tasks WHERE task_name <> '_web_gate'");
         return $last === null ? null : max(0, (int) round((time() - strtotime((string) $last)) / 60));
     }
 
