@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -958,9 +958,26 @@ def run_headless():
                       on_status=lambda m: print(stamp(), m),
                       on_alert=lambda l, m: print(stamp(), "[" + l.upper() + "]", m))
     tracker.start()
+    last_check = 0.0
     try:
-        while tracker.running():
+        while True:
             time.sleep(1)
+            # Self-update whenever the PC is on and online: check once a minute, even while
+            # tracking and even after it stops, so it never gets stuck on an old version.
+            if time.time() - last_check >= 60:
+                last_check = time.time()
+                try:
+                    r = requests.get(cfg.server + "/api/tracker/config", timeout=15,
+                                     headers={"Authorization": "Bearer " + cfg.token,
+                                              "X-Agent-Platform": PLATFORM, "X-Agent-Version": APP_VERSION})
+                    latest = r.json().get("config", {}).get("agent_version")
+                    if download_update(cfg.server, cfg.token, latest):
+                        if tracker.running():
+                            tracker.stop("stopped")
+                        restart_app("--autostart")
+                        return
+                except Exception:
+                    pass  # offline / server down: try again next minute
     except KeyboardInterrupt:
         tracker.stop("stopped")
 
