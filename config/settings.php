@@ -200,7 +200,7 @@ return [
             'help' => 'Hidden from the employee. If the day\'s keyboard/mouse activity is below this, deduct the penalty minutes once. 0 = off.'],
         'remote_away_alert_minutes' => ['label' => 'Warn a remote worker after this many minutes without activity', 'type' => 'int', 'default' => '60',
             'help' => 'Not started, tracker off, or no keyboard / mouse for this long during office hours (the break does not count): the employee gets a phone notification that time away does not count and the day will be marked Absent if they are not available. 0 = off.'],
-        'remote_screenshot_keep_hours' => ['label' => 'Delete screenshots after (hours)', 'type' => 'int', 'default' => '48',
+        'remote_screenshot_keep_hours' => ['label' => 'Delete screenshots after (hours)', 'type' => 'int', 'default' => '24',
             'help' => 'Screenshots are deleted permanently after this time to keep the server light. HR gets a notification every evening to download the day\'s screenshots as a ZIP. Tracked hours are kept.'],
         'remote_storage_driver' => ['label' => 'Where screenshots are stored', 'type' => 'select', 'default' => 'server',
             'options' => ['server' => 'This server (simple, default)', 's3' => 'External — S3 / Cloudflare R2 (keeps load off this server)', 'gdrive' => 'External — Google Drive (your Google account)'],

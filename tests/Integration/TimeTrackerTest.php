@@ -153,7 +153,7 @@ final class TimeTrackerTest extends DatabaseTestCase
         $this->assertSame('2026-09-28', App::settings()->get('remote_zip_notice_date'));
     }
 
-    public function testScreenshotsAreStoredShownAndDeletedAfter48Hours(): void
+    public function testScreenshotsAreStoredShownAndDeletedAfter24Hours(): void
     {
         $id = $this->remote('Shot Person');
         $s = $this->t->start($id, true, null, null, $this->at('09:00:00'));
@@ -183,8 +183,8 @@ final class TimeTrackerTest extends DatabaseTestCase
         $this->assertCount(1, preg_grep('#^Shot Person( \(.+\))?/09-07-00\.jpg$#', $names), implode(', ', $names));
         $this->assertCount(1, preg_grep('#^Shot Person( \(.+\))?/09-15-00-idle\.jpg$#', $names));
 
-        $this->assertSame(0, $this->t->purgeScreenshots($this->at('09:30:00')->modify('+47 hours')));
-        $this->assertSame(2, $this->t->purgeScreenshots($this->at('09:30:00')->modify('+49 hours')));
+        $this->assertSame(0, $this->t->purgeScreenshots($this->at('09:30:00')->modify('+23 hours')));
+        $this->assertSame(2, $this->t->purgeScreenshots($this->at('09:30:00')->modify('+25 hours')));
         $this->assertFileDoesNotExist($path);
         $this->assertNull($this->t->zip('2026-09-28'), 'nothing left to download');
         $this->assertSame(2, (int) $this->db->fetchValue('SELECT COUNT(*) FROM time_screenshots WHERE deleted_at IS NOT NULL'));

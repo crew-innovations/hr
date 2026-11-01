@@ -1273,9 +1273,15 @@ final class TimeTrackerService
     public function purgeScreenshots(?DateTimeImmutable $now = null): int
     {
         $now ??= new DateTimeImmutable();
+        $cutoff = $now->modify('-' . $this->keepHours() . ' hours');
+        // emergency: if disk is nearly full, delete the oldest regardless of the keep time, to recover space
+        $free = @disk_free_space(storage_path());
+        if ($free !== false && $free < 500 * 1024 * 1024) {
+            $cutoff = $now->modify('-2 hours');
+        }
         $rows = App::db()->fetchAll(
-            'SELECT id, file_path, storage, object_key FROM time_screenshots WHERE deleted_at IS NULL AND taken_at < :t ORDER BY id LIMIT 5000',
-            ['t' => $now->modify('-' . $this->keepHours() . ' hours')->format('Y-m-d H:i:s')]
+            'SELECT id, file_path, storage, object_key FROM time_screenshots WHERE deleted_at IS NULL AND taken_at < :t ORDER BY id LIMIT 20000',
+            ['t' => $cutoff->format('Y-m-d H:i:s')]
         );
         $s3 = App::get(S3Storage::class);
         $gdrive = App::get(GoogleDriveStorage::class);
