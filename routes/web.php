@@ -178,6 +178,7 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/reports', [C\ReportController::class, 'index'], ['can:reports.view']);
         $r->get('/reports/{type}', [C\ReportController::class, 'show'], ['can:reports.view']);
         $r->get('/audit-logs', [C\AuditController::class, 'index'], ['can:audit_logs.view']);
+        $r->post('/audit-logs/clear', [C\AuditController::class, 'clear'], ['can:audit_logs.delete']);
         $r->get('/audit-logs/{id}', [C\AuditController::class, 'show'], ['can:audit_logs.view']);
 
         // Administration

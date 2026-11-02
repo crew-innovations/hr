@@ -62,6 +62,7 @@ return [
     'Logs' => [
         'email_logs.view' => 'View email logs',
         'audit_logs.view' => 'View audit logs',
+        'audit_logs.delete' => 'Delete audit logs',
     ],
     'Announcements' => [
         'announcements.manage' => 'Post & manage company announcements',
