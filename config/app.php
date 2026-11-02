@@ -8,7 +8,7 @@ return [
     'debug' => (bool) Env::get('APP_DEBUG', false),
     'url' => rtrim((string) Env::get('APP_URL', ''), '/'),
     'timezone' => Env::get('APP_TIMEZONE', 'Asia/Karachi'),
-    'version' => '1.27.3',
+    'version' => '1.28.0',
     // Security
     'login_max_attempts' => (int) Env::get('LOGIN_MAX_ATTEMPTS', 5),
     'login_lockout_minutes' => (int) Env::get('LOGIN_LOCKOUT_MINUTES', 15),

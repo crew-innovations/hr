@@ -87,8 +87,6 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/attendance/sign-ins', [C\AttendanceController::class, 'signIns'], ['can:attendance.view']);
         $r->get('/attendance/sign-ins/{id}/selfie', [C\AttendanceController::class, 'punchSelfie'], ['can:attendance.view']);
         $r->get('/tracker', [C\TrackerController::class, 'index'], ['can:attendance.view']);
-        $r->get('/tracker/office', [C\TrackerController::class, 'office'], ['can:attendance.view']);
-        $r->post('/tracker/{id}/office-video', [C\TrackerController::class, 'officeVideo'], ['can:attendance.edit']);
         $r->get('/tracker/wfh', [C\TrackerController::class, 'wfh'], ['can:attendance.view']);
         $r->post('/tracker/wfh', [C\TrackerController::class, 'wfhStore'], ['can:attendance.edit']);
         $r->post('/tracker/wfh/{id}/cancel', [C\TrackerController::class, 'wfhCancel'], ['can:attendance.edit']);

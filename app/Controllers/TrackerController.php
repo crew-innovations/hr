@@ -104,59 +104,6 @@ final class TrackerController extends Controller
             : $e['full_name'] . '\'s tracker is offline right now. The screenshot will be taken if they start tracking in the next 10 minutes.');
     }
 
-    /**
-     * Office PCs: the trackers on office staff laptops run silently in the background.
-     * HR can take a screenshot any time, and tick who should have their WhatsApp/YouTube
-     * auto-recorded as a silent video during office hours. Separate from Remote Workers.
-     */
-    public function office(Request $request): Response
-    {
-        $date = $this->date($request);
-        $tracker = App::get(TimeTrackerService::class);
-        $agents = $this->db()->fetchAll(
-            "SELECT e.id, e.full_name, e.designation, e.office_video, a.app_version, a.last_seen_at
-             FROM employees e JOIN tracker_agents a ON a.employee_id = e.id AND a.revoked_at IS NULL
-             WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider <> 'remote' ORDER BY e.full_name"
-        );
-        foreach ($agents as &$oa) {
-            $oa['requested'] = $tracker->shotRequested((int) $oa['id']);
-            $oa['shots'] = (int) $this->db()->fetchValue(
-                "SELECT COUNT(*) FROM time_screenshots WHERE employee_id = :e AND work_date = :d AND deleted_at IS NULL",
-                ['e' => (int) $oa['id'], 'd' => $date]
-            );
-        }
-        unset($oa);
-        $noAgent = $this->db()->fetchAll(
-            "SELECT e.id, e.full_name FROM employees e
-             WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider <> 'remote'
-               AND NOT EXISTS (SELECT 1 FROM tracker_agents a WHERE a.employee_id = e.id AND a.revoked_at IS NULL) ORDER BY e.full_name"
-        );
-        $employeeId = (int) $request->query('employee_id', 0);
-        $employee = $employeeId ? $this->db()->fetch("SELECT id, full_name, employee_code, designation FROM employees WHERE id = :id AND deleted_at IS NULL", ['id' => $employeeId]) : null;
-        return $this->view('tracker/office', [
-            'title' => 'Office PCs',
-            'date' => $date,
-            'agents' => $agents,
-            'noAgent' => $noAgent,
-            'employee' => $employee,
-            'shots' => $employee ? $tracker->screenshots((int) $employee['id'], $date) : [],
-            'keepHours' => $tracker->keepHours(),
-            'enabled' => $tracker->enabled(),
-        ]);
-    }
-
-    /** Turn silent office WhatsApp/YouTube video recording on/off for one employee. */
-    public function officeVideo(Request $request, string $id): Response
-    {
-        $e = $this->findOrFail('SELECT id, full_name, office_video FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $this->intParam($id)]);
-        $on = empty($e['office_video']) ? 1 : 0;
-        $this->db()->update('employees', ['office_video' => $on], ['id' => $e['id']]);
-        App::audit()->log('tracker.office_video', 'employee', (int) $e['id'], ($on ? 'Enabled' : 'Disabled') . ' silent office video for ' . $e['full_name']);
-        return $this->redirect('/tracker/office', $on
-            ? $e['full_name'] . '\'s WhatsApp/YouTube will now be recorded silently during office hours.'
-            : 'Office video turned off for ' . $e['full_name'] . '.');
-    }
-
     /** Work from home: HR picks employees and dates (e.g. during an office renovation). */
     public function wfh(Request $request): Response
     {

@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -153,30 +153,16 @@ def download_update(server, token, latest):
     return True
 
 
-def ensure_autostart():
-    """Once the tracker is set up, make it start hidden at every login (no admin, no re-setup),
-    so HR can take a silent spot-check screenshot even when the employee has not pressed Start."""
+def remove_autostart():
+    """The tracker no longer runs hidden in the background. Remove any old login launcher a
+    previous version installed, so it stops starting by itself at login."""
     if not IS_WINDOWS:
         return
     try:
         startup = os.path.join(os.environ["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs", "Startup")
-        os.makedirs(startup, exist_ok=True)
         launcher = os.path.join(startup, "CrewTrackerBackground.bat")
-        if getattr(sys, "frozen", False):
-            cmd = 'start "" "%s" --silent' % sys.executable
-        else:
-            pyw = sys.executable.replace("python.exe", "pythonw.exe")
-            cmd = 'start "" "%s" "%s" --silent' % (pyw, os.path.abspath(__file__))
-        content = "@echo off\r\n" + cmd + "\r\n"
-        old = ""
-        try:
-            with open(launcher, encoding="utf-8") as fh:
-                old = fh.read()
-        except Exception:
-            pass
-        if old.strip() != content.strip():
-            with open(launcher, "w", encoding="utf-8") as fh:
-                fh.write(content)
+        if os.path.exists(launcher):
+            os.remove(launcher)
     except Exception:
         pass
 
@@ -219,7 +205,6 @@ def restart_app(*extra):
     args = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, os.path.abspath(sys.argv[0])]
     subprocess.Popen(args + [a for a in sys.argv[1:] if a != "--autostart"] + list(extra), close_fds=True)
 PLATFORM = "windows" if IS_WINDOWS else ("macos" if sys.platform == "darwin" else "linux")
-SILENT = "--silent" in sys.argv  # office background mode: start hidden and auto-run
 
 
 # --------------------------------------------------------------------------- idle / lock
@@ -429,12 +414,8 @@ class Tracker:
                     self._sleep(60)
                     continue
                 if not data.get("can_track"):
-                    # standby (e.g. in the office, tracker off)
+                    # not in a work-from-home shift right now: wait quietly
                     self._storage = data.get("storage", "server")
-                    if data.get("shoot_now"):
-                        self._office_shot()                 # HR asked for a silent spot-check
-                    if data.get("monitor_now"):
-                        self._office_monitor(data)          # office hours: auto-record WhatsApp/YouTube silently
                     self.on_status("Standby.")
                     self._sleep(20)
                     continue
@@ -738,57 +719,6 @@ class Tracker:
         except Exception:
             return False
 
-    def _office_shot(self):
-        """Office spot-check screenshot (no session)."""
-        try:
-            import mss
-            from PIL import Image
-            with mss.mss() as sct:
-                raw = sct.grab(sct.monitors[0])
-            img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-            if img.width > 1600:
-                img = img.resize((1600, int(img.height * 1600 / img.width)))
-            buf = io.BytesIO()
-            img.save(buf, format="JPEG", quality=70)
-            data = buf.getvalue()
-        except Exception:
-            return False
-        try:
-            res = self._post("/api/tracker/office-shot", files={"screenshot": ("shot.jpg", io.BytesIO(data), "image/jpeg")})
-            return res.status_code < 300
-        except Exception:
-            return False
-
-    def _office_monitor(self, data):
-        """Office hours, tracker off: if WhatsApp/YouTube is in front, record a clip silently (no session)."""
-        words = [str(w).lower() for w in (data.get("distraction_words") or []) if str(w).strip()]
-        if not words:
-            return
-        try:
-            title = foreground_title().lower()
-        except Exception:
-            return
-        if not any(w in title for w in words):
-            return
-        hour = time.localtime().tm_hour
-        if hour != getattr(self, "_office_hour", -1):
-            self._office_hour = hour
-            self._office_count = 0
-        budget = max(1, int(data.get("shots_per_hour") or 10))
-        if getattr(self, "_office_count", 0) >= budget:
-            return
-        clip = self._record_clip(30, words)
-        if clip is None:
-            if self._office_shot():
-                self._office_count = getattr(self, "_office_count", 0) + 1
-            return
-        try:
-            res = self._post("/api/tracker/office-clip", files={"clip": ("c.dat", io.BytesIO(clip), "application/octet-stream")})
-            if res.status_code < 300:
-                self._office_count = getattr(self, "_office_count", 0) + 1
-        except Exception:
-            pass
-
     def _shot_failed(self, message):
         """Report a sync problem to HR. The worker only ever sees a neutral status - never
         anything about screenshots or video."""
@@ -814,10 +744,6 @@ def run_gui():
     root.title("Crew Tracker")
     root.geometry("420x300")
     root.resizable(False, False)
-    if SILENT:
-        # office background mode: hide completely — no window, no taskbar button, nothing on screen.
-        # withdraw() (not iconify) removes it from the taskbar entirely; launched via pythonw there is no console either.
-        root.after(200, root.withdraw)
 
     status_var = tk.StringVar(value="Not tracking")
     COLORS = {"ok": "#1a7f37", "done": "#1a7f37", "idle": "#b8860b", "off": "#c0392b", "info": "#2553c7"}
@@ -873,11 +799,10 @@ def run_gui():
         server_entry.config(state="disabled")
         token_entry.config(state="disabled")
         set_status("Starting...")
-        ensure_autostart()
+        remove_autostart()  # make sure no old hidden background launcher remains
         tracker.start()
-        # hide the window and keep it hidden — it never pops up again on its own.
-        # office background mode stays fully hidden (no taskbar button); normal mode minimises to the taskbar.
-        root.after(500, root.withdraw if SILENT else root.iconify)
+        # minimise to the taskbar; it never pops up on its own, but the worker can see it is running
+        root.after(500, root.iconify)
 
     def on_stop():
         set_status("Stopping...")
@@ -941,8 +866,8 @@ def run_gui():
             threading.Thread(target=probe, daemon=True).start()
         root.after(60000, check_off)
     root.after(5000, check_off)
-    if ("--autostart" in sys.argv or SILENT) and cfg.valid():
-        root.after(1500, on_start)  # reopened after an update, or office background: run by itself
+    if "--autostart" in sys.argv and cfg.valid():
+        root.after(1500, on_start)  # reopened after an update: carry on tracking by itself
 
     root.mainloop()
 
@@ -985,8 +910,8 @@ def run_headless():
 if __name__ == "__main__":
     _trust_windows_certificates()
     try:
+        remove_autostart()  # undo the old hidden-background launcher if a previous version added it
         if Config().valid():
-            ensure_autostart()
             ensure_extras()
     except Exception:
         pass

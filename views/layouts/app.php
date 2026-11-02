@@ -38,7 +38,6 @@ $nav = [
     ['url' => '/attendance/sign-ins', 'icon' => 'fingerprint', 'label' => 'Sign-in Log', 'can' => 'attendance.view'],
     ['url' => '/shifts', 'icon' => 'clock', 'label' => 'Shifts', 'can' => 'attendance.edit'],
     ['url' => '/tracker', 'icon' => 'monitor', 'label' => 'Remote Workers', 'can' => 'attendance.view', 'exact' => true],
-    ['url' => '/tracker/office', 'icon' => 'camera', 'label' => 'Office PCs', 'can' => 'attendance.view'],
     ['url' => '/tracker/wfh', 'icon' => 'home', 'label' => 'Work from Home', 'can' => 'attendance.view'],
     ['section' => 'Payroll'],
     ['url' => '/payroll', 'icon' => 'wallet', 'label' => 'Payroll', 'can' => 'payroll.view'],
