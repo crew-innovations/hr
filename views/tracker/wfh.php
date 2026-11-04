@@ -1,7 +1,7 @@
 <?php
 /**
  * HR: choose who works from home and on which dates (e.g. office renovation).
- * @var list<array> $employees @var list<array> $days @var \App\Services\SettingsService $settings
+ * @var list<array> $employees @var list<array> $days @var list<array> $autoPresent @var list<array> $allActive @var \App\Services\SettingsService $settings
  */
 $mins = (int) $settings->int('wfh_required_minutes', 420);
 $t = static fn (string $v) => date('h:i A', strtotime($v));
@@ -33,6 +33,34 @@ $t = static fn (string $v) => date('h:i A', strtotime($v));
         <div class="mt-2"><button class="btn btn-primary" type="submit"><?= icon('check', 'icon icon-sm') ?> Set work from home</button></div>
     </div>
 </form>
+<?php endif; ?>
+
+<?php if (can('attendance.edit')): ?>
+<div class="card mt-2">
+    <div class="card-head"><h2><?= icon('check-circle') ?> Always present — work from home, no tracker</h2></div>
+    <div class="card-body">
+        <p class="small muted" style="margin:0 0 10px">These employees work from home and <b>do not use the tracker</b>. They are marked <b>Present</b> automatically on every working day — no sign-in, no screenshots, nothing to start. (Add a leave or absence manually on their Attendance tab for any day they are off.)</p>
+        <form method="post" action="<?= e(url('/tracker/wfh/auto-present')) ?>" class="inline-form" style="gap:8px;margin-bottom:12px">
+            <?= csrf_field() ?>
+            <label class="small">Add employee:
+                <select name="employee_id" required><option value="">— choose employee —</option>
+                    <?php foreach ($allActive as $one): ?><option value="<?= (int) $one['id'] ?>"><?= e($one['full_name']) ?></option><?php endforeach; ?>
+                </select></label>
+            <button class="btn btn-xs btn-primary" type="submit"><?= icon('plus', 'icon icon-sm') ?> Add to always-present</button>
+        </form>
+        <?php if (!$autoPresent): ?><p class="muted" style="margin:0">No one is on the always-present list yet.</p>
+        <?php else: ?>
+        <div class="table-wrap"><table class="table table-compact">
+            <thead><tr><th>Employee</th><th>Department</th><th></th></tr></thead>
+            <tbody><?php foreach ($autoPresent as $ap): ?>
+                <tr><td><a href="<?= e(url('/employees/' . $ap['id'])) ?>" class="strong"><?= e($ap['full_name']) ?></a> <span class="small muted"><?= e($ap['employee_code'] ?? '') ?></span></td>
+                    <td class="small muted"><?= e($ap['department'] ?? $ap['designation'] ?? '') ?></td>
+                    <td class="actions"><form method="post" action="<?= e(url('/tracker/wfh/auto-present/' . $ap['id'] . '/remove')) ?>" style="display:inline" data-confirm="Remove <?= e($ap['full_name']) ?> from the always-present list? They will then need the tracker or sign-in like everyone else."><?= csrf_field() ?><button class="btn btn-xs btn-danger" type="submit"><?= icon('x', 'icon icon-sm') ?> Remove</button></form></td></tr>
+            <?php endforeach; ?></tbody>
+        </table></div>
+        <?php endif; ?>
+    </div>
+</div>
 <?php endif; ?>
 
 <div class="card mt-2">

@@ -90,6 +90,8 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/tracker/wfh', [C\TrackerController::class, 'wfh'], ['can:attendance.view']);
         $r->post('/tracker/wfh', [C\TrackerController::class, 'wfhStore'], ['can:attendance.edit']);
         $r->post('/tracker/wfh/{id}/cancel', [C\TrackerController::class, 'wfhCancel'], ['can:attendance.edit']);
+        $r->post('/tracker/wfh/auto-present', [C\TrackerController::class, 'wfhAutoPresentAdd'], ['can:attendance.edit']);
+        $r->post('/tracker/wfh/auto-present/{id}/remove', [C\TrackerController::class, 'wfhAutoPresentRemove'], ['can:attendance.edit']);
         $r->get('/tracker/zip', [C\TrackerController::class, 'zip'], ['can:attendance.view']);
         $r->get('/tracker/shots/{id}', [C\TrackerController::class, 'image'], ['can:attendance.view']);
         $r->get('/tracker/agent-app', [C\TrackerController::class, 'agentApp'], ['can:attendance.view']);

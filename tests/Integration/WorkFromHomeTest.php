@@ -77,6 +77,42 @@ final class WorkFromHomeTest extends DatabaseTestCase
         $this->assertSame(AttendanceStatus::ABSENT, $status($c));
     }
 
+    public function testWorkFromHomeMustBeAppliedBeforeTheCutoff(): void
+    {
+        App::settings()->set('wfh_apply_hours_before', '16'); // 9 AM start → cut-off 5 PM the day before
+        $id = $this->office('Wfh Deadline');
+        $requests = App::get(LeaveRequestService::class);
+        // 7 AM on the day itself is too late
+        try {
+            $requests->createRemoteDay($id, ['date' => '2026-09-28', 'reason' => 'x'], null, null, new DateTimeImmutable('2026-09-28 07:00:00'));
+            $this->fail('should be blocked after the cut-off');
+        } catch (\App\Core\ValidationException $e) {
+            $this->assertStringContainsString('16 hours', $e->getMessage());
+        }
+        // the afternoon before (before 5 PM) is fine
+        $req = $requests->createRemoteDay($id, ['date' => '2026-09-28', 'reason' => 'x'], null, null, new DateTimeImmutable('2026-09-27 16:00:00'));
+        $this->assertNotNull($req);
+        // 0 switches the rule off
+        App::settings()->set('wfh_apply_hours_before', '0');
+        $id2 = $this->office('Wfh No Deadline');
+        $this->assertNotNull($requests->createRemoteDay($id2, ['date' => '2026-09-28', 'reason' => 'x'], null, null, new DateTimeImmutable('2026-09-28 07:00:00')));
+    }
+
+    public function testAlwaysPresentWorkerNeedsNoTracker(): void
+    {
+        $web = App::get(\App\Services\WebAttendanceService::class);
+        App::settings()->set('web_attendance_enabled', '1');
+        App::settings()->set('auto_absent_enabled', '1');
+        $id = $this->office('Always Present');
+        $this->db->update('employees', ['auto_present' => 1], ['id' => $id]);
+        $now = new DateTimeImmutable('2026-09-28 19:00:00'); // a Monday, after hours
+        $this->assertSame(1, $web->markAutoPresent($now, 0));
+        $this->assertSame(AttendanceStatus::PRESENT, $this->db->fetchValue("SELECT status FROM attendance_records WHERE employee_id = :e AND attendance_date = '2026-09-28'", ['e' => $id]));
+        // absence marking never touches them, and present is not re-marked
+        $this->assertSame(0, $web->markAbsentees($now, 0, true));
+        $this->assertSame(0, $web->markAutoPresent($now, 0), 'already marked');
+    }
+
     public function testUndoCalculation(): void
     {
         $id = $this->createEmployee('Pay Undo', '50000', '2026-08-01');

@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.4.3"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -681,15 +681,20 @@ class Tracker:
                         break                 # they left WhatsApp/YouTube -> stop recording
                     raw = sct.grab(sct.monitors[0])
                     img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-                    if img.width > 640:
-                        img = img.resize((640, int(img.height * 640 / img.width)))
+                    if img.width > 480:
+                        img = img.resize((480, int(img.height * 480 / img.width)))
                     frames.append(np.asarray(img))
                     time.sleep(0.5)
             if len(frames) < 4:
                 return None
             os.makedirs(DATA_DIR, exist_ok=True)
             tmp = os.path.join(DATA_DIR, "clip.mp4")
-            imageio.mimwrite(tmp, frames, fps=2, quality=4, macro_block_size=8)
+            # Encode as H.264 / yuv420p with faststart so it is small AND plays everywhere, including
+            # phones (Safari/Android) and loads progressively instead of downloading the whole file first.
+            imageio.mimwrite(
+                tmp, frames, fps=2, codec="libx264", macro_block_size=16,
+                output_params=["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-crf", "32", "-preset", "veryfast"],
+            )
             with open(tmp, "rb") as fh:
                 data = fh.read()
             try:

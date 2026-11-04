@@ -605,6 +605,12 @@ final class TimeTrackerService
             throw ValidationException::withMessage('clip', 'The video could not be read.');
         }
         $ext = $isWebm ? 'webm' : 'mp4';
+        $contentType = $isWebm ? 'video/webm' : 'video/mp4';
+        // External storage active (Google Drive / S3): send the clip straight on and keep nothing on this server.
+        $driver = $this->storageDriver();
+        if ($driver !== 'server') {
+            return $this->storeBytesExternal($driver, $employeeId, (int) $s['id'], $s['work_date'], $binary, 'idle', $now, 'video', $ext, $contentType);
+        }
         $dir = $s['work_date'];
         $base = storage_path('uploads/screens/' . $dir);
         if (!is_dir($base) && !mkdir($base, 0750, true) && !is_dir($base)) {
@@ -811,28 +817,30 @@ final class TimeTrackerService
     }
 
     /** Sends already-validated JPEG bytes on to the active external store and records the row. */
-    private function storeBytesExternal(string $driver, int $employeeId, int $sessionId, string $workDate, string $binary, string $activity, DateTimeImmutable $now): int
+    private function storeBytesExternal(string $driver, int $employeeId, int $sessionId, string $workDate, string $binary, string $activity, DateTimeImmutable $now, string $media = 'image', string $ext = 'jpg', string $contentType = 'image/jpeg'): int
     {
-        $name = $workDate . '/' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.jpg';
+        $name = $workDate . '/' . $employeeId . '_' . $now->format('His') . '_' . bin2hex(random_bytes(6)) . '.' . $ext;
         $base = [
             'employee_id' => $employeeId, 'session_id' => $sessionId, 'work_date' => $workDate,
             'taken_at' => $now->format('Y-m-d H:i:s'), 'file_size' => strlen($binary),
             'activity' => in_array($activity, ['active', 'idle', 'locked'], true) ? $activity : 'active',
+            'media' => $media,
             'confirmed_at' => $now->format('Y-m-d H:i:s'),
         ];
+        $what = $media === 'video' ? 'clip' : 'screenshot';
         if ($driver === 's3') {
             $key = 'screens/' . $name;
-            if (!$this->putBytes(App::get(S3Storage::class)->presignPut($key, 900), $binary, 'image/jpeg')) {
-                throw new BusinessRuleException('Could not upload the screenshot to storage (tracking continues).');
+            if (!$this->putBytes(App::get(S3Storage::class)->presignPut($key, 900), $binary, $contentType)) {
+                throw new BusinessRuleException('Could not upload the ' . $what . ' to storage (tracking continues).');
             }
             return App::db()->insert('time_screenshots', $base + ['storage' => 's3', 'object_key' => $key]);
         }
         // Google Drive
         $uri = App::get(GoogleDriveStorage::class)->initResumableUpload('crew_' . str_replace('/', '_', $name));
-        $body = $this->putBytes($uri, $binary, 'image/jpeg', true);
+        $body = $this->putBytes($uri, $binary, $contentType, true);
         $fileId = is_string($body) && is_array($j = json_decode($body, true)) ? ($j['id'] ?? null) : null;
         if (!$fileId) {
-            throw new BusinessRuleException('Could not upload the screenshot to Google Drive (tracking continues).');
+            throw new BusinessRuleException('Could not upload the ' . $what . ' to Google Drive (tracking continues).');
         }
         return App::db()->insert('time_screenshots', $base + ['storage' => 'gdrive', 'object_key' => (string) $fileId]);
     }

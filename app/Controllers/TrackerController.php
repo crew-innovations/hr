@@ -114,8 +114,35 @@ final class TrackerController extends Controller
                  WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider <> 'remote' ORDER BY e.full_name"
             ),
             'days' => App::get(\App\Services\LeaveRequestService::class)->upcomingRemoteDays(date('Y-m-d')),
+            'autoPresent' => $this->db()->fetchAll(
+                "SELECT e.id, e.full_name, e.employee_code, e.designation, d.name AS department FROM employees e LEFT JOIN departments d ON d.id = e.department_id
+                 WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.auto_present = 1 ORDER BY e.full_name"
+            ),
+            'allActive' => $this->db()->fetchAll(
+                "SELECT e.id, e.full_name FROM employees e
+                 WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.auto_present = 0 ORDER BY e.full_name"
+            ),
             'settings' => App::settings(),
         ]);
+    }
+
+    /** Add a work-from-home worker who does not use the tracker and is always marked Present. */
+    public function wfhAutoPresentAdd(Request $request): Response
+    {
+        $e = $this->findOrFail('SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => (int) $request->input('employee_id')]);
+        $this->db()->update('employees', ['auto_present' => 1], ['id' => $e['id']]);
+        App::audit()->log('attendance.auto_present_on', 'employee', (int) $e['id'], $e['full_name'] . ' set to always present (work from home, no tracker)');
+        App::get(\App\Services\WebAttendanceService::class)->markAutoPresent();
+        return $this->redirect('/tracker/wfh', $e['full_name'] . ' will be marked Present automatically on every working day — no tracker or sign-in needed.');
+    }
+
+    /** Remove a worker from the always-present (no tracker) list. */
+    public function wfhAutoPresentRemove(Request $request, string $id): Response
+    {
+        $e = $this->findOrFail('SELECT id, full_name FROM employees WHERE id = :id AND deleted_at IS NULL', ['id' => $this->intParam($id)]);
+        $this->db()->update('employees', ['auto_present' => 0], ['id' => $e['id']]);
+        App::audit()->log('attendance.auto_present_off', 'employee', (int) $e['id'], $e['full_name'] . ' removed from always-present (no tracker)');
+        return $this->redirect('/tracker/wfh', $e['full_name'] . ' removed from the always-present list.');
     }
 
     public function wfhStore(Request $request): Response
@@ -125,7 +152,7 @@ final class TrackerController extends Controller
         );
         return $this->redirect('/tracker/wfh', $r['days']
             ? $r['days'] . ' work-from-home day(s) set for ' . $r['employees'] . ' employee(s). They were told by app notification.'
-            : 'Nothing new to add — those days are already set, are not working days, or are in the past.');
+            : 'Nothing new to add — those days are already set, are not working days, are in the past, or are too close to the start (must be set in advance — see Settings → Remote work).');
     }
 
     public function wfhCancel(Request $request, string $id): Response
@@ -256,7 +283,8 @@ final class TrackerController extends Controller
         // Google Drive: files are private, so proxy the bytes (only when HR actually looks)
         if (($shot['storage'] ?? 'server') === 'gdrive') {
             $bytes = $tracker->screenshotBytes($shot) ?? throw new HttpException(404);
-            return new Response($bytes, 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=600']);
+            $ct = ($shot['media'] ?? 'image') === 'video' ? 'video/mp4' : 'image/jpeg';
+            return new Response($bytes, 200, ['Content-Type' => $ct, 'Cache-Control' => 'private, max-age=600']);
         }
         $path = $tracker->screenshotPath($shot) ?? throw new HttpException(404);
         $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));

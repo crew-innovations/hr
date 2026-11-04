@@ -799,6 +799,47 @@ class WebAttendanceService
      *
      * @return int records created
      */
+    /**
+     * Work-from-home workers who do not use the tracker (employees.auto_present = 1) are marked Present
+     * on every working day automatically, so HR never has to track or sign them in.
+     */
+    public function markAutoPresent(?DateTimeImmutable $now = null, int $lookbackDays = 3): int
+    {
+        if (!$this->settings()->bool('web_attendance_enabled')) {
+            return 0;
+        }
+        $now ??= new DateTimeImmutable();
+        $db = App::db();
+        $calendar = App::get(CalendarService::class);
+        $locks = App::get(PayrollLockService::class);
+        $attendance = App::get(AttendanceService::class);
+        $shifts = App::get(ShiftService::class);
+        $count = 0;
+        for ($i = $lookbackDays; $i >= 0; $i--) {
+            $date = $now->modify("-$i days")->format('Y-m-d');
+            if ($locks->isLocked(Period::fromDate($date))) {
+                continue;
+            }
+            $employees = $db->fetchAll(
+                "SELECT e.id, e.full_name, e.shift_id FROM employees e
+                 WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.auto_present = 1 AND e.profile_status = 'approved'
+                   AND e.joining_date <= :d AND (e.exit_date IS NULL OR e.exit_date >= :d2)
+                   AND NOT EXISTS (SELECT 1 FROM attendance_records a WHERE a.employee_id = e.id AND a.attendance_date = :d3)",
+                ['d' => $date, 'd2' => $date, 'd3' => $date]
+            );
+            foreach ($employees as $e) {
+                $shift = $shifts->forEmployee($e);
+                $working = $shift ? $shifts->isWorkingDate($shift, $date) : $calendar->isWorkingDate($date);
+                if (!$working) {
+                    continue;
+                }
+                $attendance->mark((int) $e['id'], $date, AttendanceStatus::PRESENT, null, ['remarks' => 'Work from home (no tracker) — always present'], 'auto', null);
+                $count++;
+            }
+        }
+        return $count;
+    }
+
     public function markAbsentees(?DateTimeImmutable $now = null, int $lookbackDays = 3, bool $force = false): int
     {
         // $force = HR pressed "Mark absentees now": run even if the automatic toggle is off
@@ -821,6 +862,7 @@ class WebAttendanceService
             $employees = $db->fetchAll(
                 "SELECT e.id, e.full_name, e.shift_id FROM employees e
                  WHERE e.deleted_at IS NULL AND e.status = 'active' AND e.attendance_provider IN ('web','remote') AND e.profile_status = 'approved'
+                   AND e.auto_present = 0
                    AND e.joining_date <= :d AND (e.exit_date IS NULL OR e.exit_date >= :d2)
                    AND NOT EXISTS (SELECT 1 FROM attendance_records a WHERE a.employee_id = e.id AND a.attendance_date = :d3)",
                 ['d' => $date, 'd2' => $date, 'd3' => $date]

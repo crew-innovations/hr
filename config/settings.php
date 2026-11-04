@@ -174,6 +174,8 @@ return [
     'remote' => [
         'remote_tracking_enabled' => ['label' => 'Use the time tracker for remote workers', 'type' => 'bool', 'default' => '1',
             'help' => 'Set an employee\'s Attendance source to "Remote (time tracker)". They open Crew on their computer (Google Chrome or Microsoft Edge), share the entire screen and press Start work. Only office hours are tracked.'],
+        'wfh_apply_hours_before' => ['label' => 'Work from home: apply at least this many hours before the day starts', 'type' => 'int', 'default' => '16',
+            'help' => 'A work-from-home day must be requested or granted at least this many hours before that day\'s shift starts. For a 9 AM start, 16 hours means the cut-off is 5 PM the day before. Set 0 to allow applying any time.'],
         'wfh_window_start' => ['label' => 'Work from home: can start from', 'type' => 'time', 'default' => '09:00',
             'help' => 'On work-from-home days (Remote Workers → Work from home) employees may start the Crew Tracker any time between these two times. No late marking.'],
         'wfh_window_end' => ['label' => 'Work from home: tracking ends at', 'type' => 'time', 'default' => '21:00',

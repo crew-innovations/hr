@@ -80,6 +80,10 @@ class Scheduler
                 $n = App::get(WebAttendanceService::class)->markAbsentees();
                 return "$n absence(s) marked";
             }],
+            'auto_present' => ['interval' => 900, 'web' => true, 'run' => function (): string {
+                $n = App::get(WebAttendanceService::class)->markAutoPresent();
+                return "$n work-from-home (no tracker) day(s) marked present";
+            }],
             'signin_reminder' => ['interval' => 300, 'web' => true, 'run' => function (): string {
                 $n = App::get(WebAttendanceService::class)->remindUnmarked();
                 return "$n attendance reminder(s) sent";

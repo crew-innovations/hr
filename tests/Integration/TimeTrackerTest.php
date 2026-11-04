@@ -23,6 +23,7 @@ final class TimeTrackerTest extends DatabaseTestCase
         App::settings()->set('sign_in_opens_at', '08:50');
         App::settings()->set('grace_minutes', '15');
         App::settings()->set('remote_full_day_minutes', '420');
+        App::settings()->set('wfh_apply_hours_before', '0'); // the apply-deadline has its own coverage
         App::settings()->set('break_enabled', '0'); // the break has its own test
         $this->t = App::get(TimeTrackerService::class);
     }

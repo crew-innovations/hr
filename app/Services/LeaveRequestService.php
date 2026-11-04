@@ -374,6 +374,10 @@ class LeaveRequestService
             }
             $added = [];
             foreach ($this->workingDates($employee, $from, $data['to']) as $date) {
+                $cutoff = $this->remoteApplyCutoff($employee, $date);
+                if ($cutoff !== null && $now > $cutoff) {
+                    continue; // too close to the start of that day (within the apply-hours-before window)
+                }
                 if (App::db()->fetchValue("SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'remote_day' AND start_date = :d AND status IN ('pending','approved')", ['e' => $id, 'd' => $date])) {
                     continue;
                 }
@@ -430,9 +434,37 @@ class LeaveRequestService
         if (!$this->workingDates($employee, $date, $date)) {
             throw ValidationException::withMessage('date', 'That day is not a working day.');
         }
+        $cutoff = $this->remoteApplyCutoff($employee, $date);
+        if ($cutoff !== null && $now > $cutoff) {
+            $hours = App::settings()->int('wfh_apply_hours_before', 16);
+            throw ValidationException::withMessage('date', sprintf(
+                'Work from home must be requested at least %d hours before the day starts. The cut-off for %s was %s.',
+                $hours,
+                format_date($date, 'D, d M'),
+                $cutoff->format('D, d M \a\t g:i A')
+            ));
+        }
         if (App::db()->fetchValue("SELECT id FROM leave_requests WHERE employee_id = :e AND kind = 'remote_day' AND start_date = :d AND status IN ('pending','approved')", ['e' => $employee['id'], 'd' => $date])) {
             throw ValidationException::withMessage('date', 'There is already a work-from-home request for this day.');
         }
+    }
+
+    /**
+     * The latest moment a work-from-home day may be applied for: that day's shift start minus the
+     * configured hours (default 16). Returns null when the rule is switched off (hours = 0).
+     */
+    private function remoteApplyCutoff(array $employee, string $date): ?DateTimeImmutable
+    {
+        $hours = App::settings()->int('wfh_apply_hours_before', 16);
+        if ($hours <= 0) {
+            return null;
+        }
+        $shifts = App::get(ShiftService::class);
+        $shift = $shifts->forEmployee($employee);
+        $start = $shift
+            ? $shifts->window($shift, $date)[0]
+            : new DateTimeImmutable($date . ' ' . substr((string) App::settings()->get('work_start_time', '09:00'), 0, 5));
+        return $start->modify("-$hours hours");
     }
 
     /** @return array<string,mixed>|null the approved work-from-home day */
