@@ -283,15 +283,47 @@ final class TrackerController extends Controller
         // Google Drive: files are private, so proxy the bytes (only when HR actually looks)
         if (($shot['storage'] ?? 'server') === 'gdrive') {
             $bytes = $tracker->screenshotBytes($shot) ?? throw new HttpException(404);
-            $ct = ($shot['media'] ?? 'image') === 'video' ? 'video/mp4' : 'image/jpeg';
-            return new Response($bytes, 200, ['Content-Type' => $ct, 'Cache-Control' => 'private, max-age=600']);
+            if (($shot['media'] ?? 'image') === 'video') {
+                return $this->videoResponse($request, $bytes, 'video/mp4');
+            }
+            return new Response($bytes, 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, max-age=600']);
         }
         $path = $tracker->screenshotPath($shot) ?? throw new HttpException(404);
         $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
         if (($shot['media'] ?? 'image') === 'video' || in_array($ext, ['mp4', 'webm'], true)) {
-            return new Response((string) file_get_contents($path), 200, ['Content-Type' => $ext === 'webm' ? 'video/webm' : 'video/mp4', 'Cache-Control' => 'private, max-age=600']);
+            return $this->videoResponse($request, (string) file_get_contents($path), $ext === 'webm' ? 'video/webm' : 'video/mp4');
         }
         return Response::download($path, 'screenshot-' . $shot['id'] . '.jpg', 'image/jpeg', true)->withHeader('Cache-Control', 'private, max-age=600');
+    }
+
+    /**
+     * Serves a video with HTTP range support (206 Partial Content). Phones (mobile Safari/Chrome)
+     * will not play a video unless the server answers byte-range requests, so this is what makes
+     * the clips load and play on mobile instead of appearing to hang.
+     */
+    private function videoResponse(Request $request, string $bytes, string $contentType): Response
+    {
+        $size = strlen($bytes);
+        $common = [
+            'Content-Type' => $contentType,
+            'Accept-Ranges' => 'bytes',
+            'Cache-Control' => 'private, max-age=600',
+        ];
+        $range = (string) ($request->header('Range') ?? '');
+        if ($size > 0 && preg_match('/^bytes=(\d*)-(\d*)$/', $range, $m) && ($m[1] !== '' || $m[2] !== '')) {
+            $start = $m[1] === '' ? max(0, $size - (int) $m[2]) : (int) $m[1];
+            $end = ($m[1] === '' || $m[2] === '') ? $size - 1 : (int) $m[2];
+            $end = min($end, $size - 1);
+            if ($start > $end || $start >= $size) {
+                return new Response('', 416, $common + ['Content-Range' => 'bytes */' . $size]);
+            }
+            $chunk = substr($bytes, $start, $end - $start + 1);
+            return new Response($chunk, 206, $common + [
+                'Content-Range' => 'bytes ' . $start . '-' . $end . '/' . $size,
+                'Content-Length' => (string) strlen($chunk),
+            ]);
+        }
+        return new Response($bytes, 200, $common + ['Content-Length' => (string) $size]);
     }
 
     public function zip(Request $request): Response

@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.4.4"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -659,8 +659,8 @@ class Tracker:
             return False
 
     def _record_clip(self, max_seconds, words):
-        """Record the screen at 2 fps for AS LONG AS a flagged site stays in front (up to max_seconds).
-        Playback length matches real time. Returns mp4 bytes, or None if it could not record."""
+        """Record the screen at 1 fps for AS LONG AS a flagged site stays in front (up to max_seconds).
+        Playback length matches real time. Returns a small, mobile-friendly mp4, or None."""
         try:
             import numpy as np
             import imageio
@@ -681,19 +681,20 @@ class Tracker:
                         break                 # they left WhatsApp/YouTube -> stop recording
                     raw = sct.grab(sct.monitors[0])
                     img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-                    if img.width > 480:
-                        img = img.resize((480, int(img.height * 480 / img.width)))
+                    if img.width > 360:
+                        img = img.resize((360, int(img.height * 360 / img.width)))
                     frames.append(np.asarray(img))
-                    time.sleep(0.5)
-            if len(frames) < 4:
+                    time.sleep(1.0)          # 1 frame per second keeps the file tiny
+            if len(frames) < 3:
                 return None
             os.makedirs(DATA_DIR, exist_ok=True)
             tmp = os.path.join(DATA_DIR, "clip.mp4")
-            # Encode as H.264 / yuv420p with faststart so it is small AND plays everywhere, including
-            # phones (Safari/Android) and loads progressively instead of downloading the whole file first.
+            # H.264 BASELINE profile + yuv420p + faststart: the most compatible mobile format there is,
+            # small, and it streams progressively (loads as it plays) instead of downloading first.
             imageio.mimwrite(
-                tmp, frames, fps=2, codec="libx264", macro_block_size=16,
-                output_params=["-pix_fmt", "yuv420p", "-movflags", "+faststart", "-crf", "32", "-preset", "veryfast"],
+                tmp, frames, fps=1, codec="libx264", macro_block_size=16,
+                output_params=["-pix_fmt", "yuv420p", "-profile:v", "baseline", "-level", "3.0",
+                               "-movflags", "+faststart", "-crf", "34", "-preset", "veryfast"],
             )
             with open(tmp, "rb") as fh:
                 data = fh.read()
@@ -701,7 +702,7 @@ class Tracker:
                 os.remove(tmp)
             except Exception:
                 pass
-            if len(data) < 1000 or len(data) > 8000000:
+            if len(data) < 800 or len(data) > 8000000:
                 return None
             return data
         except Exception:
@@ -709,7 +710,7 @@ class Tracker:
 
     def _capture_flagged(self):
         """Record a clip for the whole time WhatsApp/YouTube stays open (up to ~45s). Falls back to a snapshot."""
-        data = self._record_clip(30, getattr(self, "_distract", []))
+        data = self._record_clip(20, getattr(self, "_distract", []))
         if data is None:
             return self._shot()           # not installed yet / failed -> snapshot
         try:
