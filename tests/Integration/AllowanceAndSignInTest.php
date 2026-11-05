@@ -9,6 +9,8 @@ use App\Core\ValidationException;
 use App\Exceptions\BusinessRuleException;
 use App\Services\AllowanceService;
 use App\Services\BackupService;
+use App\Services\LeaveRequestService;
+use App\Services\LeaveService;
 use App\Services\PayrollService;
 use App\Services\SalaryService;
 use App\Services\WebAttendanceService;
@@ -206,6 +208,46 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->assertSame(1, (int) $this->db->fetchValue('SELECT COUNT(*) FROM notifications WHERE user_id = :u', ['u' => $uid]));
         $this->assertSame(1, (int) $this->db->fetchValue('SELECT COUNT(*) FROM push_messages WHERE user_id = :u', ['u' => $uid]));
         $this->assertSame(1, (int) $this->db->fetchValue("SELECT COUNT(*) FROM email_logs WHERE to_email = 'ali.portal@example.com' AND status = 'pending'"));
+    }
+
+    /** Creates and approves a "Leave early" request for the date. */
+    private function approveEarlyLeave(int $id, string $date, string $leaveAt): void
+    {
+        $svc = App::get(LeaveRequestService::class);
+        $reqId = $svc->createEarlyLeave($id, ['date' => $date, 'leave_at' => $leaveAt, 'reason' => 'Appointment'], 1, '127.0.0.1', new DateTimeImmutable($date . ' 08:00'));
+        $svc->approve($reqId, 1);
+    }
+
+    public function testApprovedEarlyLeaveBeforeCutoffIsHalfDayLeave(): void
+    {
+        // default "counts as present" time is 4:00 PM
+        $id = $this->enrolled();
+        $this->approveEarlyLeave($id, '2026-09-28', '13:00');
+        $this->assertSame('present', $this->punch($id, '2026-09-28 09:00:00')['status']);
+        $out = $this->punch($id, '2026-09-28 14:00:00', 'out'); // before 4 PM
+        $this->assertSame('half_day_leave', $out['status'], 'approved early leave before the cut-off is a paid half day');
+
+        $rec = $this->db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e', ['e' => $id]);
+        $this->assertSame((int) $this->db->fetchValue("SELECT id FROM leave_types WHERE code = 'CL'"), (int) $rec['leave_type_id']);
+        $this->assertSame('0.5', App::get(LeaveService::class)->summary($id, Period::fromString('2026-09'))['used'], 'half a day comes off the leave balance');
+    }
+
+    public function testApprovedEarlyLeaveAfterCutoffStaysPresent(): void
+    {
+        $id = $this->enrolled();
+        $this->approveEarlyLeave($id, '2026-09-28', '16:30');
+        $this->punch($id, '2026-09-28 09:00:00');
+        $out = $this->punch($id, '2026-09-28 16:30:00', 'out'); // at/after 4 PM
+        $this->assertSame('present', $out['status'], 'signing out from the cut-off keeps a full present day');
+        $this->assertSame('0.0', App::get(LeaveService::class)->summary($id, Period::fromString('2026-09'))['used']);
+    }
+
+    public function testLeavingEarlyWithoutApprovalStaysHalfDayAbsent(): void
+    {
+        $id = $this->enrolled();
+        $this->punch($id, '2026-09-28 09:00:00');
+        $out = $this->punch($id, '2026-09-28 14:00:00', 'out');
+        $this->assertSame('half_day_absent', $out['status'], 'no approval → half day absent');
     }
 
     public function testLateSignInQueuesSlackMessages(): void

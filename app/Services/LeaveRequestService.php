@@ -537,11 +537,19 @@ class LeaveRequestService
             }
             // late notice: nothing to write — the sign-in already used (or will use) the notice
             if ($r['kind'] === 'early_leave') {
-                // signed out early before HR answered: the Half Day Absent penalty is lifted
+                // signed out early before HR answered (Half Day Absent): now re-decide it by the sign-out time —
+                // at/after the "counts as present" time it goes back to Present, before it a paid Half Day Leave
                 $record = $db->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $r['employee_id'], 'd' => $r['start_date']]);
                 if ($record && $record['status'] === AttendanceStatus::HALF_DAY_ABSENT && preg_match('/Left early at [0-9:APM ]+ without approval \(was: ([a-z_]+)\)/', (string) $record['remarks'], $m)) {
-                    $attendance->mark((int) $r['employee_id'], $r['start_date'], $m[1], null,
-                        ['remarks' => 'Left early — approved by HR (request #' . $r['id'] . ')'], 'request', $reviewerId);
+                    $web = App::get(WebAttendanceService::class);
+                    $out = $record['check_out'] ? new DateTimeImmutable($r['start_date'] . ' ' . $record['check_out']) : null;
+                    if ($out !== null && $out >= $web->earlyLeavePresentAfter($r['start_date'])) {
+                        $attendance->mark((int) $r['employee_id'], $r['start_date'], $m[1], null,
+                            ['remarks' => 'Left early at ' . $out->format('h:i A') . ' — approved by HR (request #' . $r['id'] . '), counts as Present'], 'request', $reviewerId);
+                    } else {
+                        $attendance->mark((int) $r['employee_id'], $r['start_date'], AttendanceStatus::HALF_DAY_LEAVE, $web->earlyLeaveLeaveType(),
+                            ['remarks' => 'Left early' . ($out ? ' at ' . $out->format('h:i A') : '') . ' — approved by HR (request #' . $r['id'] . '), Half Day Leave'], 'request', $reviewerId);
+                    }
                 }
             }
             $db->update('leave_requests', ['status' => 'approved', 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'), 'review_note' => $note], ['id' => $requestId]);
@@ -613,9 +621,18 @@ class LeaveRequestService
             : null;
         if ($out !== null && $saved['status'] === AttendanceStatus::PRESENT
             && $outMoment < $web->signOutAllowedFrom((int) $r['employee_id'], $date)) {
-            App::get(AttendanceService::class)->mark((int) $r['employee_id'], $date, AttendanceStatus::HALF_DAY_ABSENT, null, [
-                'remarks' => trim($saved['remarks'] . ' · Left early at ' . date('h:i A', strtotime('2000-01-01 ' . $out)) . ' without approval (was: present)'),
-            ], 'manual', $reviewerId);
+            // an approved "Leave early" on that day makes it a paid Half Day Leave instead of Half Day Absent
+            $approved = $this->approvedEarlyLeave((int) $r['employee_id'], $date) !== null;
+            $outLabel = date('h:i A', strtotime('2000-01-01 ' . $out));
+            if ($approved) {
+                App::get(AttendanceService::class)->mark((int) $r['employee_id'], $date, AttendanceStatus::HALF_DAY_LEAVE, $web->earlyLeaveLeaveType(), [
+                    'remarks' => trim($saved['remarks'] . ' · Left early at ' . $outLabel . ' (approved) — Half Day Leave'),
+                ], 'manual', $reviewerId);
+            } else {
+                App::get(AttendanceService::class)->mark((int) $r['employee_id'], $date, AttendanceStatus::HALF_DAY_ABSENT, null, [
+                    'remarks' => trim($saved['remarks'] . ' · Left early at ' . $outLabel . ' without approval (was: present)'),
+                ], 'manual', $reviewerId);
+            }
         }
     }
 

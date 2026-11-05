@@ -268,7 +268,7 @@ final class SelfServiceTest extends DatabaseTestCase
         $req = $requests->createEarlyLeave($b, ['date' => '2026-09-28', 'leave_at' => '16:00', 'reason' => 'Family'], null, null, new DateTimeImmutable('2026-09-28 08:00:00'));
         $requests->approve($req, 1);
         $this->punch($b, '2026-09-28 09:00:00');
-        $this->assertSame('half_day_absent', $this->punch($b, '2026-09-28 15:30:00', 'out')['status'], 'earlier than the approved time');
+        $this->assertSame('half_day_leave', $this->punch($b, '2026-09-28 15:30:00', 'out')['status'], 'approved, but before the 4 PM cut-off → paid half day leave');
 
         App::settings()->set('early_signout_grace_minutes', '10');
         $c = $this->enrolledEmployee('Grace Minutes');
