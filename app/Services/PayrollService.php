@@ -315,12 +315,18 @@ class PayrollService
             match ($status) {
                 AttendanceStatus::ABSENT => $s['absent'] += $unpaid,
                 AttendanceStatus::HALF_DAY_ABSENT => $s['half_day_absent'] += $unpaid,
+                AttendanceStatus::HALF_LEAVE_HALF_ABSENT => (static function () use (&$s, $unpaid, $meta): void {
+                    // the absent half (always 1) is a half-day absent; any remainder is leave with no balance left
+                    $absentHalf = min($unpaid, $meta['unpaidHalves']);
+                    $s['half_day_absent'] += $absentHalf;
+                    $s['unpaid_leave'] += max(0, $unpaid - $absentHalf);
+                })(),
                 AttendanceStatus::LEAVE, AttendanceStatus::HALF_DAY_LEAVE, AttendanceStatus::UNPAID_LEAVE => $s['unpaid_leave'] += $unpaid,
                 AttendanceStatus::HOLIDAY => $s['holidays'] += 2,
                 AttendanceStatus::WEEKLY_OFF => $s['weekly_off'] += 2,
                 default => null,
             };
-            if ($unpaid > 0 && in_array($status, [AttendanceStatus::ABSENT, AttendanceStatus::HALF_DAY_ABSENT, AttendanceStatus::LEAVE, AttendanceStatus::HALF_DAY_LEAVE, AttendanceStatus::UNPAID_LEAVE], true)) {
+            if ($unpaid > 0 && in_array($status, [AttendanceStatus::ABSENT, AttendanceStatus::HALF_DAY_ABSENT, AttendanceStatus::HALF_LEAVE_HALF_ABSENT, AttendanceStatus::LEAVE, AttendanceStatus::HALF_DAY_LEAVE, AttendanceStatus::UNPAID_LEAVE], true)) {
                 $src = $record['source'] ?? '';
                 $s['problem_days'][] = ['date' => $date, 'what' => $meta['label'], 'source' => $src, 'note' => mb_substr((string) ($record['remarks'] ?? ''), 0, 80)];
             }

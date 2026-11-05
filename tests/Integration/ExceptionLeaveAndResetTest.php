@@ -68,6 +68,25 @@ final class ExceptionLeaveAndResetTest extends DatabaseTestCase
         $this->assertSame('1.0', App::get(LeaveService::class)->summary($id, Period::fromString('2026-09'))['unpaid']);
     }
 
+    public function testHalfLeaveHalfAbsentSplitsBalanceAndDeduction(): void
+    {
+        $this->createAdmin();
+        $id = $this->createEmployee('Split Person', '60000');
+        $this->allPresent([$id], '2026-09');
+        // half the day is leave (from balance), the other half is absent (deducted)
+        $this->attendance()->mark($id, '2026-09-10', 'half_leave_half_absent', $this->casual());
+
+        $summary = App::get(LeaveService::class)->summary($id, Period::fromString('2026-09'));
+        $this->assertSame('0.5', $summary['used'], 'the leave half uses 0.5 of the balance');
+        $this->assertSame('1.5', $summary['remaining']);
+
+        $run = App::get(PayrollService::class)->calculate(Period::fromString('2026-09'), 1)['run'];
+        $item = $this->db->fetch('SELECT * FROM payroll_items WHERE payroll_run_id = :r AND employee_id = :e', ['r' => $run['id'], 'e' => $id]);
+        $this->assertSame('0.5', $item['paid_leave_days'], 'half paid from the leave balance');
+        $this->assertSame('0.5', $item['half_day_absent_days'], 'the other half is a half-day absent');
+        $this->assertSame('0.5', $item['total_unpaid_days'], 'only the absent half is deducted');
+    }
+
     public function testExceptionLeaveNeedsAReason(): void
     {
         $id = $this->createEmployee('No Reason');

@@ -30,7 +30,7 @@ class DashboardService
             'present' => $counts['present'],
             'absent' => $counts['absent'],
             'leave' => $counts['leave'] + $counts['unpaid_leave'],
-            'half_day' => $counts['half_day_absent'] + $counts['half_day_leave'],
+            'half_day' => $counts['half_day_absent'] + $counts['half_day_leave'] + $counts['half_leave_half_absent'],
             'unmarked' => max(0, $employees['active'] - $marked),
             'is_working_day' => $calendar->isWorkingDate($today),
         ];
@@ -47,7 +47,7 @@ class DashboardService
         $rows = $db->fetchAll(
             "SELECT attendance_date d,
                 SUM(status = 'present') p, SUM(status IN ('absent')) a,
-                SUM(status IN ('leave','unpaid_leave','half_day_leave')) l, SUM(status = 'half_day_absent') h
+                SUM(status IN ('leave','unpaid_leave','half_day_leave')) l, SUM(status IN ('half_day_absent','half_leave_half_absent')) h
              FROM attendance_records WHERE attendance_date BETWEEN :s AND :t GROUP BY attendance_date",
             ['s' => date('Y-m-d', strtotime('-13 days')), 't' => $today]
         );

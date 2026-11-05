@@ -76,7 +76,7 @@ final class PortalController extends Controller
             'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], $period),
             // Absence & Unpaid Leave this month (both are full unpaid days off), shown on the overview tile
             'absenceDays' => (float) $this->db()->fetchValue(
-                "SELECT COALESCE(SUM(CASE WHEN status = 'half_day_absent' THEN 0.5 WHEN status IN ('absent','unpaid_leave') THEN 1 ELSE 0 END), 0)
+                "SELECT COALESCE(SUM(CASE WHEN status IN ('half_day_absent','half_leave_half_absent') THEN 0.5 WHEN status IN ('absent','unpaid_leave') THEN 1 ELSE 0 END), 0)
                  FROM attendance_records WHERE employee_id = :e AND attendance_date BETWEEN :s AND :t",
                 ['e' => (int) $employee['id'], 's' => $period->start()->format('Y-m-d'), 't' => $period->end()->format('Y-m-d')]
             ),
@@ -99,7 +99,7 @@ final class PortalController extends Controller
             'period' => $period,
             'ctx' => App::get(WebAttendanceService::class)->context($employee, $request->ip()),
             'records' => $recs = $grid['records'][(int) $employee['id']] ?? [],
-            'absenceDays' => array_sum(array_map(static fn ($r) => $r['status'] === 'half_day_absent' ? 0.5 : (in_array($r['status'], ['absent', 'unpaid_leave'], true) ? 1 : 0), $recs)),
+            'absenceDays' => array_sum(array_map(static fn ($r) => in_array($r['status'], ['half_day_absent', 'half_leave_half_absent'], true) ? 0.5 : (in_array($r['status'], ['absent', 'unpaid_leave'], true) ? 1 : 0), $recs)),
             'leave' => App::get(LeaveService::class)->summary((int) $employee['id'], $period),
             'punches' => App::get(WebAttendanceService::class)->log(['employee_id' => $employee['id']], 6),
             'remoteToday' => App::get(LeaveRequestService::class)->remoteDay((int) $employee['id'], date('Y-m-d')) !== null,

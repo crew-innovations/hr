@@ -36,6 +36,16 @@ class ReportService
                     'absent' => $c['absent'] += 2,
                     'half_day_absent' => $c['hda'] += 1,
                     'half_day_leave' => $c['hdl'] += 1,
+                    'half_leave_half_absent' => (static function () use (&$c, $r, $exceptionTypes): void {
+                        $c['hda'] += 1;  // the absent half
+                        $c['hdl'] += 1;  // the leave half
+                        $paid = Days::toHalves($r['paid_leave_days']);
+                        if (in_array((int) ($r['leave_type_id'] ?? 0), $exceptionTypes, true)) {
+                            $c['exception'] += $paid;
+                        } else {
+                            $c['paid'] += $paid;
+                        }
+                    })(),
                     'holiday' => $c['holiday'] += 2,
                     'weekly_off' => $c['weekly_off'] += 2,
                     default => null,
