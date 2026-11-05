@@ -148,7 +148,8 @@ final class PortalController extends Controller
                 $request->input('lat') !== null ? ['lat' => $request->input('lat'), 'lng' => $request->input('lng'), 'accuracy' => $request->input('accuracy')] : null
             );
         } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
-            return $this->json(['ok' => false, 'message' => $e->getMessage(), 'nonce' => $next], 409);
+            $code = $e instanceof \App\Exceptions\BusinessRuleException ? $e->reasonCode : null;
+            return $this->json(['ok' => false, 'message' => $e->getMessage(), 'code' => $code, 'nonce' => $next], 409);
         }
         return $this->json(['ok' => true, 'status' => $result['status'], 'label' => $result['label'], 'message' => $result['message'], 'nonce' => $next]);
     }

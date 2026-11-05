@@ -125,7 +125,8 @@ final class SelfServiceTest extends DatabaseTestCase
             $this->punch($id, '2026-09-28 09:00:00', 'in', $other);
             $this->fail('A different face must be refused');
         } catch (BusinessRuleException $e) {
-            $this->assertStringContainsString('could not be verified', $e->getMessage());
+            $this->assertSame('face_rejected', $e->reasonCode);
+            $this->assertStringContainsString('rejected', $e->getMessage());
         }
         $this->assertNull($this->record($id, '2026-09-28'));
         $punch = $this->db->fetch('SELECT * FROM attendance_punches WHERE employee_id = :e', ['e' => $id]);

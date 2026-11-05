@@ -172,6 +172,42 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->assertSame('left', $row['liveness_challenge']);
     }
 
+    public function testFaceRejectionAlertsTheEmployeeAtOnce(): void
+    {
+        $id = $this->enrolled();
+        // the employee's portal login, so they can be notified / emailed / pushed
+        $uid = (int) $this->db->insert('users', [
+            'role_id' => (int) $this->db->fetchValue("SELECT id FROM roles WHERE slug = 'super_admin'"),
+            'name' => 'Ali Raza', 'email' => 'ali.portal@example.com',
+            'password_hash' => password_hash('Portal12345', PASSWORD_DEFAULT), 'employee_id' => $id, 'status' => 'active',
+        ]);
+        // a subscribed phone, so a push is actually queued
+        $this->db->insert('push_subscriptions', [
+            'user_id' => $uid, 'endpoint' => 'https://fcm.googleapis.com/fcm/send/abc', 'endpoint_hash' => hash('sha256', 'abc'),
+            'p256dh' => str_repeat('A', 87), 'auth' => str_repeat('B', 22), 'user_agent' => 'phpunit',
+        ]);
+
+        // sign in with a face that is nothing like the enrolled one
+        $wrongFace = array_map(fn ($i) => round(sin($i * 0.7) * 0.6, 6), range(0, 127));
+        try {
+            App::get(WebAttendanceService::class)->punch($id, 'in', '203.0.113.25', 'phpunit', $this->selfie(), $wrongFace,
+                new DateTimeImmutable('2026-09-28 08:55:00'), true, 'left');
+            $this->fail('a face that does not match must be rejected');
+        } catch (BusinessRuleException $e) {
+            $this->assertSame('face_rejected', $e->reasonCode, 'the app is told this is a face rejection');
+            $this->assertStringContainsString('rejected', $e->getMessage());
+        }
+
+        // the attempt is logged, and no attendance was marked
+        $this->assertSame(1, (int) $this->db->fetchValue("SELECT COUNT(*) FROM attendance_punches WHERE employee_id = :e AND result = 'rejected' AND reject_reason = 'Face did not match'", ['e' => $id]));
+        $this->assertSame(0, (int) $this->db->fetchValue('SELECT COUNT(*) FROM attendance_records WHERE employee_id = :e', ['e' => $id]));
+
+        // the employee is told at once: in-app bell, a queued push and a queued email
+        $this->assertSame(1, (int) $this->db->fetchValue('SELECT COUNT(*) FROM notifications WHERE user_id = :u', ['u' => $uid]));
+        $this->assertSame(1, (int) $this->db->fetchValue('SELECT COUNT(*) FROM push_messages WHERE user_id = :u', ['u' => $uid]));
+        $this->assertSame(1, (int) $this->db->fetchValue("SELECT COUNT(*) FROM email_logs WHERE to_email = 'ali.portal@example.com' AND status = 'pending'"));
+    }
+
     public function testLateSignInQueuesSlackMessages(): void
     {
         $id = $this->enrolled();

@@ -495,6 +495,16 @@
             const json = await res.json().catch(() => ({}));
             setNonce(json.nonce);
             if (json.reload) { window.location.reload(); return; }
+            // face not recognised: a distinct, clearly-labelled card (the employee is also pushed + emailed)
+            if (!res.ok && json.code === 'face_rejected') {
+                if (out) {
+                    out.className = 'alert alert-error';
+                    out.textContent = '🚫 Your face was rejected. ' + (json.message || 'We could not confirm it is you. Try again in good light.');
+                    out.hidden = false;
+                }
+                btn.disabled = false;
+                return;
+            }
             if (!res.ok) throw new Error(json.message || 'That did not work. Please try again.');
             if (out) { out.className = 'alert alert-success'; out.textContent = json.message; out.hidden = false; }
             setTimeout(() => window.location.reload(), 1800);

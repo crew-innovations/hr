@@ -472,8 +472,9 @@ class WebAttendanceService
                 $threshold = (float) $this->settings()->get('face_match_threshold', '0.50');
                 if ($distance > $threshold) {
                     $this->logPunch($employeeId, $type, $now, $ip, $userAgent, $selfiePath, $distance, 'rejected', 'Face did not match');
+                    $this->notifyFaceRejected($employee, $type, $now);
                     $this->alertOnRepeatedFailures($employee, $now);
-                    throw new BusinessRuleException('Your face could not be verified. Remove glasses or mask, face the camera in good light and try again.');
+                    throw BusinessRuleException::withCode('Your face was rejected — we could not confirm it is you. Remove glasses or mask, face the camera in good light and try again. We have sent you a notification and an email about this.', 'face_rejected');
                 }
             }
         }
@@ -691,6 +692,26 @@ class WebAttendanceService
             'reject_reason' => $reason === null ? null : mb_substr($reason, 0, 255),
             'attendance_record_id' => $recordId,
         ]);
+    }
+
+    /**
+     * Tells the employee, the moment their face is rejected, with a phone push and an email as well
+     * as the in-app bell. Besides letting a genuine employee retry, it is a security alert: if someone
+     * else tried to sign in with their account, the real employee hears about it at once.
+     *
+     * The push and the email are only queued here (one quick row each); they are delivered right after
+     * the response leaves, so the rejected sign-in still returns straight away.
+     */
+    private function notifyFaceRejected(array $employee, string $type, DateTimeImmutable $now): void
+    {
+        $when = $now->format('h:i A');
+        App::get(NotifyService::class)->toEmployee(
+            (int) $employee['id'],
+            'Face rejected while signing ' . ($type === 'out' ? 'out' : 'in'),
+            'We could not confirm it was you at ' . $when . ', so the attempt was not accepted. If this was you, face the camera in good light (no mask or sunglasses) and try again. If it was not you, tell HR right away.',
+            '/portal/attendance',
+            true // email ASAP
+        );
     }
 
     private function alertOnRepeatedFailures(array $employee, DateTimeImmutable $now): void
