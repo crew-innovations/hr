@@ -15,7 +15,7 @@ class EmployeeService
         'emergency_contact_name', 'emergency_contact_phone', 'emergency_contact_relation',
         'joining_date', 'exit_date', 'department_id', 'designation', 'employment_type', 'status',
         'payment_method', 'bank_name', 'account_title', 'account_number', 'iban',
-        'biometric_id', 'biometric_device_id', 'slack_user_id', 'attendance_provider', 'shift_id', 'notes', 'photo_path',
+        'biometric_id', 'biometric_device_id', 'slack_user_id', 'attendance_provider', 'allowed_distractions', 'shift_id', 'notes', 'photo_path',
     ];
 
     public const RULES = [
@@ -46,6 +46,7 @@ class EmployeeService
         'slack_user_id' => 'nullable|max:40',
         'biometric_device_id' => 'nullable|int',
         'attendance_provider' => 'required|in:manual,csv,biometric,web,remote',
+        'allowed_distractions' => 'nullable|max:255',
         'shift_id' => 'nullable|int',
         'notes' => 'nullable|max:5000',
     ];

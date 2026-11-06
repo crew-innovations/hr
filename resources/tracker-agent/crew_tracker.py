@@ -33,7 +33,7 @@ from datetime import datetime, timezone
 
 import requests
 
-APP_VERSION = "1.4.4"
+APP_VERSION = "1.4.5"
 IS_WINDOWS = sys.platform.startswith("win")
 # Settings + updates live in a fixed per-user folder, so the token survives
 # app updates and the single-file .exe (whose own folder is temporary).
@@ -681,20 +681,23 @@ class Tracker:
                         break                 # they left WhatsApp/YouTube -> stop recording
                     raw = sct.grab(sct.monitors[0])
                     img = Image.frombytes("RGB", raw.size, raw.bgra, "raw", "BGRX")
-                    if img.width > 360:
-                        img = img.resize((360, int(img.height * 360 / img.width)))
+                    # 1280 px wide keeps on-screen text readable while the file stays small;
+                    # both sides even so H.264 is happy.
+                    if img.width > 1280:
+                        h = int(round(img.height * 1280 / img.width))
+                        img = img.resize((1280, h - (h % 2)))
                     frames.append(np.asarray(img))
-                    time.sleep(1.0)          # 1 frame per second keeps the file tiny
+                    time.sleep(1.0)          # 1 frame per second keeps the file small
             if len(frames) < 3:
                 return None
             os.makedirs(DATA_DIR, exist_ok=True)
             tmp = os.path.join(DATA_DIR, "clip.mp4")
-            # H.264 BASELINE profile + yuv420p + faststart: the most compatible mobile format there is,
-            # small, and it streams progressively (loads as it plays) instead of downloading first.
+            # H.264 High profile + yuv420p + faststart: plays on every modern phone, streams
+            # progressively (loads as it plays), and CRF 24 keeps the screen clear and readable.
             imageio.mimwrite(
                 tmp, frames, fps=1, codec="libx264", macro_block_size=16,
-                output_params=["-pix_fmt", "yuv420p", "-profile:v", "baseline", "-level", "3.0",
-                               "-movflags", "+faststart", "-crf", "34", "-preset", "veryfast"],
+                output_params=["-pix_fmt", "yuv420p", "-profile:v", "high", "-level", "4.0",
+                               "-movflags", "+faststart", "-crf", "24", "-preset", "veryfast"],
             )
             with open(tmp, "rb") as fh:
                 data = fh.read()
@@ -702,7 +705,7 @@ class Tracker:
                 os.remove(tmp)
             except Exception:
                 pass
-            if len(data) < 800 or len(data) > 8000000:
+            if len(data) < 800 or len(data) > 25000000:
                 return None
             return data
         except Exception:

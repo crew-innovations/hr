@@ -108,6 +108,7 @@ $select = function (string $name, string $label, array $options, bool $blank = f
             <?= $field('biometric_id', 'Biometric employee ID', 'text', ['placeholder' => 'ID enrolled on the device, e.g. 102']) ?>
             <?= $select('biometric_device_id', 'Biometric device', array_column($devices, 'name', 'id'), true) ?>
             <?= $field('slack_user_id', 'Slack member ID (optional)', 'text', ['placeholder' => 'e.g. U04ABC123 — for “you are late” DMs']) ?>
+            <div class="field span-3"><label for="allowed_distractions">Apps this person may use (not flagged)</label><input type="text" id="allowed_distractions" name="allowed_distractions" value="<?= e($v('allowed_distractions')) ?>" class="<?= has_error('allowed_distractions') ?>" placeholder="e.g. whatsapp — comma separated"><?= error_for('allowed_distractions') ?><div class="help">Remote time-tracker only. Words here are never counted as a distraction for this employee (no idle time, no clip). Example: a customer-support agent allowed to use WhatsApp — type <b>whatsapp</b>. Leave empty for the normal rules.</div></div>
             <div class="field span-3"><label for="notes">Internal notes</label><textarea id="notes" name="notes" rows="3"><?= e($v('notes')) ?></textarea></div>
         </div>
     </div>

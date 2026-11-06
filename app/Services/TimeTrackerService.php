@@ -49,11 +49,27 @@ final class TimeTrackerService
         return max(1, min(60, $this->settings()->int('remote_idle_minutes', 5)));
     }
 
-    /** @return list<string> window titles containing these count as idle (YouTube etc.) */
-    public function distractionWords(): array
+    /**
+     * @return list<string> window titles containing these count as idle (YouTube etc.)
+     * When an employee is given, the apps HR allows for that person (employees.allowed_distractions,
+     * e.g. "whatsapp" for customer support) are removed, so they are never flagged for them.
+     */
+    public function distractionWords(?int $employeeId = null): array
     {
         $words = array_map(fn ($w) => mb_strtolower(trim($w)), explode(',', (string) $this->settings()->get('remote_distraction_words', '')));
-        return array_values(array_filter($words, fn ($w) => mb_strlen($w) >= 3));
+        $words = array_values(array_filter($words, fn ($w) => mb_strlen($w) >= 3));
+        if ($employeeId !== null && ($allowed = $this->allowedDistractions($employeeId)) !== []) {
+            $words = array_values(array_filter($words, fn ($w) => !in_array($w, $allowed, true)));
+        }
+        return $words;
+    }
+
+    /** @return list<string> apps HR allows this employee to use without being flagged (lower-cased). */
+    public function allowedDistractions(int $employeeId): array
+    {
+        $raw = (string) ($this->emp($employeeId)['allowed_distractions'] ?? '');
+        $words = array_map(fn ($w) => mb_strtolower(trim($w)), explode(',', $raw));
+        return array_values(array_filter($words, fn ($w) => $w !== ''));
     }
 
     /** @var array<int,array<string,mixed>> */
@@ -282,7 +298,7 @@ final class TimeTrackerService
             'shots_per_hour' => $this->shotsPerHour(),
             'idle_minutes' => $this->idleMinutes(),
             'full_day_minutes' => $this->fullDayMinutes($date, $employee),
-            'distraction_words' => $this->distractionWords(),
+            'distraction_words' => $this->distractionWords($employeeId),
             'shoot_now' => $this->shotRequested($employeeId, $now),
             'beat_seconds' => self::BEAT_SECONDS,
             'ends_at' => $this->windowEnd($employee, $date)->format('c'),
@@ -343,7 +359,7 @@ final class TimeTrackerService
         $b = $this->breakFor($employee, $date);
         return [
             'token' => $token, 'session_id' => $id, 'shots_per_hour' => $this->shotsPerHour(), 'idle_minutes' => $this->idleMinutes(),
-            'full_day_minutes' => $this->fullDayMinutes($date, $employee), 'distraction_words' => $this->distractionWords(),
+            'full_day_minutes' => $this->fullDayMinutes($date, $employee), 'distraction_words' => $this->distractionWords($employeeId),
             'beat_seconds' => self::BEAT_SECONDS, 'ends_at' => $this->windowEnd($employee, $date)->format('c'), 'message' => $message,
             'break_from' => $b ? $b[0]->format('c') : null, 'break_to' => $b ? $b[1]->format('c') : null,
         ];
@@ -407,7 +423,7 @@ final class TimeTrackerService
         // a fixed break is never counted (flexible break: idle already does not count)
         $counted = $gap > 0 && $gap <= self::MAX_GAP ? $this->activeBetween($employee, $s['work_date'], $last, $at) : 0;
         // what app / website was in front, and whether HR has paused this person ("mark idle")
-        $app = $this->classifyApp((string) $window);
+        $app = $this->classifyApp((string) $window, $employeeId);
         $held = (int) App::db()->fetchValue('SELECT tracker_hold FROM employees WHERE id = :id', ['id' => $employeeId]) === 1;
         if ($held || $app['category'] === 'distraction') {
             $state = 'idle'; // HR paused them, or a distraction (WhatsApp / YouTube …) is in front
@@ -888,13 +904,13 @@ final class TimeTrackerService
 
     /** @return list<array<string,mixed>> */
     /** Decides what an in-front window is: a distraction (WhatsApp / YouTube …) or a work app, and a short name. */
-    public function classifyApp(string $window): array
+    public function classifyApp(string $window, ?int $employeeId = null): array
     {
         $title = trim(mb_strtolower($window));
         if ($title === '') {
             return ['key' => 'Other', 'category' => 'other'];
         }
-        foreach ($this->distractionWords() as $word) {
+        foreach ($this->distractionWords($employeeId) as $word) {
             if (mb_strpos($title, $word) !== false) {
                 return ['key' => ucwords($word), 'category' => 'distraction'];
             }
@@ -930,7 +946,7 @@ final class TimeTrackerService
             if (count($seen) > 40) {
                 break;
             }
-            $cat = $this->classifyApp($title)['category'];
+            $cat = $this->classifyApp($title, $employeeId)['category'];
             App::db()->query(
                 'INSERT INTO time_open_tabs (employee_id, work_date, title, category, first_at, last_at)
                  VALUES (:e, :d, :t, :c, :a, :a2)
