@@ -87,6 +87,36 @@ final class ExceptionLeaveAndResetTest extends DatabaseTestCase
         $this->assertSame('0.5', $item['total_unpaid_days'], 'only the absent half is deducted');
     }
 
+    public function testPerEmployeeMonthlyPaidLeaveOverride(): void
+    {
+        $this->createAdmin();
+        $id = $this->createEmployee('One Leave Only', '50000');
+        App::db()->update('employees', ['monthly_paid_leave' => '1.0'], ['id' => $id]); // one paid leave, not two
+        $this->allPresent([$id], '2026-09');
+
+        // the first leave is paid from the one-day balance
+        $this->attendance()->mark($id, '2026-09-01', 'leave', $this->casual());
+        $s = App::get(LeaveService::class)->summary($id, Period::fromString('2026-09'));
+        $this->assertSame('1.0', $s['allocated'], 'only one paid leave is allocated for this employee');
+        $this->assertSame('1.0', $s['used']);
+        $this->assertSame('0.0', $s['remaining']);
+        $this->assertSame('0.0', $s['unpaid']);
+
+        // the second leave is beyond the balance -> unpaid (deducted)
+        $this->attendance()->mark($id, '2026-09-02', 'leave', $this->casual());
+        $s = App::get(LeaveService::class)->summary($id, Period::fromString('2026-09'));
+        $this->assertSame('1.0', $s['used']);
+        $this->assertSame('1.0', $s['unpaid'], 'the second leave is unpaid — this employee only gets one paid leave');
+
+        // a normal employee still gets the company default of two
+        $other = $this->createEmployee('Normal Two', '50000');
+        $this->attendance()->mark($other, '2026-09-01', 'leave', $this->casual());
+        $this->attendance()->mark($other, '2026-09-02', 'leave', $this->casual());
+        $os = App::get(LeaveService::class)->summary($other, Period::fromString('2026-09'));
+        $this->assertSame('2.0', $os['used']);
+        $this->assertSame('0.0', $os['unpaid']);
+    }
+
     public function testExceptionLeaveNeedsAReason(): void
     {
         $id = $this->createEmployee('No Reason');

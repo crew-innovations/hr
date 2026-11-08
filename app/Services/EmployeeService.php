@@ -15,7 +15,7 @@ class EmployeeService
         'emergency_contact_name', 'emergency_contact_phone', 'emergency_contact_relation',
         'joining_date', 'exit_date', 'department_id', 'designation', 'employment_type', 'status',
         'payment_method', 'bank_name', 'account_title', 'account_number', 'iban',
-        'biometric_id', 'biometric_device_id', 'slack_user_id', 'attendance_provider', 'allowed_distractions', 'shift_id', 'notes', 'photo_path',
+        'biometric_id', 'biometric_device_id', 'slack_user_id', 'attendance_provider', 'allowed_distractions', 'monthly_paid_leave', 'shift_id', 'notes', 'photo_path',
     ];
 
     public const RULES = [
@@ -47,6 +47,7 @@ class EmployeeService
         'biometric_device_id' => 'nullable|int',
         'attendance_provider' => 'required|in:manual,csv,biometric,web,remote',
         'allowed_distractions' => 'nullable|max:255',
+        'monthly_paid_leave' => 'nullable|half_step|min_value:0|max_value:31',
         'shift_id' => 'nullable|int',
         'notes' => 'nullable|max:5000',
     ];
@@ -66,6 +67,10 @@ class EmployeeService
     {
         if (!empty($data['slack_user_id'])) {
             $data['slack_user_id'] = strtoupper(trim((string) $data['slack_user_id']));
+        }
+        // blank = "use the company default", stored as NULL (not 0, which would mean "no paid leave")
+        if (array_key_exists('monthly_paid_leave', $data)) {
+            $data['monthly_paid_leave'] = trim((string) $data['monthly_paid_leave']) === '' ? null : $data['monthly_paid_leave'];
         }
         return $data;
     }

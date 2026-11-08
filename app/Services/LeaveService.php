@@ -34,7 +34,7 @@ class LeaveService
             return $row;
         }
         $opening = LeaveBalanceResolver::opening(
-            Days::toHalves((string) App::settings()->get('monthly_paid_leave', '2')),
+            $this->monthlyAllowanceHalves($employeeId),
             $this->carryForwardEnabled() ? $this->remainingIfAllocated($employeeId, $period->previous()) : null,
             $this->carryForwardEnabled(),
             Days::toHalves((string) App::settings()->get('max_carry_forward', '0'))
@@ -49,6 +49,17 @@ class LeaveService
     private function carryForwardEnabled(): bool
     {
         return App::settings()->bool('leave_carry_forward');
+    }
+
+    /**
+     * Paid-leave days an employee is allocated each month, as halves: their own
+     * employees.monthly_paid_leave when set, otherwise the company default.
+     */
+    public function monthlyAllowanceHalves(int $employeeId): int
+    {
+        $own = App::db()->fetchValue('SELECT monthly_paid_leave FROM employees WHERE id = :id', ['id' => $employeeId]);
+        $days = ($own === null || $own === '') ? (string) App::settings()->get('monthly_paid_leave', '2') : (string) $own;
+        return Days::toHalves($days);
     }
 
     private function remainingIfAllocated(int $employeeId, Period $period): ?int
