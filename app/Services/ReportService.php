@@ -26,8 +26,12 @@ class ReportService
         $rows = [];
         $calendar = App::get(CalendarService::class);
         $working = $calendar->workingDates($period);
+        $shifts = App::get(ShiftService::class);
         $exceptionTypes = array_map('intval', App::db()->fetchColumn('SELECT id FROM leave_types WHERE always_paid = 1'));
         foreach ($grid['employees'] as $e) {
+            // a custom shift (e.g. night shift off on Saturday) decides this employee's own working days
+            $shift = $shifts->forEmployee($e);
+            $empWorking = $shift ? array_values(array_filter($period->dates(), fn ($d) => $shifts->isWorkingDate($shift, $d))) : $working;
             $records = $grid['records'][(int) $e['id']] ?? [];
             $c = ['present' => 0, 'absent' => 0, 'paid' => 0, 'exception' => 0, 'unpaid' => 0, 'hda' => 0, 'hdl' => 0, 'holiday' => 0, 'weekly_off' => 0];
             foreach ($records as $r) {
@@ -60,7 +64,7 @@ class ReportService
                 }
             }
             $unmarked = 0;
-            foreach ($working as $d) {
+            foreach ($empWorking as $d) {
                 if (!isset($records[$d]) && $d >= $e['joining_date'] && (!$e['exit_date'] || $d <= $e['exit_date']) && $d <= date('Y-m-d')) {
                     $unmarked++;
                 }

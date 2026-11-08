@@ -323,7 +323,7 @@ class AttendanceService
         $params['start2'] = $params['start'];
         $params['end2'] = $params['end'];
         $employees = $db->fetchAll(
-            'SELECT e.id, e.employee_code, e.full_name, e.designation, e.joining_date, e.exit_date, e.status, d.name AS department
+            'SELECT e.id, e.employee_code, e.full_name, e.designation, e.joining_date, e.exit_date, e.status, e.shift_id, d.name AS department
              FROM employees e LEFT JOIN departments d ON d.id = e.department_id
              WHERE ' . implode(' AND ', $where) . ' ORDER BY e.full_name',
             $params

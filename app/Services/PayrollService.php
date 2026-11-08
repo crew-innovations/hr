@@ -277,10 +277,14 @@ class PayrollService
             'not_employed' => 0, 'unmarked' => 0, 'holidays' => 0, 'weekly_off' => 0, 'late_count' => 0, 'by_status' => [],
             'problem_days' => []];  // the exact absent / unpaid / unmarked days, so HR can find and fix wrong attendance
         $grace = App::settings()->int('grace_minutes', 15);
+        // a custom shift decides this employee's own working days and weekly-off (e.g. a night shift
+        // that is off on Saturday instead of Sunday), so Saturdays are not counted against them
+        $shifts = App::get(ShiftService::class);
+        $shift = $shifts->forEmployee($employee);
 
         foreach ($period->dates() as $date) {
             $employed = $date >= $employee['joining_date'] && (empty($employee['exit_date']) || $date <= $employee['exit_date']);
-            $working = $this->calendar->isWorkingDate($date);
+            $working = $shift ? $shifts->isWorkingDate($shift, $date) : $this->calendar->isWorkingDate($date);
             if (!$employed) {
                 if ($working && $prorateJoining) {
                     $s['not_employed'] += 2;

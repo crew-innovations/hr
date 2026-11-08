@@ -461,12 +461,41 @@
         const timer = setTimeout(finish, 10000);
     });
 
+    // A reliable in-app Yes/Cancel dialog. An installed PWA (especially on iPhone) can silently
+    // suppress the native window.confirm(), which made an early Sign-out do nothing at all — the
+    // button looked dead. This always works. Resolves true = go ahead, false = cancel.
+    function confirmDialog(message, okLabel) {
+        return new Promise((resolve) => {
+            let done = false;
+            const finish = (val) => { if (done) return; done = true; try { document.removeEventListener('keydown', onKey); wrap.remove(); } catch (e2) {} resolve(val); };
+            const wrap = document.createElement('div');
+            wrap.setAttribute('role', 'dialog'); wrap.setAttribute('aria-modal', 'true');
+            wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(0,0,0,.55)';
+            const box = document.createElement('div');
+            box.style.cssText = 'max-width:380px;width:100%;background:#fff;color:#111;border-radius:14px;padding:22px;box-shadow:0 12px 44px rgba(0,0,0,.35);font:15px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif';
+            const p = document.createElement('p'); p.textContent = message || 'Are you sure?'; p.style.cssText = 'margin:0 0 18px';
+            const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:10px;justify-content:flex-end;flex-wrap:wrap';
+            const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Cancel';
+            cancel.style.cssText = 'padding:11px 16px;border-radius:9px;border:1px solid #cbd5e1;background:#fff;color:#111;font-weight:600;cursor:pointer';
+            const ok = document.createElement('button'); ok.type = 'button'; ok.textContent = okLabel || 'Continue';
+            ok.style.cssText = 'padding:11px 16px;border-radius:9px;border:0;background:#dc2626;color:#fff;font-weight:600;cursor:pointer';
+            cancel.addEventListener('click', () => finish(false));
+            ok.addEventListener('click', () => finish(true));
+            wrap.addEventListener('click', (ev) => { if (ev.target === wrap) finish(false); });
+            const onKey = (ev) => { if (ev.key === 'Escape') finish(false); else if (ev.key === 'Enter') finish(true); };
+            document.addEventListener('keydown', onKey);
+            row.append(cancel, ok); box.append(p, row); wrap.append(box); document.body.appendChild(wrap); ok.focus();
+        });
+    }
+
     document.addEventListener('click', async (e) => {
         const btn = e.target.closest('[data-punch]');
         if (!btn || btn.disabled) return;
         e.preventDefault();
-        // signing out before the office ends without HR's approval: warn first (the day becomes Half Day Absent)
-        if (btn.dataset.earlyBefore && Date.now() / 1000 < parseInt(btn.dataset.earlyBefore, 10) && !window.confirm(btn.dataset.earlyMsg)) return;
+        // signing out before the office ends: confirm first (it may become Half Day Leave / Absent)
+        if (btn.dataset.earlyBefore && Date.now() / 1000 < parseInt(btn.dataset.earlyBefore, 10)) {
+            if (!(await confirmDialog(btn.dataset.earlyMsg, 'Sign out'))) return;
+        }
         const needFace = btn.dataset.needFace === '1';
         const out = document.getElementById('punch-result');
         const isIn = btn.dataset.punch === 'in';

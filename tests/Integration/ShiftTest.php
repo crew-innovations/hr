@@ -39,6 +39,21 @@ final class ShiftTest extends DatabaseTestCase
         return $id;
     }
 
+    public function testNightShiftWeeklyOffIsSaturdayNotSundayInPayroll(): void
+    {
+        // company weekly off is Sunday (weekend_days = 7), but this night shift is off on Saturday.
+        $id = $this->remoteOnShift($this->nightShift());
+        $employee = $this->db->fetch('SELECT * FROM employees WHERE id = :id', ['id' => $id]);
+        $summary = App::get(\App\Services\PayrollService::class)->attendanceSummary($employee, \App\Support\Period::fromString('2026-09'));
+        $unmarked = array_column(array_filter($summary['problem_days'], fn ($p) => $p['what'] === 'Not marked'), 'date');
+        // Saturday is this employee's weekly-off → never counted against them
+        $this->assertNotContains('2026-09-05', $unmarked, 'Saturday is the night-shift weekly off');
+        $this->assertNotContains('2026-09-12', $unmarked);
+        // Sunday IS a working day for this shift → an unmarked day that needs attendance
+        $this->assertContains('2026-09-06', $unmarked, 'Sunday is a working day for the night shift');
+        $this->assertContains('2026-09-13', $unmarked);
+    }
+
     public function testOvernightShiftWindowAndWorkDate(): void
     {
         $sid = $this->nightShift();
