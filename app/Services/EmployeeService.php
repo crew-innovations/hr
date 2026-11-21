@@ -13,7 +13,7 @@ class EmployeeService
     public const FIELDS = [
         'employee_code', 'full_name', 'father_name', 'date_of_birth', 'cnic', 'gender', 'phone', 'email', 'address',
         'emergency_contact_name', 'emergency_contact_phone', 'emergency_contact_relation',
-        'joining_date', 'exit_date', 'department_id', 'designation', 'employment_type', 'status',
+        'joining_date', 'exit_date', 'department_id', 'manager_id', 'designation', 'employment_type', 'status',
         'payment_method', 'bank_name', 'account_title', 'account_number', 'iban',
         'biometric_id', 'biometric_device_id', 'slack_user_id', 'attendance_provider', 'allowed_distractions', 'monthly_paid_leave', 'shift_id', 'notes', 'photo_path',
     ];
@@ -34,6 +34,7 @@ class EmployeeService
         'joining_date' => 'required|date',
         'exit_date' => 'nullable|date',
         'department_id' => 'nullable|int',
+        'manager_id' => 'nullable|int',
         'designation' => 'nullable|max:150',
         'employment_type' => 'required|in:full_time,part_time,contract,intern,intern_unpaid,probation',
         'status' => 'required|in:active,inactive,resigned,terminated',
@@ -71,6 +72,11 @@ class EmployeeService
         // blank = "use the company default", stored as NULL (not 0, which would mean "no paid leave")
         if (array_key_exists('monthly_paid_leave', $data)) {
             $data['monthly_paid_leave'] = trim((string) $data['monthly_paid_leave']) === '' ? null : $data['monthly_paid_leave'];
+        }
+        // team lead ("Reports to"): blank -> NULL; never let someone be their own manager
+        if (array_key_exists('manager_id', $data)) {
+            $mid = (int) $data['manager_id'];
+            $data['manager_id'] = $mid > 0 ? $mid : null;
         }
         return $data;
     }

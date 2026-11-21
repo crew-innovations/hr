@@ -255,6 +255,42 @@ final class PortalController extends Controller
         return $this->redirect('/portal/leave?tab=history', 'Request cancelled.');
     }
 
+    // ------------------------------------------------------------------ team lead (two-step approval)
+    private function assertIsManager(): array
+    {
+        $employee = $this->employee();
+        if (!App::get(LeaveRequestService::class)->isManager((int) $employee['id'])) {
+            throw new HttpException(403, 'This page is only for team leads.');
+        }
+        return $employee;
+    }
+
+    public function team(Request $request): Response
+    {
+        $employee = $this->assertIsManager();
+        $service = App::get(LeaveRequestService::class);
+        return $this->page('portal/team', [
+            'title' => 'Team requests',
+            'employee' => $employee,
+            'pending' => $service->forManager((int) $employee['id'], true),
+            'recent' => $service->forManager((int) $employee['id'], false),
+        ]);
+    }
+
+    public function teamApprove(Request $request, string $id): Response
+    {
+        $employee = $this->assertIsManager();
+        App::get(LeaveRequestService::class)->managerApprove($this->intParam($id), (int) $employee['id'], $request->input('note'));
+        return $this->redirect('/portal/team', 'Approved and sent to HR for the final decision.');
+    }
+
+    public function teamReject(Request $request, string $id): Response
+    {
+        $employee = $this->assertIsManager();
+        App::get(LeaveRequestService::class)->managerReject($this->intParam($id), (int) $employee['id'], $request->input('note'));
+        return $this->redirect('/portal/team', 'Rejected. The employee has been told and HR notified.');
+    }
+
     // ------------------------------------------------------------------ payslips & advances
     public function payslips(Request $request): Response
     {

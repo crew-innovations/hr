@@ -65,6 +65,17 @@ $select = function (string $name, string $label, array $options, bool $blank = f
         <div class="form-grid-3">
             <?= $field('joining_date', 'Joining date *', 'date', ['required' => 'required']) ?>
             <?= $select('department_id', 'Department', array_column($departments, 'name', 'id'), true) ?>
+            <?php
+            $meId = (int) ($employee['id'] ?? 0);
+            $managerOpts = [];
+            foreach (App\Core\App::db()->fetchAll("SELECT id, full_name, employee_code FROM employees WHERE deleted_at IS NULL AND status = 'active'" . ($meId ? ' AND id <> ' . $meId : '') . ' ORDER BY full_name') as $m) {
+                $managerOpts[(string) $m['id']] = $m['full_name'] . ' (' . $m['employee_code'] . ')';
+            } ?>
+            <div class="field"><label for="manager_id">Reports to (team lead)</label>
+                <select id="manager_id" name="manager_id"><option value="">— None —</option>
+                    <?php foreach ($managerOpts as $mv => $ml): ?><option value="<?= e($mv) ?>"<?= (string) $v('manager_id') === (string) $mv ? ' selected' : '' ?>><?= e($ml) ?></option><?php endforeach; ?>
+                </select>
+                <div class="help">Only used when team-lead approval is on (Settings → Portal). This person approves the employee's leave &amp; early-go requests before HR.</div></div>
             <?= $field('designation', 'Designation') ?>
             <?= $select('employment_type', 'Employment type', ['full_time' => 'Full time', 'part_time' => 'Part time', 'contract' => 'Contract', 'intern' => 'Paid intern', 'intern_unpaid' => 'Unpaid intern', 'probation' => 'Probation']) ?>
             <?= $select('status', 'Status', ['active' => 'Active', 'inactive' => 'Inactive', 'resigned' => 'Resigned', 'terminated' => 'Terminated']) ?>

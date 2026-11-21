@@ -231,6 +231,9 @@ $router->group('', ['csrf'], function ($r): void {
             $r->post('/leave/fix', [C\PortalController::class, 'fixAttendance'], ['throttle:20,10']);
             $r->post('/leave/remote', [C\PortalController::class, 'remoteDay'], ['throttle:20,10']);
             $r->post('/leave/{id}/cancel', [C\PortalController::class, 'cancelRequest']);
+            $r->get('/team', [C\PortalController::class, 'team']);
+            $r->post('/team/{id}/approve', [C\PortalController::class, 'teamApprove'], ['throttle:30,10']);
+            $r->post('/team/{id}/reject', [C\PortalController::class, 'teamReject'], ['throttle:30,10']);
             $r->get('/payslips', [C\PortalController::class, 'payslips']);
             $r->get('/payslips/{id}/download', [C\PortalController::class, 'download']);
             $r->get('/advances', [C\PortalController::class, 'advances']);

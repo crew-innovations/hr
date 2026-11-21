@@ -31,7 +31,18 @@
                 <td class="small"><?= $b ? e(days($b['remaining'])) . ' left of ' . e(days($b['available'])) : '—' ?></td>
                 <td><?= status_badge($r['status'] === 'approved' ? 'completed' : ($r['status'] === 'rejected' ? 'failed' : ($r['status'] === 'cancelled' ? 'cancelled' : 'pending')), ucfirst($r['status'])) ?><?php if ($r['reviewer']): ?><div class="small muted"><?= e($r['reviewer']) ?></div><?php endif; ?></td>
                 <td class="actions">
-                    <?php if ($r['status'] === 'pending' && can('leave_requests.manage')): ?>
+                    <?php $mgrPending = ($teamOn ?? false) && ($r['manager_status'] ?? null) === 'pending'; ?>
+                    <?php if (($teamOn ?? false) && !empty($r['manager_status'])): ?>
+                        <div class="small" style="margin-bottom:4px"><?= icon('users', 'icon icon-sm') ?>
+                            <?php if ($r['manager_status'] === 'pending'): ?><span class="badge badge-amber">Team lead: pending</span>
+                            <?php elseif ($r['manager_status'] === 'approved'): ?><span class="badge badge-green">Team lead ✓</span>
+                            <?php else: ?><span class="badge badge-red">Team lead rejected</span><?php endif; ?>
+                            <?php if (!empty($r['manager_name'])): ?><span class="muted"><?= e($r['manager_name']) ?></span><?php endif; ?>
+                        </div>
+                    <?php endif; ?>
+                    <?php if ($mgrPending): ?>
+                        <span class="small muted">Waiting for the team lead — you can act once they approve.</span>
+                    <?php elseif ($r['status'] === 'pending' && can('leave_requests.manage')): ?>
                         <?php if ($r['kind'] === 'correction'): ?>
                             <button class="btn btn-xs btn-success" type="button" data-open-dialog="fix-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/approve')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>"><?= icon('check', 'icon icon-sm') ?> Approve…</button>
                         <?php else: ?>
@@ -40,7 +51,7 @@
                         <?php if ($r['kind'] === 'leave'): ?><button class="btn btn-xs" type="button" title="Paid, and does not use the 2-day monthly balance" data-open-dialog="exception-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/approve')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>" data-fill-exception-reason="">Approve as exception</button><?php endif; ?>
                         <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>">Reject</button>
                     <?php endif; ?>
-                    <?php if (can('leave_requests.manage') && ($r['status'] !== 'approved' || $r['kind'] === 'remote_day')): ?>
+                    <?php if (can('leave_requests.manage') && !$mgrPending && ($r['status'] !== 'approved' || $r['kind'] === 'remote_day')): ?>
                         <form class="inline-form" method="post" action="<?= e(url('/leave-requests/' . $r['id'] . '/delete')) ?>" data-confirm="Delete this request permanently? (Use for test or mistaken requests.)"><?= csrf_field() ?><button class="btn btn-xs" type="submit" title="Delete permanently"><?= icon('trash', 'icon icon-sm') ?></button></form>
                     <?php endif; ?>
                 </td>

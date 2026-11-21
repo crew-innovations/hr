@@ -127,7 +127,7 @@ class LeaveRequestService
         ]);
         $what = $type['name'] . ' · ' . Days::format(Days::fromHalves($halves)) . ' day(s) from ' . format_date($start);
         App::audit()->log('leave_request.created', 'leave_request', $id, $employee['full_name'] . ' requested ' . $what, null, $data, $userId);
-        App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Leave request: ' . $employee['full_name'], $what . ' — ' . mb_substr($data['reason'], 0, 120), '/leave-requests');
+        $this->dispatchNewRequest($id, $employeeId, $employee, 'Leave request: ' . $employee['full_name'], $what . ' — ' . mb_substr($data['reason'], 0, 120));
         if (App::settings()->bool('slack_leave_alerts')) {
             App::get(SlackService::class)->toChannel(':palm_tree: *Leave request* from ' . $employee['full_name'] . ': ' . $what . ' — "' . mb_substr($data['reason'], 0, 150) . '"');
         }
@@ -217,9 +217,139 @@ class LeaveRequestService
         if (App::settings()->bool('slack_leave_alerts')) {
             App::get(SlackService::class)->toChannel(':runner: *' . $employee['full_name'] . '* asks to leave early on ' . format_date($data['date'], 'D, d M') . ' at ' . $at . ': ' . mb_substr($data['reason'], 0, 150));
         }
-        App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Leave early: ' . $employee['full_name'],
-            format_date($data['date'], 'D, d M') . ' at ' . $at . ' — ' . mb_substr($data['reason'], 0, 120), '/leave-requests');
+        $this->dispatchNewRequest($id, $employeeId, $employee, 'Leave early: ' . $employee['full_name'],
+            format_date($data['date'], 'D, d M') . ' at ' . $at . ' — ' . mb_substr($data['reason'], 0, 120));
         return $id;
+    }
+
+    // ---------------------------------------------------------------- team-lead (two-step) approval
+    private function teamApprovalOn(): bool
+    {
+        return App::settings()->bool('team_approval_enabled');
+    }
+
+    /**
+     * The team lead who approves this employee's leave / early-go first, or null when the feature is
+     * off, the employee has no team lead, or the lead has no active login (then it goes straight to HR).
+     *
+     * @return array{id:int,full_name:string}|null
+     */
+    public function managerFor(int $employeeId): ?array
+    {
+        if (!$this->teamApprovalOn()) {
+            return null;
+        }
+        $mid = (int) (App::db()->fetchValue('SELECT manager_id FROM employees WHERE id = :id', ['id' => $employeeId]) ?: 0);
+        if ($mid <= 0 || $mid === $employeeId) {
+            return null;
+        }
+        $lead = App::db()->fetch(
+            "SELECT e.id, e.full_name FROM employees e JOIN users u ON u.employee_id = e.id AND u.status = 'active' AND u.deleted_at IS NULL
+             WHERE e.id = :id AND e.deleted_at IS NULL AND e.status = 'active'",
+            ['id' => $mid]
+        );
+        return $lead ?: null;
+    }
+
+    /** True when this employee is a team lead of at least one active report (and the feature is on). */
+    public function isManager(int $employeeId): bool
+    {
+        if (!$this->teamApprovalOn()) {
+            return false;
+        }
+        return (bool) App::db()->fetchValue("SELECT 1 FROM employees WHERE manager_id = :m AND deleted_at IS NULL AND status = 'active' LIMIT 1", ['m' => $employeeId]);
+    }
+
+    /**
+     * Routes a brand-new leave / early-go request: to the team lead first when team approval is on and
+     * the employee has one, otherwise straight to HR exactly as before.
+     */
+    private function dispatchNewRequest(int $requestId, int $employeeId, array $employee, string $title, string $body): void
+    {
+        $lead = $this->managerFor($employeeId);
+        if ($lead !== null) {
+            App::db()->update('leave_requests', ['manager_status' => 'pending', 'manager_id' => (int) $lead['id']], ['id' => $requestId]);
+            App::get(NotifyService::class)->toEmployee((int) $lead['id'], 'Team request to review: ' . $employee['full_name'],
+                $body . "\n\nOpen the Team tab to approve or reject.", '/portal/team');
+            return;
+        }
+        App::get(NotifyService::class)->toPermission('leave_requests.manage', $title, $body, '/leave-requests');
+    }
+
+    private function kindLabel(array $r): string
+    {
+        return $r['kind'] === 'early_leave' ? 'early-go request' : 'leave request';
+    }
+
+    /** HR cannot approve or reject while the request is still waiting on the team lead. */
+    private function assertHrMayAct(array $r): void
+    {
+        if ($this->teamApprovalOn() && ($r['manager_status'] ?? null) === 'pending') {
+            throw new BusinessRuleException('This request is waiting for the team lead to approve first. You can act on it once the team lead has approved.');
+        }
+    }
+
+    /** @return array{0:int,1:?int} [lead employee id, lead user id] after checking this request is this lead's to decide */
+    private function assertManagerStage(array $r, int $leadEmployeeId): array
+    {
+        if (!$this->teamApprovalOn()) {
+            throw new BusinessRuleException('Team-lead approval is turned off.');
+        }
+        if (!in_array($r['kind'], ['leave', 'early_leave'], true) || ($r['manager_status'] ?? null) !== 'pending' || $r['status'] !== 'pending') {
+            throw new BusinessRuleException('This request is not waiting for your approval.');
+        }
+        if ((int) ($r['manager_id'] ?? 0) !== $leadEmployeeId || (int) $r['employee_id'] === $leadEmployeeId) {
+            throw new BusinessRuleException('You are not the team lead for this request.');
+        }
+        $leadUserId = App::db()->fetchValue("SELECT id FROM users WHERE employee_id = :e AND status = 'active' AND deleted_at IS NULL LIMIT 1", ['e' => $leadEmployeeId]);
+        return [$leadEmployeeId, $leadUserId !== null ? (int) $leadUserId : null];
+    }
+
+    /** Team lead approves (stage 1): the request now reaches HR for the final decision. Employee is not told yet. */
+    public function managerApprove(int $requestId, int $leadEmployeeId, ?string $note = null): void
+    {
+        $r = $this->load($requestId);
+        [, $leadUserId] = $this->assertManagerStage($r, $leadEmployeeId);
+        App::db()->update('leave_requests', [
+            'manager_status' => 'approved', 'manager_reviewed_by' => $leadUserId,
+            'manager_reviewed_at' => $this->now()->format('Y-m-d H:i:s'), 'manager_note' => $note !== null ? mb_substr($note, 0, 500) : null,
+        ], ['id' => $requestId]);
+        App::audit()->log('leave_request.manager_approved', 'leave_request', $requestId,
+            'Team lead approved ' . $r['full_name'] . "'s " . $this->kindLabel($r), null, ['note' => $note], $leadUserId);
+        App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Ready for HR: ' . $r['full_name'],
+            'The team lead approved the ' . $this->kindLabel($r) . ' — ready for your final decision.', '/leave-requests');
+    }
+
+    /** Team lead rejects (stage 1): this is final. The employee is told (rejected) and HR is informed. */
+    public function managerReject(int $requestId, int $leadEmployeeId, ?string $note = null): void
+    {
+        $r = $this->load($requestId);
+        [, $leadUserId] = $this->assertManagerStage($r, $leadEmployeeId);
+        App::db()->update('leave_requests', [
+            'manager_status' => 'rejected', 'manager_reviewed_by' => $leadUserId,
+            'manager_reviewed_at' => $this->now()->format('Y-m-d H:i:s'), 'manager_note' => $note !== null ? mb_substr($note, 0, 500) : null,
+        ], ['id' => $requestId]);
+        // a team-lead rejection is a final rejection: mark the days and tell the employee, as HR's reject does
+        $this->reject($requestId, $leadUserId, trim('Team lead: ' . ((string) $note ?: 'not approved')));
+        App::audit()->log('leave_request.manager_rejected', 'leave_request', $requestId,
+            'Team lead rejected ' . $r['full_name'] . "'s " . $this->kindLabel($r), null, ['note' => $note], $leadUserId);
+        App::get(NotifyService::class)->toPermission('leave_requests.manage', 'Team lead rejected: ' . $r['full_name'],
+            'The team lead rejected the ' . $this->kindLabel($r) . '. No action needed.', '/leave-requests');
+    }
+
+    /** Requests that go through a given team lead. @return list<array<string,mixed>> */
+    public function forManager(int $leadEmployeeId, bool $pendingOnly = true): array
+    {
+        $where = 'r.manager_id = :m';
+        if ($pendingOnly) {
+            $where .= " AND r.manager_status = 'pending' AND r.status = 'pending'";
+        }
+        return App::db()->fetchAll(
+            "SELECT r.*, e.full_name, e.employee_code, lt.name AS leave_type_name
+             FROM leave_requests r JOIN employees e ON e.id = r.employee_id LEFT JOIN leave_types lt ON lt.id = r.leave_type_id
+             WHERE $where ORDER BY (r.manager_status = 'pending') DESC, r.id DESC LIMIT 100",
+            ['m' => $leadEmployeeId]
+        );
     }
 
     /** @return array<string,mixed>|null the APPROVED early-leave request for the date */
@@ -526,6 +656,7 @@ class LeaveRequestService
         }
         App::db()->transaction(function (Database $db) use ($requestId, $reviewerId, $note, $attendance, $exceptionTypeId, $exceptionReason, $correctionStatus): void {
             $r = $this->load($requestId);
+            $this->assertHrMayAct($r);
             $employee = $this->employee((int) $r['employee_id']);
             if ($r['kind'] === 'leave') {
                 $status = $r['day_part'] === 'half' ? AttendanceStatus::HALF_DAY_LEAVE : AttendanceStatus::LEAVE;
@@ -578,6 +709,7 @@ class LeaveRequestService
         $attendance = App::get(AttendanceService::class);
         App::db()->transaction(function (Database $db) use ($requestId, $reviewerId, $note, $now, $attendance): void {
             $r = $this->load($requestId);
+            $this->assertHrMayAct($r);
             $employee = $this->employee((int) $r['employee_id']);
             if ($r['kind'] === 'leave') {
                 foreach ($this->workingDates($employee, $r['start_date'], $r['end_date']) as $date) {

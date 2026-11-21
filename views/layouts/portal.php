@@ -13,6 +13,10 @@ $notify = App\Core\App::get(App\Services\NotifyService::class);
 $unread = $notify->unreadCount((int) $user['id']);
 $flash = App\Core\Session::pullFlash();
 $employeeId = App\Core\App::auth()->employeeId();
+// Team leads get a "Team" tab for approving their reports' leave / early-go requests (when the feature is on).
+if ($employeeId && App\Core\App::get(App\Services\LeaveRequestService::class)->isManager((int) $employeeId)) {
+    array_splice($tabs, 3, 0, [['/portal/team', 'users', 'Team', false]]);
+}
 $me = $employeeId ? App\Core\App::db()->fetch('SELECT photo_path, profile_status, joining_date, attendance_provider FROM employees WHERE id = :id', ['id' => $employeeId]) : null;
 // Remote workers' attendance is captured by the Crew Tracker desktop app (via the API),
 // so they see the normal Attendance tab here — no in-browser tracker.

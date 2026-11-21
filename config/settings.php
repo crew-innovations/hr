@@ -114,6 +114,8 @@ return [
         'employee_portal_enabled' => ['label' => 'Enable employee self-service portal', 'type' => 'bool', 'default' => '0'],
         'invite_new_employees' => ['label' => 'Create a portal login and email an invitation when an employee is added', 'type' => 'bool', 'default' => '1'],
         'leave_requests_enabled' => ['label' => 'Employees can request leave from the portal', 'type' => 'bool', 'default' => '1'],
+        'team_approval_enabled' => ['label' => 'Team-lead approval for leave & early-go (two-step)', 'type' => 'bool', 'default' => '0',
+            'help' => 'When ON: a leave or early-go request from an employee who has a team lead goes to that team lead first. After the team lead approves, it reaches HR for the final decision. HR sees these requests but cannot act until the team lead has approved. If the team lead rejects, it is final (HR is told). Set each employee\'s team lead on their profile ("Reports to"). Other request types (fix attendance, late notice, work-from-home) always go straight to HR. Leave OFF to keep the current single-step HR approval.'],
         'allowance_receipts_open_day' => ['label' => 'Receipt uploads open on day of month', 'type' => 'int', 'default' => '28',
             'help' => 'Employees can upload allowance receipts from this day until the end of the month, and get a reminder in the app when it opens. 0 = any day.'],
         'allowance_claims_auto_approve' => ['label' => 'Pay allowance receipts automatically (no HR approval)', 'type' => 'bool', 'default' => '1',

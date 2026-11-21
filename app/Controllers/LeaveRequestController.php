@@ -24,8 +24,9 @@ final class LeaveRequestController extends Controller
         }
         $rows = $this->db()->fetchAll(
             "SELECT r.*, e.full_name, e.employee_code, e.attendance_provider, d.name AS department, lt.name AS leave_type_name, lt.uses_balance, u.name AS reviewer,
-                    ar.status AS rec_status, ar.check_in AS rec_in, ar.check_out AS rec_out
+                    ml.full_name AS manager_name, ar.status AS rec_status, ar.check_in AS rec_in, ar.check_out AS rec_out
              FROM leave_requests r JOIN employees e ON e.id = r.employee_id LEFT JOIN departments d ON d.id = e.department_id
+             LEFT JOIN employees ml ON ml.id = r.manager_id
              LEFT JOIN attendance_records ar ON r.kind = 'correction' AND ar.employee_id = r.employee_id AND ar.attendance_date = r.start_date
              LEFT JOIN leave_types lt ON lt.id = r.leave_type_id LEFT JOIN users u ON u.id = r.reviewed_by
              WHERE $where ORDER BY " . ($status === 'pending' ? 'r.start_date ASC, r.id ASC' : 'r.id DESC') . ' LIMIT 200',
@@ -38,7 +39,8 @@ final class LeaveRequestController extends Controller
             }
         }
         $counts = array_column($this->db()->fetchAll('SELECT status, COUNT(*) c FROM leave_requests GROUP BY status'), 'c', 'status');
-        return $this->view('leave_requests/index', ['title' => 'Leave requests', 'rows' => $rows, 'status' => $status, 'counts' => $counts, 'balances' => $balances]);
+        return $this->view('leave_requests/index', ['title' => 'Leave requests', 'rows' => $rows, 'status' => $status, 'counts' => $counts, 'balances' => $balances,
+            'teamOn' => App::settings()->bool('team_approval_enabled')]);
     }
 
     /** Serves the optional proof a worker attached to a fix request (HR only). */
