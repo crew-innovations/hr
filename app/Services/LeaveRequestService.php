@@ -506,7 +506,13 @@ class LeaveRequestService
      * @param string|null $exceptionReason approve as Exception Leave: paid, NOT taken from the monthly balance
      *                                      (bad weather, personal matter, extra leave beyond the balance, ...)
      */
-    public function approve(int $requestId, ?int $reviewerId, ?string $note = null, ?string $exceptionReason = null): void
+    /**
+     * @param ?string $correctionStatus for a "fix attendance" request, the status HR chose on approval
+     *   (present / half_day_leave / half_day_absent), or 'auto' to let the corrected times decide.
+     *   Defaults to Present, so approving a fix actually clears the absence instead of silently
+     *   recomputing it back to Half Day Absent.
+     */
+    public function approve(int $requestId, ?int $reviewerId, ?string $note = null, ?string $exceptionReason = null, ?string $correctionStatus = null): void
     {
         $attendance = App::get(AttendanceService::class);
         $exceptionTypeId = null;
@@ -518,7 +524,7 @@ class LeaveRequestService
             $exceptionTypeId = (int) App::db()->fetchValue('SELECT id FROM leave_types WHERE always_paid = 1 AND is_active = 1 ORDER BY sort_order, id LIMIT 1')
                 ?: throw new BusinessRuleException('No active exception leave type exists (Leaves → Leave types).');
         }
-        App::db()->transaction(function (Database $db) use ($requestId, $reviewerId, $note, $attendance, $exceptionTypeId, $exceptionReason): void {
+        App::db()->transaction(function (Database $db) use ($requestId, $reviewerId, $note, $attendance, $exceptionTypeId, $exceptionReason, $correctionStatus): void {
             $r = $this->load($requestId);
             $employee = $this->employee((int) $r['employee_id']);
             if ($r['kind'] === 'leave') {
@@ -533,7 +539,7 @@ class LeaveRequestService
                 }
             }
             if ($r['kind'] === 'correction') {
-                $this->applyCorrection($r, $reviewerId);
+                $this->applyCorrection($r, $reviewerId, $correctionStatus ?? AttendanceStatus::PRESENT);
             }
             // late notice: nothing to write — the sign-in already used (or will use) the notice
             if ($r['kind'] === 'early_leave') {
@@ -603,23 +609,28 @@ class LeaveRequestService
         });
     }
 
-    /** Writes the corrected times with the app's rules: late from the sign-in time, Half Day Absent for leaving early. */
-    private function applyCorrection(array $r, ?int $reviewerId): void
+    /**
+     * Writes the corrected times. $status is the result HR chose on approval:
+     *  - a concrete status (present / half_day_leave / half_day_absent) is applied as-is — HR has
+     *    accepted the fix, so the late/early penalties are NOT re-applied on top;
+     *  - 'auto' lets the corrected times decide (late = half day, leaving early = half day).
+     */
+    private function applyCorrection(array $r, ?int $reviewerId, string $status = 'auto'): void
     {
         $web = App::get(WebAttendanceService::class);
         $date = $r['start_date'];
         $in = $r['corr_check_in'] ? substr($r['corr_check_in'], 0, 5) : null;
         $out = $r['corr_check_out'] ? substr($r['corr_check_out'], 0, 5) : null;
         $reason = 'Fix request #' . $r['id'] . ': ' . mb_substr((string) $r['reason'], 0, 120);
-        $saved = $web->manualEntry((int) $r['employee_id'], $date, $in, $out, 'auto', $reason, $reviewerId);
-        // signing out before the office ended (and before any approved early-leave time) still counts as leaving early
+        $saved = $web->manualEntry((int) $r['employee_id'], $date, $in, $out, $status, $reason, $reviewerId);
+        // Only when HR left it to the times ('auto') do the late/early rules apply; a status HR picked stands.
         $shifts = App::get(ShiftService::class);
         $shift = $shifts->forEmployee(App::db()->fetch('SELECT shift_id FROM employees WHERE id = :id', ['id' => $r['employee_id']]) ?? []);
         $effIn = !empty($saved['check_in']) ? substr((string) $saved['check_in'], 0, 5) : null;
         $outMoment = $out !== null
             ? (new DateTimeImmutable($date . ' ' . $out))->modify($shift !== null && $shifts->isOvernight($shift) && $effIn !== null && $out <= $effIn ? '+1 day' : '+0 day')
             : null;
-        if ($out !== null && $saved['status'] === AttendanceStatus::PRESENT
+        if ($status === 'auto' && $out !== null && $saved['status'] === AttendanceStatus::PRESENT
             && $outMoment < $web->signOutAllowedFrom((int) $r['employee_id'], $date)) {
             // an approved "Leave early" on that day makes it a paid Half Day Leave instead of Half Day Absent
             $approved = $this->approvedEarlyLeave((int) $r['employee_id'], $date) !== null;

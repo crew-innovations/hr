@@ -101,7 +101,7 @@ class AttendanceService
                 'updated_by' => $userId,
             ]);
             $this->locks->markDirty(Period::fromDate($date)->key());
-            App::audit()->log('attendance.created', 'attendance', $id, "{$employee['full_name']} — " . format_date($date) . ': ' . AttendanceStatus::meta($status)['label'], null, $data + ['date' => $date]);
+            App::audit()->log('attendance.created', 'attendance', $id, "{$employee['full_name']} — " . format_date($date) . ': ' . AttendanceStatus::meta($status)['label'], null, $data + ['date' => $date], $userId);
             if ($status === AttendanceStatus::ABSENT) {
                 $this->absenceAlert((int) $id, $employeeId, $employee['full_name'], $date, $source, null);
             }
@@ -121,7 +121,7 @@ class AttendanceService
         $db->update('attendance_records', $data + ['updated_by' => $userId], ['id' => $existing['id']]);
         $this->locks->markDirty(Period::fromDate($date)->key());
         App::audit()->log('attendance.updated', 'attendance', $existing['id'], "{$employee['full_name']} — " . format_date($date) . ': '
-            . AttendanceStatus::meta($existing['status'])['label'] . ' → ' . AttendanceStatus::meta($status)['label'], $comparable, $data);
+            . AttendanceStatus::meta($existing['status'])['label'] . ' → ' . AttendanceStatus::meta($status)['label'], $comparable, $data, $userId);
         if ($status === AttendanceStatus::ABSENT && $existing['status'] !== AttendanceStatus::ABSENT) {
             $this->absenceAlert((int) $existing['id'], $employeeId, $employee['full_name'], $date, $source, $existing['absence_alert_at'] ?? null);
         }

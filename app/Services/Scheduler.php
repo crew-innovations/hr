@@ -161,27 +161,31 @@ class Scheduler
             return [];
         }
 
-        $results = [];
-        foreach ($this->tasks() as $name => $task) {
-            if ($webOnly && !$task['web']) {
-                continue;
+        // Scheduler tasks run inside whatever web request triggered them, so attribute their audit
+        // entries (auto-absent, no-sign-out penalties, …) to the system, not that logged-in employee.
+        return App::audit()->asSystem(function () use ($webOnly, $force): array {
+            $results = [];
+            foreach ($this->tasks() as $name => $task) {
+                if ($webOnly && !$task['web']) {
+                    continue;
+                }
+                if (!$this->acquire($name, $task['interval'], $force)) {
+                    continue;
+                }
+                try {
+                    $status = ($task['run'])();
+                } catch (\Throwable $e) {
+                    Logger::exception($e, ['task' => $name]);
+                    $status = 'error: ' . mb_substr($e->getMessage(), 0, 200);
+                }
+                App::db()->query(
+                    'UPDATE scheduled_tasks SET last_status = :s, locked_until = NULL WHERE task_name = :n',
+                    ['s' => mb_substr($status, 0, 255), 'n' => $name]
+                );
+                $results[$name] = $status;
             }
-            if (!$this->acquire($name, $task['interval'], $force)) {
-                continue;
-            }
-            try {
-                $status = ($task['run'])();
-            } catch (\Throwable $e) {
-                Logger::exception($e, ['task' => $name]);
-                $status = 'error: ' . mb_substr($e->getMessage(), 0, 200);
-            }
-            App::db()->query(
-                'UPDATE scheduled_tasks SET last_status = :s, locked_until = NULL WHERE task_name = :n',
-                ['s' => mb_substr($status, 0, 255), 'n' => $name]
-            );
-            $results[$name] = $status;
-        }
-        return $results;
+            return $results;
+        });
     }
 
     /**

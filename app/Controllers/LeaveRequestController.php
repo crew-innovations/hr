@@ -76,7 +76,9 @@ final class LeaveRequestController extends Controller
     {
         $data = $this->validate($request, ['note' => 'nullable|max:500', 'exception_reason' => 'nullable|max:200']);
         $exception = $request->input('as_exception') ? (string) $data['exception_reason'] : null;
-        App::get(LeaveRequestService::class)->approve($this->intParam($id), $this->userId(), $data['note'], $exception);
+        $correctionStatus = in_array($request->input('correction_status'), ['present', 'half_day_leave', 'half_day_absent', 'auto'], true)
+            ? (string) $request->input('correction_status') : null;
+        App::get(LeaveRequestService::class)->approve($this->intParam($id), $this->userId(), $data['note'], $exception, $correctionStatus);
         return $this->back($request, $exception !== null ? 'Approved as exception leave — paid, and the monthly balance is not used.' : 'Request approved. Attendance has been updated.', '/leave-requests');
     }
 

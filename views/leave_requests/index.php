@@ -32,7 +32,11 @@
                 <td><?= status_badge($r['status'] === 'approved' ? 'completed' : ($r['status'] === 'rejected' ? 'failed' : ($r['status'] === 'cancelled' ? 'cancelled' : 'pending')), ucfirst($r['status'])) ?><?php if ($r['reviewer']): ?><div class="small muted"><?= e($r['reviewer']) ?></div><?php endif; ?></td>
                 <td class="actions">
                     <?php if ($r['status'] === 'pending' && can('leave_requests.manage')): ?>
-                        <form class="inline-form" method="post" action="<?= e(url('/leave-requests/' . $r['id'] . '/approve')) ?>"><?= csrf_field() ?><button class="btn btn-xs btn-success" type="submit"><?= icon('check', 'icon icon-sm') ?> Approve</button></form>
+                        <?php if ($r['kind'] === 'correction'): ?>
+                            <button class="btn btn-xs btn-success" type="button" data-open-dialog="fix-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/approve')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>"><?= icon('check', 'icon icon-sm') ?> Approve…</button>
+                        <?php else: ?>
+                            <form class="inline-form" method="post" action="<?= e(url('/leave-requests/' . $r['id'] . '/approve')) ?>"><?= csrf_field() ?><button class="btn btn-xs btn-success" type="submit"><?= icon('check', 'icon icon-sm') ?> Approve</button></form>
+                        <?php endif; ?>
                         <?php if ($r['kind'] === 'leave'): ?><button class="btn btn-xs" type="button" title="Paid, and does not use the 2-day monthly balance" data-open-dialog="exception-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/approve')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>" data-fill-exception-reason="">Approve as exception</button><?php endif; ?>
                         <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/leave-requests/' . $r['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($r['full_name']) ?>">Reject</button>
                     <?php endif; ?>
@@ -58,6 +62,24 @@
                 <datalist id="exception-reasons-req"><option value="Bad weather"><option value="Personal matter"><option value="Family emergency"><option value="Extra leave approved by management"><option value="Medical — beyond monthly balance"></datalist></div>
         </div>
         <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-success" type="submit">Approve as exception</button></div>
+    </form>
+</dialog>
+<dialog class="modal" id="fix-dialog">
+    <form method="post" action="">
+        <?= csrf_field() ?>
+        <div class="modal-head"><h2>Approve fix — <span data-text="employee_name"></span></h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
+        <div class="modal-body">
+            <p class="small muted" style="margin-top:0">The corrected sign-in / sign-out times are saved. Choose what the day should count as — your choice is applied as-is, so an accepted fix is never pushed back to Half Day Absent.</p>
+            <div class="field"><label for="correction_status">Mark the day as</label>
+                <select id="correction_status" name="correction_status">
+                    <option value="present" selected>Present (full day)</option>
+                    <option value="half_day_leave">Half Day Leave (paid half from balance)</option>
+                    <option value="half_day_absent">Half Day Absent (deduct half)</option>
+                    <option value="auto">Decide from the times (late = half day, left early = half day)</option>
+                </select></div>
+            <div class="field"><label for="fix_note">Note to the employee (optional)</label><textarea id="fix_note" name="note" maxlength="500" rows="2"></textarea></div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-success" type="submit">Approve fix</button></div>
     </form>
 </dialog>
 <dialog class="modal" id="reject-dialog">

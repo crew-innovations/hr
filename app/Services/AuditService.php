@@ -16,6 +16,30 @@ class AuditService
 {
     private const SENSITIVE = ['password', 'password_hash', 'smtp_password', 'api_key', 'api_key_encrypted', 'token', 'validator_hash'];
 
+    /** While true, entries are attributed to "System", never to whoever's web request happened to run them. */
+    private bool $systemActor = false;
+
+    /**
+     * Runs $fn with every audit entry attributed to the system, not the logged-in user. Used by the
+     * scheduler: its tasks run opportunistically inside a random employee's web request, and their
+     * attendance changes (marking absentees, no-sign-out penalties, …) must not look like that
+     * employee marked everyone absent.
+     *
+     * @template T
+     * @param callable():T $fn
+     * @return T
+     */
+    public function asSystem(callable $fn): mixed
+    {
+        $previous = $this->systemActor;
+        $this->systemActor = true;
+        try {
+            return $fn();
+        } finally {
+            $this->systemActor = $previous;
+        }
+    }
+
     /**
      * @param array<string,mixed>|null $old
      * @param array<string,mixed>|null $new
@@ -32,9 +56,23 @@ class AuditService
             if ($old !== null && $new !== null) {
                 [$old, $new] = $this->diff($old, $new);
             }
+            // Who to credit: the system during scheduler work; otherwise the explicit actor the caller
+            // passed (resolving THEIR name, not the session user's); otherwise the logged-in user.
+            if ($this->systemActor) {
+                $actorId = null;
+                $actorName = 'system';
+            } elseif ($userId !== null) {
+                $actorId = $userId;
+                $actorName = ($user && (int) $user['id'] === $userId)
+                    ? $user['name']
+                    : (App::db()->fetchValue('SELECT name FROM users WHERE id = :id', ['id' => $userId]) ?: ('user #' . $userId));
+            } else {
+                $actorId = $user['id'] ?? null;
+                $actorName = $user['name'] ?? (PHP_SAPI === 'cli' ? 'system' : null);
+            }
             App::db()->insert('audit_logs', [
-                'user_id' => $userId ?? ($user['id'] ?? null),
-                'user_name' => $user['name'] ?? (PHP_SAPI === 'cli' ? 'system' : null),
+                'user_id' => $actorId,
+                'user_name' => $actorName,
                 'action' => $action,
                 'entity_type' => $entityType,
                 'entity_id' => $entityId === null ? null : (string) $entityId,

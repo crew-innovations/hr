@@ -405,16 +405,24 @@ final class SelfServiceTest extends DatabaseTestCase
         $this->assertSame(['present', '09:00:00', '17:10:00'], [$rec['status'], $rec['check_in'], $rec['check_out']]);
         $this->assertNull($rec['missing_signout_at']);
 
-        // the corrected times follow the normal rules: a late sign-in is late, leaving early is early
+        // HR chooses the result when approving a fix; the default is Present, applied as-is
         $b = $this->enrolledEmployee('Phone Broken');
         $req = $requests->createCorrection($b, ['date' => $d, 'check_in' => '09:40', 'check_out' => '17:05', 'reason' => 'Phone was broken'], null, null, null, $now);
-        $requests->approve($req, $admin);
-        $this->assertSame('half_day_absent', $this->record($b, $d)['status']);
+        $requests->approve($req, $admin); // default → Present
+        $this->assertSame('present', $this->record($b, $d)['status'], 'an approved fix defaults to Present, never pushed back to half day');
+
+        // HR can instead let the corrected times decide (late / leaving early = half day)
         $c = $this->enrolledEmployee('Left At Four');
         $req = $requests->createCorrection($c, ['date' => $d, 'check_in' => '09:00', 'check_out' => '16:00', 'reason' => 'Phone was broken'], null, null, null, $now);
-        $requests->approve($req, $admin);
+        $requests->approve($req, $admin, null, null, 'auto');
         $this->assertSame('half_day_absent', $this->record($c, $d)['status']);
         $this->assertStringContainsString('Left early at 04:00 PM', $this->record($c, $d)['remarks']);
+
+        // or mark it a Half Day Leave
+        $e3 = $this->enrolledEmployee('Half Day Leave Fix');
+        $req = $requests->createCorrection($e3, ['date' => $d, 'check_in' => '09:00', 'check_out' => '13:00', 'reason' => 'Appointment'], null, null, null, $now);
+        $requests->approve($req, $admin, null, null, 'half_day_leave');
+        $this->assertSame('half_day_leave', $this->record($e3, $d)['status']);
 
         // rejected: unchanged
         $e2 = $this->enrolledEmployee('Rejected Fix');
