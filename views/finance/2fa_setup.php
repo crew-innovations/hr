@@ -4,16 +4,21 @@
     <p>The Invoicing &amp; Finance module holds money and client data, so it needs <b>Google Authenticator</b> (or any TOTP app) in addition to your password.</p>
     <ol class="small" style="line-height:1.8">
         <li>Install <b>Google Authenticator</b> (or Authy / Microsoft Authenticator) on your phone.</li>
-        <li>In the app choose <b>Add</b> → <b>Enter a setup key</b>.</li>
-        <li>Account: <b><?= e($issuer) ?></b>. Key: paste the code below. Type: <b>Time based</b>.</li>
-        <li>Enter the 6-digit code it shows, below, to switch 2FA on.</li>
+        <li>Open it, tap <b>+ Add</b> → <b>Scan a QR code</b>, and scan the code below.</li>
+        <li>Then enter the 6-digit code it shows, at the bottom, to switch 2FA on.</li>
     </ol>
-    <div class="field"><label>Your setup key</label>
-        <div class="mono" style="font-size:18px;letter-spacing:2px;background:var(--surface-2,#f1f5f9);padding:10px 12px;border-radius:8px;user-select:all"><?= e($secret_grouped) ?></div>
+    <div style="text-align:center;margin:14px 0">
+        <div id="qrcode" style="display:inline-block;padding:12px;background:#fff;border:1px solid #e5e7eb;border-radius:10px"></div>
+        <div class="small muted" style="margin-top:8px">Can't scan? In the app choose <b>Enter a setup key</b> and type this key (Time based):</div>
+        <div class="mono" style="font-size:16px;letter-spacing:2px;background:var(--surface-2,#f1f5f9);padding:9px 12px;border-radius:8px;user-select:all;display:inline-block;margin-top:6px"><?= e($secret_grouped) ?></div>
     </div>
-    <details class="small" style="margin:6px 0 14px"><summary>Or paste this setup link into your app</summary>
-        <div class="mono" style="word-break:break-all;background:var(--surface-2,#f1f5f9);padding:8px;border-radius:8px;user-select:all;margin-top:6px"><?= e($uri) ?></div>
-    </details>
+    <script src="<?= e(url('/assets/vendor/qrcode.min.js')) ?>"></script>
+    <script>
+        (function () {
+            try { new QRCode(document.getElementById('qrcode'), { text: <?= json_encode($uri) ?>, width: 190, height: 190, correctLevel: QRCode.CorrectLevel.M }); }
+            catch (e) { document.getElementById('qrcode').innerHTML = '<div class="small muted">QR could not load — use the setup key below.</div>'; }
+        })();
+    </script>
     <form method="post" action="<?= e(url('/finance/2fa/setup')) ?>"><?= csrf_field() ?>
         <div class="field"><label for="code">6-digit code from the app</label>
             <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="6" required style="letter-spacing:6px;font-size:20px;max-width:180px" autofocus></div>
