@@ -67,6 +67,24 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertSame('275.00', $row['amount_paid']);
     }
 
+    public function testInvoiceBillToAndBankDetailsAreEditablePerInvoice(): void
+    {
+        $c = $this->client('Acme', 'USD');
+        $inv = App::get(InvoiceService::class)->save([
+            'client_id' => $c, 'currency' => 'USD', 'issue_date' => '2026-11-01',
+            'bill_to' => "Custom Client Name\n123 Some Street, Dubai",
+            'bank_details' => "Account No: 999\nIBAN: XX00",
+        ], [['description' => 'Work', 'quantity' => 1, 'unit_price' => 100]], null, 1);
+        $found = App::get(InvoiceService::class)->find((int) $inv['id']);
+        $this->assertStringContainsString('Custom Client Name', (string) $found['bill_to']);
+        $this->assertStringContainsString('IBAN: XX00', (string) $found['bank_details']);
+        // the PDF shows the overrides, not the client name
+        $html = \App\Core\View::render('finance/invoice_pdf', ['invoice' => $found, 'company' => 'X', 'logo' => null,
+            'bank' => (string) $found['bank_details'], 'base' => 'USD'], null);
+        $this->assertStringContainsString('Custom Client Name', $html);
+        $this->assertStringContainsString('Account No: 999', $html);
+    }
+
     public function testPaymentCurrencyMustMatchInvoice(): void
     {
         $c = $this->client('Euro Co', 'EUR');
@@ -125,6 +143,20 @@ final class FinanceModuleTest extends DatabaseTestCase
         }
         $this->assertStringContainsString('Old Pending', $html);
         $this->assertStringContainsString('Balance Due', $html);
+    }
+
+    public function testInvoiceListRestrictedToAssignedClients(): void
+    {
+        $a = $this->client('Client A', 'USD');
+        $b = $this->client('Client B', 'USD');
+        $svc = App::get(InvoiceService::class);
+        $svc->save(['client_id' => $a, 'currency' => 'USD', 'issue_date' => '2026-11-01'], [['description' => 'x', 'quantity' => 1, 'unit_price' => 10]], null, 1);
+        $svc->save(['client_id' => $b, 'currency' => 'USD', 'issue_date' => '2026-11-01'], [['description' => 'y', 'quantity' => 1, 'unit_price' => 10]], null, 1);
+
+        $this->assertCount(2, $svc->list([]), 'full access sees all');
+        $this->assertCount(1, $svc->list(['client_ids' => [$a]]), 'restricted to client A');
+        $this->assertSame((int) $a, (int) $svc->list(['client_ids' => [$a]])[0]['client_id']);
+        $this->assertCount(0, $svc->list(['client_ids' => []]), 'no assigned clients -> sees nothing');
     }
 
     public function testTotpVerifiesRfc6238Vector(): void

@@ -59,6 +59,8 @@ class InvoiceService
             $row = [
                 'client_id' => $clientId, 'currency' => $currency, 'issue_date' => $issue, 'due_date' => $due,
                 'payment_terms' => trim((string) ($data['payment_terms'] ?? '')) ?: null,
+                'bill_to' => trim((string) ($data['bill_to'] ?? '')) !== '' ? mb_substr(trim((string) $data['bill_to']), 0, 500) : null,
+                'bank_details' => trim((string) ($data['bank_details'] ?? '')) ?: null,
                 'subtotal' => number_format($subtotal, 2, '.', ''), 'tax_percent' => number_format($taxPercent, 3, '.', ''),
                 'tax_amount' => number_format($taxAmount, 2, '.', ''), 'total' => number_format($total, 2, '.', ''),
                 'notes' => trim((string) ($data['notes'] ?? '')) ?: null,
@@ -189,6 +191,14 @@ class InvoiceService
         if (!empty($filters['client_id'])) {
             $where[] = 'i.client_id = :c';
             $params['c'] = (int) $filters['client_id'];
+        }
+        if (isset($filters['client_ids']) && is_array($filters['client_ids'])) {
+            if ($filters['client_ids'] === []) {
+                return []; // restricted user with no assigned clients
+            }
+            [$in, $inParams] = \App\Core\Database::in(array_map('intval', $filters['client_ids']), 'ac');
+            $where[] = 'i.client_id IN ' . $in;
+            $params += $inParams;
         }
         return App::db()->fetchAll(
             'SELECT i.*, c.name AS client_name FROM invoices i JOIN clients c ON c.id = i.client_id WHERE ' . implode(' AND ', $where) . ' ORDER BY i.issue_date DESC, i.id DESC LIMIT 300',

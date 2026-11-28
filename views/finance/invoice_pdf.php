@@ -60,7 +60,14 @@ $balance = (float) $i['total'] - (float) $i['amount_paid'];
   <div class="col-l">
     <?php if ($logo): ?><img class="logo" src="<?= e($logo) ?>" alt=""><?php endif; ?>
     <div class="company"><?= e((string) $company) ?>.</div>
-    <div class="billto"><div class="label">Bill To:</div><div class="name"><?= e($i['client_name']) ?></div></div>
+    <div class="billto"><div class="label">Bill To:</div>
+      <?php if (trim((string) ($i['bill_to'] ?? '')) !== ''): ?>
+        <div class="name"><?= nl2br(e(trim((string) $i['bill_to']))) ?></div>
+      <?php else: ?>
+        <div class="name"><?= e($i['client_name']) ?></div>
+        <?php if (!empty($i['client_address'])): ?><div class="label" style="font-weight:normal;margin-top:2px"><?= nl2br(e((string) $i['client_address'])) ?></div><?php endif; ?>
+      <?php endif; ?>
+    </div>
   </div>
   <div class="col-r">
     <h1 class="invoice">INVOICE</h1>

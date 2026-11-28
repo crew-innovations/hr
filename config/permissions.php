@@ -47,8 +47,9 @@ return [
         'allowances.manage' => 'Manage allowances & approve receipt claims',
     ],
     'Finance' => [
-        'finance.view' => 'View invoices, clients, payments & the money dashboard',
-        'finance.manage' => 'Create & edit invoices, clients and payments',
+        'finance.view' => 'Full finance access: dashboard (turnover), payments, all clients & invoices',
+        'finance.manage' => 'Create & edit invoices, clients and payments (needs full finance access)',
+        'finance.invoices' => 'Accounts person: make invoices ONLY for assigned clients (no dashboard/turnover/payments)',
     ],
     'Salary Advances' => [
         'advances.view' => 'View salary advances',

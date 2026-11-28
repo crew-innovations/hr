@@ -115,11 +115,46 @@ final class FinanceController extends Controller
         return $this->redirect('/finance', 'Verified.');
     }
 
+    // ---------------------------------------------------------------- access level
+    /** Full finance access (dashboard/turnover/payments/all clients), vs. an invoice-only accounts person. */
+    private function canFull(): bool
+    {
+        return App::auth()->can('finance.view');
+    }
+
+    /** Client ids this user may work with: null = all (full access); otherwise the assigned list. */
+    private function allowedClientIds(): ?array
+    {
+        if ($this->canFull()) {
+            return null;
+        }
+        return array_map('intval', $this->db()->fetchColumn('SELECT client_id FROM finance_user_clients WHERE user_id = :u', ['u' => $this->userId()]));
+    }
+
+    private function assertClientAllowed(int $clientId): void
+    {
+        $allowed = $this->allowedClientIds();
+        if ($allowed !== null && !in_array($clientId, $allowed, true)) {
+            throw new HttpException(403, 'You can only work with the clients assigned to you.');
+        }
+    }
+
+    private function requireInvoiceAccess(): void
+    {
+        if (!App::auth()->can('finance.manage') && !App::auth()->can('finance.invoices')) {
+            throw new HttpException(403, 'You do not have invoicing access.');
+        }
+    }
+
     // ---------------------------------------------------------------- dashboard
     public function dashboard(Request $request): Response
     {
         if ($r = $this->guard()) {
             return $r;
+        }
+        // an invoice-only accounts person never sees turnover — send them to their invoices
+        if (!$this->canFull()) {
+            return $this->redirect('/finance/invoices');
         }
         $period = $this->period($request);
         $finance = App::get(FinanceService::class);
@@ -194,6 +229,58 @@ final class FinanceController extends Controller
         return $this->redirect('/finance/clients', 'Client removed.');
     }
 
+    // ---------------------------------------------------------------- accounts-person access
+    public function access(Request $request): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        // users who have the invoice-only permission through their role (and are not full-access / super admin)
+        $staff = $this->db()->fetchAll(
+            "SELECT DISTINCT u.id, u.name, u.email, e.full_name AS employee_name
+             FROM users u JOIN roles r ON r.id = u.role_id
+             JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id
+             LEFT JOIN employees e ON e.id = u.employee_id
+             WHERE u.status = 'active' AND u.deleted_at IS NULL AND r.slug <> 'super_admin'
+               AND p.slug = 'finance.invoices'
+               AND NOT EXISTS (SELECT 1 FROM role_permissions rp2 JOIN permissions p2 ON p2.id = rp2.permission_id WHERE rp2.role_id = r.id AND p2.slug = 'finance.view')
+             ORDER BY u.name"
+        );
+        $assigned = [];
+        foreach ($this->db()->fetchAll('SELECT user_id, client_id FROM finance_user_clients') as $row) {
+            $assigned[(int) $row['user_id']][] = (int) $row['client_id'];
+        }
+        return $this->view('finance/access', [
+            'title' => 'Invoice staff access',
+            'staff' => $staff,
+            'assigned' => $assigned,
+            'clients' => $this->db()->fetchAll('SELECT id, name FROM clients WHERE deleted_at IS NULL ORDER BY name'),
+        ]);
+    }
+
+    public function saveAccess(Request $request): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        $userId = (int) $request->input('user_id');
+        if ($userId <= 0 || !$this->db()->fetchValue('SELECT id FROM users WHERE id = :id', ['id' => $userId])) {
+            throw new HttpException(404);
+        }
+        $clientIds = array_values(array_unique(array_map('intval', (array) $request->input('client_ids', []))));
+        $this->db()->transaction(function ($db) use ($userId, $clientIds) {
+            $db->query('DELETE FROM finance_user_clients WHERE user_id = :u', ['u' => $userId]);
+            foreach ($clientIds as $cid) {
+                if ($db->fetchValue('SELECT id FROM clients WHERE id = :c AND deleted_at IS NULL', ['c' => $cid])) {
+                    $db->insert('finance_user_clients', ['user_id' => $userId, 'client_id' => $cid]);
+                }
+            }
+        });
+        App::audit()->log('finance.access_updated', 'user', $userId, 'Invoice client access updated (' . count($clientIds) . ' client(s))', null, ['clients' => $clientIds], $this->userId());
+        return $this->redirect('/finance/access', 'Client access updated.');
+    }
+
     // ---------------------------------------------------------------- invoices
     public function invoices(Request $request): Response
     {
@@ -201,10 +288,15 @@ final class FinanceController extends Controller
             return $r;
         }
         $status = (string) $request->query('status', 'all');
+        $filters = ['status' => $status];
+        if (($allowed = $this->allowedClientIds()) !== null) {
+            $filters['client_ids'] = $allowed;
+        }
         return $this->view('finance/invoices', [
             'title' => 'Invoices',
             'status' => $status,
-            'invoices' => App::get(InvoiceService::class)->list(['status' => $status]),
+            'invoices' => App::get(InvoiceService::class)->list($filters),
+            'full' => $this->canFull(),
         ]);
     }
 
@@ -213,17 +305,32 @@ final class FinanceController extends Controller
         if ($r = $this->guard()) {
             return $r;
         }
-        $this->requireManage();
+        $this->requireInvoiceAccess();
         $invoice = $id !== null ? App::get(InvoiceService::class)->find($this->intParam($id)) : null;
         if ($id !== null && $invoice === null) {
             throw new HttpException(404);
         }
+        if ($invoice !== null) {
+            $this->assertClientAllowed((int) $invoice['client_id']);
+        }
+        $allowed = $this->allowedClientIds();
+        $clientSql = 'SELECT id, name, currency, address FROM clients WHERE deleted_at IS NULL';
+        $clientParams = [];
+        if ($allowed !== null) {
+            if ($allowed === []) {
+                $clientSql .= ' AND 1=0';
+            } else {
+                [$in, $clientParams] = \App\Core\Database::in($allowed, 'ac');
+                $clientSql .= ' AND id IN ' . $in;
+            }
+        }
         return $this->view('finance/invoice_form', [
             'title' => $invoice ? 'Edit invoice' : 'New invoice',
             'invoice' => $invoice,
-            'clients' => $this->db()->fetchAll('SELECT id, name, currency FROM clients WHERE deleted_at IS NULL ORDER BY name'),
+            'clients' => $this->db()->fetchAll($clientSql . ' ORDER BY name', $clientParams),
             'currencies' => App::get(CurrencyService::class)->common(),
             'nextNumber' => $invoice['invoice_number'] ?? App::get(InvoiceService::class)->nextNumber(),
+            'defaultBank' => (string) App::settings()->get('invoice_bank_details', ''),
         ]);
     }
 
@@ -232,7 +339,8 @@ final class FinanceController extends Controller
         if ($r = $this->guard()) {
             return $r;
         }
-        $this->requireManage();
+        $this->requireInvoiceAccess();
+        $this->assertClientAllowed((int) $request->input('client_id'));
         $descriptions = (array) $request->input('item_description', []);
         $quantities = (array) $request->input('item_quantity', []);
         $prices = (array) $request->input('item_unit_price', []);
@@ -251,8 +359,9 @@ final class FinanceController extends Controller
             return $r;
         }
         $invoice = App::get(InvoiceService::class)->find($this->intParam($id)) ?? throw new HttpException(404);
+        $this->assertClientAllowed((int) $invoice['client_id']);
         return $this->view('finance/invoice_view', ['title' => 'Invoice ' . $invoice['invoice_number'], 'invoice' => $invoice,
-            'base' => App::get(CurrencyService::class)->base()]);
+            'base' => App::get(CurrencyService::class)->base(), 'full' => $this->canFull()]);
     }
 
     public function invoicePdf(Request $request, string $id): Response
@@ -261,11 +370,12 @@ final class FinanceController extends Controller
             return $r;
         }
         $invoice = App::get(InvoiceService::class)->find($this->intParam($id)) ?? throw new HttpException(404);
+        $this->assertClientAllowed((int) $invoice['client_id']);
         $html = \App\Core\View::render('finance/invoice_pdf', [
             'invoice' => $invoice,
             'company' => App::settings()->get('company_name', 'Crew'),
             'logo' => App::get(\App\Services\PayslipService::class)->logoDataUri(),
-            'bank' => (string) App::settings()->get('invoice_bank_details', ''),
+            'bank' => trim((string) ($invoice['bank_details'] ?? '')) !== '' ? (string) $invoice['bank_details'] : (string) App::settings()->get('invoice_bank_details', ''),
             'signature' => $this->imageDataUri((string) App::settings()->get('invoice_signature', ''))
                 ?? $this->fileDataUri(base_path('public/assets/img/invoice-stamp.png')),
             'base' => App::get(CurrencyService::class)->base(),
@@ -294,7 +404,8 @@ final class FinanceController extends Controller
         if ($r = $this->guard()) {
             return $r;
         }
-        $this->requireManage();
+        $this->requireInvoiceAccess();
+        $this->assertClientAllowed((int) ($this->db()->fetchValue('SELECT client_id FROM invoices WHERE id = :id', ['id' => $this->intParam($id)]) ?: 0));
         App::get(InvoiceService::class)->markSent($this->intParam($id), $this->userId());
         return $this->redirect('/finance/invoices/' . $this->intParam($id), 'Invoice marked as sent.');
     }
@@ -304,7 +415,8 @@ final class FinanceController extends Controller
         if ($r = $this->guard()) {
             return $r;
         }
-        $this->requireManage();
+        $this->requireInvoiceAccess();
+        $this->assertClientAllowed((int) ($this->db()->fetchValue('SELECT client_id FROM invoices WHERE id = :id', ['id' => $this->intParam($id)]) ?: 0));
         App::get(InvoiceService::class)->void($this->intParam($id), $this->userId());
         return $this->redirect('/finance/invoices/' . $this->intParam($id), 'Invoice voided.');
     }

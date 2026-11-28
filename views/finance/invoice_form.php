@@ -11,7 +11,8 @@ $val = static fn (string $k, $d = '') => e((string) ($inv[$k] ?? $d));
     <div class="form-grid-3">
         <div class="field"><label for="invoice_number">Invoice number</label><input id="invoice_number" name="invoice_number" value="<?= e($nextNumber) ?>" maxlength="40"></div>
         <div class="field"><label for="client_id">Client *</label>
-            <select id="client_id" name="client_id" required data-currencies='<?= e(json_encode(array_column($clients, 'currency', 'id'))) ?>'>
+            <?php $clientInfo = []; foreach ($clients as $cc) { $clientInfo[(int) $cc['id']] = ['name' => $cc['name'], 'address' => $cc['address'] ?? '']; } ?>
+            <select id="client_id" name="client_id" required data-currencies='<?= e(json_encode(array_column($clients, 'currency', 'id'))) ?>' data-info='<?= e(json_encode($clientInfo, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>
                 <option value="">— choose —</option>
                 <?php foreach ($clients as $c): ?><option value="<?= (int) $c['id'] ?>"<?= (int) ($inv['client_id'] ?? 0) === (int) $c['id'] ? ' selected' : '' ?>><?= e($c['name']) ?></option><?php endforeach; ?>
             </select></div>
@@ -42,6 +43,15 @@ $val = static fn (string $k, $d = '') => e((string) ($inv[$k] ?? $d));
     <button type="button" class="btn btn-xs" id="add-row"><?= icon('plus', 'icon icon-sm') ?> Add line</button>
     <div style="text-align:right;margin:10px 0"><b>Subtotal: <span id="subtotal">0.00</span></b></div>
 
+    <h3 class="section">Bill To &amp; footer</h3>
+    <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+        <div class="field"><label for="bill_to">Bill To (name &amp; address on the invoice)</label>
+            <textarea id="bill_to" name="bill_to" rows="4" maxlength="500" placeholder="Leave empty to use the client's name/address"><?= $val('bill_to') ?></textarea>
+            <div class="help">Overrides what's printed under "Bill To". Blank = the selected client's name and address.</div></div>
+        <div class="field"><label for="bank_details">Bank / account details (invoice footer)</label>
+            <textarea id="bank_details" name="bank_details" rows="4" maxlength="2000"><?= e((string) ($inv['bank_details'] ?? $defaultBank)) ?></textarea>
+            <div class="help">Account No, IBAN, account holder, bank — one per line. Prefilled from Settings; edit per invoice if needed.</div></div>
+    </div>
     <div class="field"><label for="notes">Notes (shown on the invoice)</label><textarea id="notes" name="notes" rows="2" maxlength="1000"><?= $val('notes') ?></textarea></div>
     <div><button class="btn btn-primary" type="submit">Save invoice</button>
         <a class="btn" href="<?= e(url($invoice ? '/finance/invoices/' . $invoice['id'] : '/finance/invoices')) ?>">Cancel</a></div>
@@ -67,9 +77,13 @@ $val = static fn (string $k, $d = '') => e((string) ($inv[$k] ?? $d));
     document.addEventListener('input', function (e) { if (e.target.classList.contains('qty') || e.target.classList.contains('price')) recalc(); });
     // when the client changes, default the currency to the client's
     var sel = document.getElementById('client_id');
+    var info = {}; try { info = JSON.parse(sel.getAttribute('data-info') || '{}'); } catch (e) {}
     sel.addEventListener('change', function () {
         var map = JSON.parse(sel.getAttribute('data-currencies') || '{}'); var c = map[sel.value];
         if (c) document.getElementById('currency').value = c;
+        // prefill Bill To from the client (only when it's still empty, so manual edits are kept)
+        var bt = document.getElementById('bill_to'), ci = info[sel.value];
+        if (bt && ci && bt.value.trim() === '') bt.value = (ci.name || '') + (ci.address ? '\n' + ci.address : '');
     });
     recalc();
 })();

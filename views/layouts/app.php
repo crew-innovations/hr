@@ -54,11 +54,17 @@ $nav = [
     ['url' => '/biometric', 'icon' => 'fingerprint', 'label' => 'Biometric', 'can' => 'biometric.manage'],
 ];
 if (App\Core\App::settings()->bool('invoicing_enabled')) {
-    $nav[] = ['section' => 'Finance'];
-    $nav[] = ['url' => '/finance', 'icon' => 'wallet', 'label' => 'Finance', 'can' => 'finance.view', 'exact' => true];
-    $nav[] = ['url' => '/finance/invoices', 'icon' => 'file', 'label' => 'Invoices', 'can' => 'finance.view'];
-    $nav[] = ['url' => '/finance/clients', 'icon' => 'users', 'label' => 'Clients', 'can' => 'finance.view'];
-    $nav[] = ['url' => '/finance/payments', 'icon' => 'coins', 'label' => 'Payments', 'can' => 'finance.view'];
+    if (can('finance.view')) {
+        $nav[] = ['section' => 'Finance'];
+        $nav[] = ['url' => '/finance', 'icon' => 'wallet', 'label' => 'Finance', 'can' => 'finance.view', 'exact' => true];
+        $nav[] = ['url' => '/finance/invoices', 'icon' => 'file', 'label' => 'Invoices', 'can' => 'finance.view'];
+        $nav[] = ['url' => '/finance/clients', 'icon' => 'users', 'label' => 'Clients', 'can' => 'finance.view'];
+        $nav[] = ['url' => '/finance/payments', 'icon' => 'coins', 'label' => 'Payments', 'can' => 'finance.view'];
+    } elseif (can('finance.invoices')) {
+        // accounts person: invoices only, no dashboard/turnover/payments
+        $nav[] = ['section' => 'Finance'];
+        $nav[] = ['url' => '/finance/invoices', 'icon' => 'file', 'label' => 'Invoices', 'can' => 'finance.invoices'];
+    }
 }
 if ($portal) {
     $nav = array_merge($staff ? [['section' => 'My Space']] : [['section' => null]], [

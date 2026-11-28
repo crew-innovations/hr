@@ -8,7 +8,7 @@ $balance = (float) $i['total'] - (float) $i['amount_paid'];
     <h1>Invoice <?= e($i['invoice_number']) ?> <?= status_badge($i['status'] === 'paid' ? 'paid' : ($i['status'] === 'void' ? 'cancelled' : ($i['status'] === 'partial' ? 'processing' : ($i['status'] === 'sent' ? 'sent' : 'pending'))), ucfirst($i['status'])) ?></h1>
     <div>
         <a class="btn" href="<?= e(url('/finance/invoices/' . $i['id'] . '/pdf')) ?>" target="_blank"><?= icon('file', 'icon icon-sm') ?> PDF</a>
-        <?php if (can('finance.manage') && !in_array($i['status'], ['paid', 'void'], true)): ?>
+        <?php if ((can('finance.manage') || can('finance.invoices')) && !in_array($i['status'], ['paid', 'void'], true)): ?>
             <a class="btn" href="<?= e(url('/finance/invoices/' . $i['id'] . '/edit')) ?>">Edit</a>
             <?php if ($i['status'] === 'draft'): ?><form class="inline-form" method="post" action="<?= e(url('/finance/invoices/' . $i['id'] . '/sent')) ?>"><?= csrf_field() ?><button class="btn">Mark sent</button></form><?php endif; ?>
             <form class="inline-form" method="post" action="<?= e(url('/finance/invoices/' . $i['id'] . '/void')) ?>" data-confirm="Void this invoice?"><?= csrf_field() ?><button class="btn btn-danger">Void</button></form>

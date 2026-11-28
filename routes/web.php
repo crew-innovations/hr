@@ -119,22 +119,24 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/leave-requests/{id}/proof', [C\LeaveRequestController::class, 'proof'], ['can:leave_requests.manage']);
 
         // Invoicing & finance (module gated by the invoicing_enabled setting + per-user 2FA, in the controller)
-        $r->get('/finance/2fa/setup', [C\FinanceController::class, 'twoFactorSetup'], ['can:finance.view']);
-        $r->post('/finance/2fa/setup', [C\FinanceController::class, 'twoFactorEnable'], ['can:finance.view']);
-        $r->get('/finance/2fa', [C\FinanceController::class, 'twoFactorChallenge'], ['can:finance.view']);
-        $r->post('/finance/2fa', [C\FinanceController::class, 'twoFactorVerify'], ['can:finance.view', 'throttle:10,1']);
-        $r->get('/finance', [C\FinanceController::class, 'dashboard'], ['can:finance.view']);
+        $r->get('/finance/2fa/setup', [C\FinanceController::class, 'twoFactorSetup'], ['can:finance.view|finance.invoices']);
+        $r->post('/finance/2fa/setup', [C\FinanceController::class, 'twoFactorEnable'], ['can:finance.view|finance.invoices']);
+        $r->get('/finance/2fa', [C\FinanceController::class, 'twoFactorChallenge'], ['can:finance.view|finance.invoices']);
+        $r->post('/finance/2fa', [C\FinanceController::class, 'twoFactorVerify'], ['can:finance.view|finance.invoices', 'throttle:10,1']);
+        $r->get('/finance', [C\FinanceController::class, 'dashboard'], ['can:finance.view|finance.invoices']);
         $r->get('/finance/clients', [C\FinanceController::class, 'clients'], ['can:finance.view']);
         $r->post('/finance/clients', [C\FinanceController::class, 'saveClient'], ['can:finance.manage']);
         $r->post('/finance/clients/{id}/delete', [C\FinanceController::class, 'deleteClient'], ['can:finance.manage']);
-        $r->get('/finance/invoices', [C\FinanceController::class, 'invoices'], ['can:finance.view']);
-        $r->get('/finance/invoices/new', [C\FinanceController::class, 'invoiceForm'], ['can:finance.manage']);
-        $r->post('/finance/invoices', [C\FinanceController::class, 'saveInvoice'], ['can:finance.manage']);
-        $r->get('/finance/invoices/{id}', [C\FinanceController::class, 'viewInvoice'], ['can:finance.view']);
-        $r->get('/finance/invoices/{id}/edit', [C\FinanceController::class, 'invoiceForm'], ['can:finance.manage']);
-        $r->get('/finance/invoices/{id}/pdf', [C\FinanceController::class, 'invoicePdf'], ['can:finance.view']);
-        $r->post('/finance/invoices/{id}/sent', [C\FinanceController::class, 'markSent'], ['can:finance.manage']);
-        $r->post('/finance/invoices/{id}/void', [C\FinanceController::class, 'voidInvoice'], ['can:finance.manage']);
+        $r->get('/finance/access', [C\FinanceController::class, 'access'], ['can:finance.view']);
+        $r->post('/finance/access', [C\FinanceController::class, 'saveAccess'], ['can:finance.manage']);
+        $r->get('/finance/invoices', [C\FinanceController::class, 'invoices'], ['can:finance.view|finance.invoices']);
+        $r->get('/finance/invoices/new', [C\FinanceController::class, 'invoiceForm'], ['can:finance.view|finance.invoices']);
+        $r->post('/finance/invoices', [C\FinanceController::class, 'saveInvoice'], ['can:finance.view|finance.invoices']);
+        $r->get('/finance/invoices/{id}', [C\FinanceController::class, 'viewInvoice'], ['can:finance.view|finance.invoices']);
+        $r->get('/finance/invoices/{id}/edit', [C\FinanceController::class, 'invoiceForm'], ['can:finance.view|finance.invoices']);
+        $r->get('/finance/invoices/{id}/pdf', [C\FinanceController::class, 'invoicePdf'], ['can:finance.view|finance.invoices']);
+        $r->post('/finance/invoices/{id}/sent', [C\FinanceController::class, 'markSent'], ['can:finance.view|finance.invoices']);
+        $r->post('/finance/invoices/{id}/void', [C\FinanceController::class, 'voidInvoice'], ['can:finance.view|finance.invoices']);
         $r->get('/finance/payments', [C\FinanceController::class, 'payments'], ['can:finance.view']);
         $r->post('/finance/payments', [C\FinanceController::class, 'savePayment'], ['can:finance.manage']);
         $r->post('/finance/payments/{id}/delete', [C\FinanceController::class, 'deletePayment'], ['can:finance.manage']);

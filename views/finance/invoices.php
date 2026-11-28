@@ -3,7 +3,10 @@ $money = static fn ($n) => number_format((float) $n, 2);
 $tabs = ['all' => 'All', 'draft' => 'Draft', 'sent' => 'Sent', 'partial' => 'Partial', 'paid' => 'Paid', 'void' => 'Void'];
 ?>
 <div class="page-head" style="display:flex;justify-content:space-between;align-items:center"><h1>Invoices</h1>
-    <?php if (can('finance.manage')): ?><a class="btn btn-primary" href="<?= e(url('/finance/invoices/new')) ?>"><?= icon('plus', 'icon icon-sm') ?> New invoice</a><?php endif; ?>
+    <div>
+        <?php if (($full ?? false) && can('finance.manage')): ?><a class="btn" href="<?= e(url('/finance/access')) ?>"><?= icon('users', 'icon icon-sm') ?> Staff access</a><?php endif; ?>
+        <?php if (can('finance.manage') || can('finance.invoices')): ?><a class="btn btn-primary" href="<?= e(url('/finance/invoices/new')) ?>"><?= icon('plus', 'icon icon-sm') ?> New invoice</a><?php endif; ?>
+    </div>
 </div>
 <div class="tabs" style="margin-bottom:12px">
     <?php foreach ($tabs as $k => $l): ?><a class="tab <?= $status === $k ? 'active' : '' ?>" href="<?= e(url('/finance/invoices?status=' . $k)) ?>"><?= e($l) ?></a><?php endforeach; ?>
