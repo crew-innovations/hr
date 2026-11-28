@@ -65,6 +65,7 @@ $balance = (float) $i['total'] - (float) $i['amount_paid'];
         <div class="name"><?= nl2br(e(trim((string) $i['bill_to']))) ?></div>
       <?php else: ?>
         <div class="name"><?= e($i['client_name']) ?></div>
+        <?php if (!empty($i['client_company']) && $i['client_company'] !== $i['client_name']): ?><div class="label" style="font-weight:normal;margin-top:1px"><?= e((string) $i['client_company']) ?></div><?php endif; ?>
         <?php if (!empty($i['client_address'])): ?><div class="label" style="font-weight:normal;margin-top:2px"><?= nl2br(e((string) $i['client_address'])) ?></div><?php endif; ?>
       <?php endif; ?>
     </div>

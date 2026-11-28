@@ -167,13 +167,14 @@ class InvoiceService
     public function find(int $id): ?array
     {
         $inv = App::db()->fetch(
-            'SELECT i.*, c.name AS client_name, c.email AS client_email, c.address AS client_address, c.country AS client_country, c.tax_number AS client_tax
+            'SELECT i.*, c.name AS client_name, c.company AS client_company, c.email AS client_email, c.address AS client_address, c.country AS client_country, c.tax_number AS client_tax
              FROM invoices i JOIN clients c ON c.id = i.client_id WHERE i.id = :id AND i.deleted_at IS NULL',
             ['id' => $id]
         );
         if ($inv === null) {
             return null;
         }
+        $inv = App::get(ClientService::class)->hydrate($inv);
         $inv['items'] = App::db()->fetchAll('SELECT * FROM invoice_items WHERE invoice_id = :id ORDER BY sort_order, id', ['id' => $id]);
         $inv['payments'] = App::db()->fetchAll("SELECT * FROM payments WHERE invoice_id = :id AND direction = 'in' ORDER BY paid_on, id", ['id' => $id]);
         return $inv;
@@ -200,9 +201,9 @@ class InvoiceService
             $where[] = 'i.client_id IN ' . $in;
             $params += $inParams;
         }
-        return App::db()->fetchAll(
+        return App::get(ClientService::class)->hydrateAll(App::db()->fetchAll(
             'SELECT i.*, c.name AS client_name FROM invoices i JOIN clients c ON c.id = i.client_id WHERE ' . implode(' AND ', $where) . ' ORDER BY i.issue_date DESC, i.id DESC LIMIT 300',
             $params
-        );
+        ));
     }
 }

@@ -120,11 +120,11 @@ class PaymentService
             $where[] = 'p.paid_on <= :t';
             $params['t'] = $filters['to'];
         }
-        return App::db()->fetchAll(
+        return App::get(ClientService::class)->hydrateAll(App::db()->fetchAll(
             'SELECT p.*, i.invoice_number, c.name AS client_name FROM payments p
              LEFT JOIN invoices i ON i.id = p.invoice_id LEFT JOIN clients c ON c.id = p.client_id
              WHERE ' . implode(' AND ', $where) . ' ORDER BY p.paid_on DESC, p.id DESC LIMIT 300',
             $params
-        );
+        ));
     }
 }

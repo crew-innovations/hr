@@ -159,6 +159,24 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertCount(0, $svc->list(['client_ids' => []]), 'no assigned clients -> sees nothing');
     }
 
+    public function testClientFieldsAreEncryptedAtRest(): void
+    {
+        $svc = App::get(\App\Services\ClientService::class);
+        $row = $svc->encryptRow(['name' => 'Secret Client', 'company' => 'Secret Co', 'email' => 'x@y.com']) + ['currency' => 'USD'];
+        $id = (int) $this->db->insert('clients', $row);
+        // raw DB value is ciphertext, not readable
+        $raw = $this->db->fetch('SELECT name, company, email FROM clients WHERE id = :id', ['id' => $id]);
+        $this->assertStringStartsWith('v1:', (string) $raw['name']);
+        $this->assertStringNotContainsString('Secret Client', (string) $raw['name']);
+        // reading through the service gives it back
+        $all = $svc->all();
+        $mine = array_values(array_filter($all, fn ($c) => (int) $c['id'] === $id))[0];
+        $this->assertSame('Secret Client', $mine['name']);
+        $this->assertSame('Secret Co', $mine['company']);
+        // a plaintext (legacy) value still passes through unharmed
+        $this->assertSame('Plain Co', $svc->dec('Plain Co'));
+    }
+
     public function testTotpVerifiesRfc6238Vector(): void
     {
         $totp = App::get(TotpService::class);

@@ -9,6 +9,7 @@ use App\Core\HttpException;
 use App\Core\Request;
 use App\Core\Response;
 use App\Core\Session;
+use App\Services\ClientService;
 use App\Services\CurrencyService;
 use App\Services\FinanceService;
 use App\Services\InvoiceService;
@@ -187,7 +188,7 @@ final class FinanceController extends Controller
         }
         return $this->view('finance/clients', [
             'title' => 'Clients',
-            'clients' => $this->db()->fetchAll('SELECT * FROM clients WHERE deleted_at IS NULL ORDER BY name'),
+            'clients' => App::get(ClientService::class)->all(),
             'currencies' => App::get(CurrencyService::class)->common(),
         ]);
     }
@@ -199,21 +200,24 @@ final class FinanceController extends Controller
         }
         $this->requireManage();
         $data = $this->validate($request, [
-            'name' => 'required|max:190', 'email' => 'nullable|email|max:190', 'phone' => 'nullable|max:40',
+            'name' => 'required|max:190', 'company' => 'nullable|max:190', 'email' => 'nullable|email|max:190', 'phone' => 'nullable|max:40',
             'address' => 'nullable|max:500', 'country' => 'nullable|max:80', 'currency' => 'nullable|max:3', 'tax_number' => 'nullable|max:60',
         ]);
-        $row = [
-            'name' => $data['name'], 'email' => $data['email'] ?: null, 'phone' => $data['phone'] ?: null,
-            'address' => $data['address'] ?: null, 'country' => $data['country'] ?: null,
-            'currency' => App::get(CurrencyService::class)->normalise((string) $data['currency']) ?: null, 'tax_number' => $data['tax_number'] ?: null,
+        // identifying fields are encrypted at rest; currency/country stay plain (used in logic, not sensitive)
+        $row = App::get(ClientService::class)->encryptRow([
+            'name' => $data['name'], 'company' => $data['company'] ?: null, 'email' => $data['email'] ?: null, 'phone' => $data['phone'] ?: null,
+            'address' => $data['address'] ?: null, 'tax_number' => $data['tax_number'] ?: null,
+        ]) + [
+            'country' => $data['country'] ?: null,
+            'currency' => App::get(CurrencyService::class)->normalise((string) $data['currency']) ?: null,
         ];
         $id = (int) $request->input('id');
         if ($id > 0) {
             $this->db()->update('clients', $row + ['updated_at' => date('Y-m-d H:i:s')], ['id' => $id]);
-            App::audit()->log('client.updated', 'client', $id, 'Client ' . $data['name'] . ' updated', null, $row, $this->userId());
+            App::audit()->log('client.updated', 'client', $id, 'Client #' . $id . ' updated', null, null, $this->userId());
         } else {
             $id = (int) $this->db()->insert('clients', $row + ['created_by' => $this->userId()]);
-            App::audit()->log('client.created', 'client', $id, 'Client ' . $data['name'] . ' added', null, $row, $this->userId());
+            App::audit()->log('client.created', 'client', $id, 'Client #' . $id . ' added', null, null, $this->userId());
         }
         return $this->redirect('/finance/clients', 'Client saved.');
     }
@@ -258,7 +262,7 @@ final class FinanceController extends Controller
             'title' => 'Invoice staff access',
             'staff' => $staff,
             'assigned' => $assigned,
-            'clients' => $this->db()->fetchAll('SELECT id, name FROM clients WHERE deleted_at IS NULL ORDER BY name'),
+            'clients' => App::get(ClientService::class)->all(),
         ]);
     }
 
@@ -317,21 +321,10 @@ final class FinanceController extends Controller
         if ($invoice !== null) {
             $this->assertClientAllowed((int) $invoice['client_id']);
         }
-        $allowed = $this->allowedClientIds();
-        $clientSql = 'SELECT id, name, currency, address FROM clients WHERE deleted_at IS NULL';
-        $clientParams = [];
-        if ($allowed !== null) {
-            if ($allowed === []) {
-                $clientSql .= ' AND 1=0';
-            } else {
-                [$in, $clientParams] = \App\Core\Database::in($allowed, 'ac');
-                $clientSql .= ' AND id IN ' . $in;
-            }
-        }
         return $this->view('finance/invoice_form', [
             'title' => $invoice ? 'Edit invoice' : 'New invoice',
             'invoice' => $invoice,
-            'clients' => $this->db()->fetchAll($clientSql . ' ORDER BY name', $clientParams),
+            'clients' => App::get(ClientService::class)->all($this->allowedClientIds()),
             'currencies' => App::get(CurrencyService::class)->common(),
             'nextNumber' => $invoice['invoice_number'] ?? App::get(InvoiceService::class)->nextNumber(),
             'defaultBank' => (string) App::settings()->get('invoice_bank_details', ''),
@@ -436,7 +429,7 @@ final class FinanceController extends Controller
             'title' => 'Payments',
             'direction' => $direction,
             'payments' => App::get(PaymentService::class)->list(['direction' => $direction]),
-            'clients' => $this->db()->fetchAll('SELECT id, name FROM clients WHERE deleted_at IS NULL ORDER BY name'),
+            'clients' => App::get(ClientService::class)->all(),
             'openInvoices' => App::get(InvoiceService::class)->list(['status' => 'sent']),
             'currencies' => App::get(CurrencyService::class)->common(),
             'categories' => PaymentService::OUT_CATEGORIES,

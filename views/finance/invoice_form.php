@@ -11,7 +11,7 @@ $val = static fn (string $k, $d = '') => e((string) ($inv[$k] ?? $d));
     <div class="form-grid-3">
         <div class="field"><label for="invoice_number">Invoice number</label><input id="invoice_number" name="invoice_number" value="<?= e($nextNumber) ?>" maxlength="40"></div>
         <div class="field"><label for="client_id">Client *</label>
-            <?php $clientInfo = []; foreach ($clients as $cc) { $clientInfo[(int) $cc['id']] = ['name' => $cc['name'], 'address' => $cc['address'] ?? '']; } ?>
+            <?php $clientInfo = []; foreach ($clients as $cc) { $clientInfo[(int) $cc['id']] = ['name' => $cc['name'], 'company' => $cc['company'] ?? '', 'address' => $cc['address'] ?? '']; } ?>
             <select id="client_id" name="client_id" required data-currencies='<?= e(json_encode(array_column($clients, 'currency', 'id'))) ?>' data-info='<?= e(json_encode($clientInfo, JSON_HEX_APOS | JSON_HEX_QUOT)) ?>'>
                 <option value="">— choose —</option>
                 <?php foreach ($clients as $c): ?><option value="<?= (int) $c['id'] ?>"<?= (int) ($inv['client_id'] ?? 0) === (int) $c['id'] ? ' selected' : '' ?>><?= e($c['name']) ?></option><?php endforeach; ?>
@@ -83,7 +83,12 @@ $val = static fn (string $k, $d = '') => e((string) ($inv[$k] ?? $d));
         if (c) document.getElementById('currency').value = c;
         // prefill Bill To from the client (only when it's still empty, so manual edits are kept)
         var bt = document.getElementById('bill_to'), ci = info[sel.value];
-        if (bt && ci && bt.value.trim() === '') bt.value = (ci.name || '') + (ci.address ? '\n' + ci.address : '');
+        if (bt && ci && bt.value.trim() === '') {
+            var lines = [ci.name || ''];
+            if (ci.company && ci.company !== ci.name) lines.push(ci.company);
+            if (ci.address) lines.push(ci.address);
+            bt.value = lines.join('\n');
+        }
     });
     recalc();
 })();

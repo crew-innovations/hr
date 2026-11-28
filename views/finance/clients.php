@@ -2,11 +2,12 @@
 <div class="page-head"><h1>Clients</h1></div>
 <div style="display:grid;grid-template-columns:1fr 320px;gap:16px;align-items:start">
     <div class="card">
-        <table class="table"><thead><tr><th>Name</th><th>Country</th><th>Currency</th><th>Contact</th><th></th></tr></thead><tbody>
+        <div class="small muted" style="padding:8px 12px"><?= icon('shield', 'icon icon-sm') ?> Client details are stored <b>encrypted</b> in the database.</div>
+        <table class="table"><thead><tr><th>Name / Company</th><th>Country</th><th>Currency</th><th>Contact</th><th></th></tr></thead><tbody>
             <?php if (!$clients): ?><tr><td colspan="5" class="muted">No clients yet — add one on the right.</td></tr><?php endif; ?>
             <?php foreach ($clients as $c): ?>
                 <tr>
-                    <td><b><?= e($c['name']) ?></b><?= $c['tax_number'] ? '<div class="small muted">Tax ' . e($c['tax_number']) . '</div>' : '' ?></td>
+                    <td><b><?= e($c['name']) ?></b><?= !empty($c['company']) && $c['company'] !== $c['name'] ? '<div class="small muted">' . e($c['company']) . '</div>' : '' ?><?= $c['tax_number'] ? '<div class="small muted">Tax ' . e($c['tax_number']) . '</div>' : '' ?></td>
                     <td><?= e($c['country'] ?? '—') ?></td>
                     <td><?= e($c['currency'] ?? '—') ?></td>
                     <td class="small"><?= e($c['email'] ?? '') ?><?= $c['phone'] ? '<br>' . e($c['phone']) : '' ?></td>
@@ -26,6 +27,7 @@
         <form method="post" action="<?= e(url('/finance/clients')) ?>"><?= csrf_field() ?>
             <input type="hidden" name="id" id="client-id" value="">
             <div class="field"><label for="c-name">Name *</label><input id="c-name" name="name" required maxlength="190"></div>
+            <div class="field"><label for="c-company">Company</label><input id="c-company" name="company" maxlength="190" placeholder="Leave empty if same as name"></div>
             <div class="field"><label for="c-email">Email</label><input id="c-email" name="email" type="email" maxlength="190"></div>
             <div class="field"><label for="c-phone">Phone</label><input id="c-phone" name="phone" maxlength="40"></div>
             <div class="field"><label for="c-country">Country</label><input id="c-country" name="country" maxlength="80"></div>
@@ -45,6 +47,7 @@ document.addEventListener('click', function (e) {
     var c = JSON.parse(b.getAttribute('data-edit-client'));
     document.getElementById('client-id').value = c.id;
     document.getElementById('c-name').value = c.name || '';
+    document.getElementById('c-company').value = c.company || '';
     document.getElementById('c-email').value = c.email || '';
     document.getElementById('c-phone').value = c.phone || '';
     document.getElementById('c-country').value = c.country || '';
