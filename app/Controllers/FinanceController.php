@@ -27,6 +27,31 @@ final class FinanceController extends Controller
 {
     private const SESSION_2FA = 'finance_2fa_user';
 
+    /** Reads a user's TOTP secret, tolerating a legacy plaintext value or a missing APP_KEY. */
+    private function readSecret(array $user): string
+    {
+        $s = (string) ($user['totp_secret'] ?? '');
+        if ($s === '' || !str_starts_with($s, 'v1:')) {
+            return $s; // never set, or a legacy plaintext secret
+        }
+        try {
+            return Crypto::decrypt($s) ?? '';
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /** Encrypts a secret for storage; if encryption is unavailable (no APP_KEY) stores it plainly rather than erroring. */
+    private function storeSecret(string $secret): string
+    {
+        try {
+            return Crypto::encrypt($secret);
+        } catch (\Throwable $e) {
+            \App\Core\Logger::warning('2FA secret stored unencrypted (APP_KEY missing?)', ['error' => $e->getMessage()]);
+            return $secret;
+        }
+    }
+
     // ---------------------------------------------------------------- gating
     private function assertModuleOn(): void
     {
@@ -64,10 +89,10 @@ final class FinanceController extends Controller
         }
         $totp = App::get(TotpService::class);
         // the secret is stored encrypted at rest; a DB leak never exposes a usable 2FA secret
-        $secret = $user['totp_secret'] ? (Crypto::decrypt((string) $user['totp_secret']) ?? '') : '';
+        $secret = $this->readSecret($user);
         if ($secret === '') {
             $secret = $totp->generateSecret();
-            $this->db()->update('users', ['totp_secret' => Crypto::encrypt($secret)], ['id' => $user['id']]);
+            $this->db()->update('users', ['totp_secret' => $this->storeSecret($secret)], ['id' => $user['id']]);
         }
         $issuer = (string) (App::settings()->get('company_name', 'Crew HR') ?: 'Crew HR');
         return $this->view('finance/2fa_setup', [
@@ -85,7 +110,7 @@ final class FinanceController extends Controller
         $user = $this->user();
         $code = (string) $request->input('code');
         $totp = App::get(TotpService::class);
-        $secret = $user['totp_secret'] ? (Crypto::decrypt((string) $user['totp_secret']) ?? '') : '';
+        $secret = $this->readSecret($user);
         if ($secret === '' || !$totp->verify($secret, $code)) {
             Session::flash('error', 'That code did not match. Check the 6-digit code in your authenticator app and try again.');
             return Response::redirect('/finance/2fa/setup');
@@ -111,7 +136,7 @@ final class FinanceController extends Controller
         $this->assertModuleOn();
         $user = $this->user();
         $totp = App::get(TotpService::class);
-        $secret = $user['totp_secret'] ? (Crypto::decrypt((string) $user['totp_secret']) ?? '') : '';
+        $secret = $this->readSecret($user);
         if ((int) $user['totp_enabled'] !== 1 || $secret === '' || !$totp->verify($secret, (string) $request->input('code'))) {
             Session::flash('error', 'Wrong or expired code. Open your authenticator app for the current 6-digit code.');
             return Response::redirect('/finance/2fa');

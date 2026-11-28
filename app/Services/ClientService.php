@@ -21,7 +21,16 @@ class ClientService
 
     public function enc(?string $v): ?string
     {
-        return ($v === null || $v === '') ? $v : Crypto::encrypt($v);
+        if ($v === null || $v === '') {
+            return $v;
+        }
+        try {
+            return Crypto::encrypt($v);
+        } catch (\Throwable $e) {
+            // never block saving a client because encryption is unavailable (e.g. APP_KEY missing)
+            \App\Core\Logger::warning('Client field stored unencrypted (APP_KEY missing?)', ['error' => $e->getMessage()]);
+            return $v;
+        }
     }
 
     /** Safe decrypt: returns plaintext as-is (so any unencrypted/legacy value still shows). */
