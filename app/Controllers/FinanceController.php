@@ -14,6 +14,7 @@ use App\Services\FinanceService;
 use App\Services\InvoiceService;
 use App\Services\PaymentService;
 use App\Services\TotpService;
+use App\Support\Crypto;
 use App\Support\Period;
 
 /**
@@ -61,10 +62,11 @@ final class FinanceController extends Controller
             return $this->redirect('/finance/2fa');
         }
         $totp = App::get(TotpService::class);
-        $secret = (string) ($user['totp_secret'] ?? '');
+        // the secret is stored encrypted at rest; a DB leak never exposes a usable 2FA secret
+        $secret = $user['totp_secret'] ? (Crypto::decrypt((string) $user['totp_secret']) ?? '') : '';
         if ($secret === '') {
             $secret = $totp->generateSecret();
-            $this->db()->update('users', ['totp_secret' => $secret], ['id' => $user['id']]);
+            $this->db()->update('users', ['totp_secret' => Crypto::encrypt($secret)], ['id' => $user['id']]);
         }
         $issuer = (string) (App::settings()->get('company_name', 'Crew HR') ?: 'Crew HR');
         return $this->view('finance/2fa_setup', [
@@ -82,7 +84,8 @@ final class FinanceController extends Controller
         $user = $this->user();
         $code = (string) $request->input('code');
         $totp = App::get(TotpService::class);
-        if ((string) ($user['totp_secret'] ?? '') === '' || !$totp->verify((string) $user['totp_secret'], $code)) {
+        $secret = $user['totp_secret'] ? (Crypto::decrypt((string) $user['totp_secret']) ?? '') : '';
+        if ($secret === '' || !$totp->verify($secret, $code)) {
             Session::flash('error', 'That code did not match. Check the 6-digit code in your authenticator app and try again.');
             return Response::redirect('/finance/2fa/setup');
         }
@@ -107,7 +110,8 @@ final class FinanceController extends Controller
         $this->assertModuleOn();
         $user = $this->user();
         $totp = App::get(TotpService::class);
-        if ((int) $user['totp_enabled'] !== 1 || !$totp->verify((string) $user['totp_secret'], (string) $request->input('code'))) {
+        $secret = $user['totp_secret'] ? (Crypto::decrypt((string) $user['totp_secret']) ?? '') : '';
+        if ((int) $user['totp_enabled'] !== 1 || $secret === '' || !$totp->verify($secret, (string) $request->input('code'))) {
             Session::flash('error', 'Wrong or expired code. Open your authenticator app for the current 6-digit code.');
             return Response::redirect('/finance/2fa');
         }
@@ -445,9 +449,23 @@ final class FinanceController extends Controller
         if ($r = $this->guard()) {
             return $r;
         }
-        $this->requireManage();
-        App::get(PaymentService::class)->record($request->all(), $this->userId());
-        return $this->redirect('/finance/payments', 'Payment recorded.');
+        $data = $request->all();
+        $backTo = '/finance/payments';
+        if (!App::auth()->can('finance.manage')) {
+            // accounts person: may ONLY record an incoming payment against one of their own invoices
+            if (!App::auth()->can('finance.invoices')) {
+                throw new HttpException(403);
+            }
+            $inv = $this->db()->fetch('SELECT id, client_id FROM invoices WHERE id = :id AND deleted_at IS NULL', ['id' => (int) ($data['invoice_id'] ?? 0)]);
+            if ($inv === null) {
+                throw new HttpException(403, 'You can only mark a payment against one of your invoices.');
+            }
+            $this->assertClientAllowed((int) $inv['client_id']);
+            $data['direction'] = 'in'; // never an outgoing/turnover entry
+            $backTo = '/finance/invoices/' . (int) $inv['id'];
+        }
+        App::get(PaymentService::class)->record($data, $this->userId());
+        return $this->redirect($backTo, 'Payment recorded.');
     }
 
     public function deletePayment(Request $request, string $id): Response
@@ -455,9 +473,18 @@ final class FinanceController extends Controller
         if ($r = $this->guard()) {
             return $r;
         }
-        $this->requireManage();
-        App::get(PaymentService::class)->delete($this->intParam($id), $this->userId());
-        return $this->redirect('/finance/payments', 'Payment deleted.');
+        $pid = $this->intParam($id);
+        $p = $this->db()->fetch('SELECT invoice_id FROM payments WHERE id = :id', ['id' => $pid]);
+        $backTo = '/finance/payments';
+        if (!App::auth()->can('finance.manage')) {
+            if (!App::auth()->can('finance.invoices') || $p === null || empty($p['invoice_id'])) {
+                throw new HttpException(403);
+            }
+            $this->assertClientAllowed((int) $this->db()->fetchValue('SELECT client_id FROM invoices WHERE id = :id', ['id' => (int) $p['invoice_id']]));
+            $backTo = '/finance/invoices/' . (int) $p['invoice_id'];
+        }
+        App::get(PaymentService::class)->delete($pid, $this->userId());
+        return $this->redirect($backTo, 'Payment removed.');
     }
 
     /** Builds a data: URI for an uploaded company image (logo/signature), or null. */

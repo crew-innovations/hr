@@ -53,19 +53,6 @@ $nav = [
     ['url' => '/users', 'icon' => 'key', 'label' => 'Users & Roles', 'can' => 'users.manage'],
     ['url' => '/biometric', 'icon' => 'fingerprint', 'label' => 'Biometric', 'can' => 'biometric.manage'],
 ];
-if (App\Core\App::settings()->bool('invoicing_enabled')) {
-    if (can('finance.view')) {
-        $nav[] = ['section' => 'Finance'];
-        $nav[] = ['url' => '/finance', 'icon' => 'wallet', 'label' => 'Finance', 'can' => 'finance.view', 'exact' => true];
-        $nav[] = ['url' => '/finance/invoices', 'icon' => 'file', 'label' => 'Invoices', 'can' => 'finance.view'];
-        $nav[] = ['url' => '/finance/clients', 'icon' => 'users', 'label' => 'Clients', 'can' => 'finance.view'];
-        $nav[] = ['url' => '/finance/payments', 'icon' => 'coins', 'label' => 'Payments', 'can' => 'finance.view'];
-    } elseif (can('finance.invoices')) {
-        // accounts person: invoices only, no dashboard/turnover/payments
-        $nav[] = ['section' => 'Finance'];
-        $nav[] = ['url' => '/finance/invoices', 'icon' => 'file', 'label' => 'Invoices', 'can' => 'finance.invoices'];
-    }
-}
 if ($portal) {
     $nav = array_merge($staff ? [['section' => 'My Space']] : [['section' => null]], [
         ['url' => '/portal', 'icon' => 'home', 'label' => 'My Dashboard', 'can' => 'portal.access', 'exact' => true],
@@ -79,6 +66,20 @@ if ($portal) {
     ] : [], [
         ['url' => '/portal/profile', 'icon' => 'user', 'label' => 'My Profile', 'can' => 'portal.access'],
     ], $staff ? $nav : []);
+}
+// Finance appears for anyone with access — including an employee (e.g. Mamoon) who only does
+// invoicing for some clients — so it is added AFTER the portal merge, not inside the admin nav.
+if (App\Core\App::settings()->bool('invoicing_enabled')) {
+    if (can('finance.view')) {
+        $nav[] = ['section' => 'Finance'];
+        $nav[] = ['url' => '/finance', 'icon' => 'wallet', 'label' => 'Finance', 'can' => 'finance.view', 'exact' => true];
+        $nav[] = ['url' => '/finance/invoices', 'icon' => 'file', 'label' => 'Invoices', 'can' => 'finance.view'];
+        $nav[] = ['url' => '/finance/clients', 'icon' => 'users', 'label' => 'Clients', 'can' => 'finance.view'];
+        $nav[] = ['url' => '/finance/payments', 'icon' => 'coins', 'label' => 'Payments', 'can' => 'finance.view'];
+    } elseif (can('finance.invoices')) {
+        $nav[] = ['section' => 'Finance'];
+        $nav[] = ['url' => '/finance/invoices', 'icon' => 'file', 'label' => 'Invoices', 'can' => 'finance.invoices'];
+    }
 }
 // drop empty sections
 $visible = [];

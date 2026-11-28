@@ -38,10 +38,13 @@ $balance = (float) $i['total'] - (float) $i['amount_paid'];
         <h2 style="margin-top:0">Payments</h2>
         <?php if (!$i['payments']): ?><p class="small muted">No payments recorded.</p><?php endif; ?>
         <?php foreach ($i['payments'] as $p): ?>
-            <div class="small" style="display:flex;justify-content:space-between;border-bottom:1px solid var(--border,#eee);padding:6px 0">
-                <span><?= e(format_date($p['paid_on'], 'd M')) ?> · <?= e($p['method'] ?? '') ?></span><b><?= e($p['currency'] . ' ' . $money($p['amount'])) ?></b></div>
+            <div class="small" style="display:flex;justify-content:space-between;align-items:center;gap:6px;border-bottom:1px solid var(--border,#eee);padding:6px 0">
+                <span><?= e(format_date($p['paid_on'], 'd M')) ?> · <?= e($p['method'] ?? '') ?></span>
+                <span><b><?= e($p['currency'] . ' ' . $money($p['amount'])) ?></b>
+                <?php if (can('finance.manage') || can('finance.invoices')): ?><form class="inline-form" method="post" action="<?= e(url('/finance/payments/' . $p['id'] . '/delete')) ?>" data-confirm="Remove this payment (mark as not paid)?"><?= csrf_field() ?><button class="btn btn-xs" title="Remove">✕</button></form><?php endif; ?>
+                </span></div>
         <?php endforeach; ?>
-        <?php if (can('finance.manage') && $i['status'] !== 'void' && $balance > 0.001): ?>
+        <?php if ((can('finance.manage') || can('finance.invoices')) && $i['status'] !== 'void' && $balance > 0.001): ?>
             <form method="post" action="<?= e(url('/finance/payments')) ?>" style="margin-top:12px"><?= csrf_field() ?>
                 <input type="hidden" name="direction" value="in"><input type="hidden" name="invoice_id" value="<?= (int) $i['id'] ?>"><input type="hidden" name="currency" value="<?= e($i['currency']) ?>">
                 <div class="field"><label>Record payment (<?= e($i['currency']) ?>)</label><input name="amount" type="number" step="0.01" min="0" value="<?= e($money($balance)) ?>" required></div>
