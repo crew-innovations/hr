@@ -46,6 +46,10 @@ return [
     'Allowances' => [
         'allowances.manage' => 'Manage allowances & approve receipt claims',
     ],
+    'Finance' => [
+        'finance.view' => 'View invoices, clients, payments & the money dashboard',
+        'finance.manage' => 'Create & edit invoices, clients and payments',
+    ],
     'Salary Advances' => [
         'advances.view' => 'View salary advances',
         'advances.manage' => 'Create & manage salary advances',

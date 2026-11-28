@@ -53,6 +53,13 @@ $nav = [
     ['url' => '/users', 'icon' => 'key', 'label' => 'Users & Roles', 'can' => 'users.manage'],
     ['url' => '/biometric', 'icon' => 'fingerprint', 'label' => 'Biometric', 'can' => 'biometric.manage'],
 ];
+if (App\Core\App::settings()->bool('invoicing_enabled')) {
+    $nav[] = ['section' => 'Finance'];
+    $nav[] = ['url' => '/finance', 'icon' => 'wallet', 'label' => 'Finance', 'can' => 'finance.view', 'exact' => true];
+    $nav[] = ['url' => '/finance/invoices', 'icon' => 'file', 'label' => 'Invoices', 'can' => 'finance.view'];
+    $nav[] = ['url' => '/finance/clients', 'icon' => 'users', 'label' => 'Clients', 'can' => 'finance.view'];
+    $nav[] = ['url' => '/finance/payments', 'icon' => 'coins', 'label' => 'Payments', 'can' => 'finance.view'];
+}
 if ($portal) {
     $nav = array_merge($staff ? [['section' => 'My Space']] : [['section' => null]], [
         ['url' => '/portal', 'icon' => 'home', 'label' => 'My Dashboard', 'can' => 'portal.access', 'exact' => true],

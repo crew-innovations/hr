@@ -1,0 +1,130 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration;
+
+use App\Core\App;
+use App\Core\ValidationException;
+use App\Services\CurrencyService;
+use App\Services\FinanceService;
+use App\Services\InvoiceService;
+use App\Services\PaymentService;
+use App\Services\TotpService;
+use App\Support\Period;
+
+final class FinanceModuleTest extends DatabaseTestCase
+{
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createAdmin();
+        App::settings()->set('base_currency', 'PKR');
+        App::settings()->set('fx_auto', '0'); // never hit the network in tests
+    }
+
+    private function client(string $name = 'Acme Ltd', string $currency = 'USD'): int
+    {
+        return (int) $this->db->insert('clients', ['name' => $name, 'currency' => $currency]);
+    }
+
+    public function testCurrencyConversionUsesCachedOrManualRate(): void
+    {
+        $cur = App::get(CurrencyService::class);
+        $this->assertSame(1.0, $cur->rateToBase('PKR'), 'base currency is 1:1');
+        // a cached rate is used
+        $this->db->insert('currency_rates', ['base' => 'PKR', 'quote' => 'USD', 'rate' => '280.00000000', 'as_of' => date('Y-m-d'), 'fetched_at' => date('Y-m-d H:i:s')]);
+        $this->assertSame(280.0, $cur->rateToBase('USD'));
+        $this->assertSame(28000.0, $cur->toBase(100, 'USD'));
+        // a hand-supplied rate wins
+        $this->assertSame(30000.0, $cur->toBase(100, 'USD', 300.0));
+        // with auto off and no cache, the rate is unknown
+        $this->assertNull($cur->rateToBase('EUR'));
+    }
+
+    public function testInvoiceTotalsNumberingAndStatus(): void
+    {
+        $c = $this->client();
+        $svc = App::get(InvoiceService::class);
+        $inv = $svc->save(
+            ['client_id' => $c, 'currency' => 'USD', 'issue_date' => '2026-11-01', 'tax_percent' => '10'],
+            [['description' => 'Design', 'quantity' => 2, 'unit_price' => 100], ['description' => 'Hosting', 'quantity' => 1, 'unit_price' => 50]],
+            null, 1
+        );
+        $this->assertSame('250.00', $inv['subtotal']);
+        $this->assertSame('25.00', $inv['tax_amount']);
+        $this->assertSame('275.00', $inv['total']);
+        $this->assertSame('draft', $inv['status']);
+        $this->assertStringContainsString('INV-', $inv['invoice_number']);
+
+        // part payment -> partial, full -> paid
+        $pay = App::get(PaymentService::class);
+        $pay->record(['direction' => 'in', 'invoice_id' => $inv['id'], 'currency' => 'USD', 'amount' => '75', 'rate' => '280', 'paid_on' => '2026-11-05'], 1);
+        $this->assertSame('partial', $this->db->fetchValue('SELECT status FROM invoices WHERE id = :id', ['id' => $inv['id']]));
+        $pay->record(['direction' => 'in', 'invoice_id' => $inv['id'], 'currency' => 'USD', 'amount' => '200', 'rate' => '280', 'paid_on' => '2026-11-06'], 1);
+        $row = $this->db->fetch('SELECT status, amount_paid FROM invoices WHERE id = :id', ['id' => $inv['id']]);
+        $this->assertSame('paid', $row['status']);
+        $this->assertSame('275.00', $row['amount_paid']);
+    }
+
+    public function testPaymentCurrencyMustMatchInvoice(): void
+    {
+        $c = $this->client('Euro Co', 'EUR');
+        $inv = App::get(InvoiceService::class)->save(['client_id' => $c, 'currency' => 'EUR', 'issue_date' => '2026-11-01'],
+            [['description' => 'Work', 'quantity' => 1, 'unit_price' => 500]], null, 1);
+        $this->expectException(ValidationException::class);
+        App::get(PaymentService::class)->record(['direction' => 'in', 'invoice_id' => $inv['id'], 'currency' => 'USD', 'amount' => '500', 'rate' => '1', 'paid_on' => '2026-11-02'], 1);
+    }
+
+    public function testBaseAmountAndMonthlySummary(): void
+    {
+        $pay = App::get(PaymentService::class);
+        // USD 100 @ 280 = PKR 28000 incoming; PKR 5000 outgoing
+        $pay->record(['direction' => 'in', 'currency' => 'USD', 'amount' => '100', 'rate' => '280', 'paid_on' => '2026-11-10', 'counter' => 'Lahore'], 1);
+        $pay->record(['direction' => 'out', 'currency' => 'PKR', 'amount' => '5000', 'paid_on' => '2026-11-12', 'category' => 'rent'], 1);
+
+        $summary = App::get(FinanceService::class)->monthlySummary(Period::fromString('2026-11'));
+        $this->assertSame(28000.0, $summary['incoming']);
+        $this->assertSame(5000.0, $summary['outgoing']);
+        $this->assertSame(0.0, $summary['payroll'], 'no payroll run this month');
+        $this->assertSame(23000.0, $summary['net']);
+        $this->assertSame('USD', $summary['by_currency_in'][0]['currency']);
+    }
+
+    public function testInvoicePdfRendersSample(): void
+    {
+        App::settings()->set('company_name', 'CREW INNOVATIONS');
+        App::settings()->set('invoice_bank_details', "Account No: 019102225705\nIBAN: AE630330000019102225705\nAccount Holder: CREW INNOVATION TECHNOLOGIES DWC LLC\nBank: Mashreq Bank PSC");
+        $c = (int) $this->db->insert('clients', ['name' => 'Abdul Rehman', 'currency' => 'AED']);
+        $inv = App::get(InvoiceService::class)->save(
+            ['client_id' => $c, 'currency' => 'AED', 'issue_date' => '2026-11-03', 'due_date' => '2026-11-07', 'payment_terms' => 'ACCOUNT'],
+            [['description' => 'Old Pending', 'quantity' => 1, 'unit_price' => 950]], null, 1
+        );
+        $invoice = App::get(InvoiceService::class)->find((int) $inv['id']);
+        $html = \App\Core\View::render('finance/invoice_pdf', ['invoice' => $invoice, 'company' => 'CREW INNOVATIONS', 'logo' => null,
+            'bank' => (string) App::settings()->get('invoice_bank_details'), 'base' => 'AED'], null);
+        $dompdf = new \Dompdf\Dompdf(new \Dompdf\Options());
+        $dompdf->loadHtml($html, 'UTF-8');
+        $dompdf->setPaper('A4', 'portrait');
+        $dompdf->render();
+        $pdf = (string) $dompdf->output();
+        $this->assertStringStartsWith('%PDF', $pdf);
+        $out = getenv('PDF_OUT');
+        if ($out) {
+            file_put_contents($out, $pdf);
+        }
+        $this->assertStringContainsString('Old Pending', $html);
+        $this->assertStringContainsString('Balance Due', $html);
+    }
+
+    public function testTotpVerifiesRfc6238Vector(): void
+    {
+        $totp = App::get(TotpService::class);
+        // RFC 6238 SHA1 test key "12345678901234567890" -> at T=59s the 6-digit TOTP is 287082
+        $secret = $totp->base32encode('12345678901234567890');
+        $this->assertTrue($totp->verify($secret, '287082', 59));
+        $this->assertFalse($totp->verify($secret, '000000', 59));
+        // round-trips cleanly
+        $this->assertSame('12345678901234567890', $totp->base32decode($secret));
+    }
+}

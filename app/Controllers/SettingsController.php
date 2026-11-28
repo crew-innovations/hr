@@ -23,6 +23,7 @@ final class SettingsController extends Controller
         'payroll' => ['Payroll', 'Working days, calculation method and rounding', 'wallet'],
         'attendance' => ['Attendance', 'Working hours, weekends, grace period and late rules', 'calendar-check'],
         'leave' => ['Leave', 'Monthly paid leave and carry forward', 'leave'],
+        'finance' => ['Invoicing & Finance', 'Clients, invoices, multi-currency payments and 2FA (ships off)', 'wallet'],
         'email' => ['Email', 'SMTP server and payslip email template', 'mail'],
         'portal' => ['Employee portal', 'Self-service access, invitations and leave requests', 'user'],
         'sign_in' => ['Attendance sign-in', 'Office Wi-Fi IP, opening time, live selfie face check, auto absent', 'fingerprint'],
