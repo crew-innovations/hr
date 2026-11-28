@@ -266,7 +266,8 @@ final class FinanceController extends Controller
             'company' => App::settings()->get('company_name', 'Crew'),
             'logo' => App::get(\App\Services\PayslipService::class)->logoDataUri(),
             'bank' => (string) App::settings()->get('invoice_bank_details', ''),
-            'signature' => $this->imageDataUri((string) App::settings()->get('invoice_signature', '')),
+            'signature' => $this->imageDataUri((string) App::settings()->get('invoice_signature', ''))
+                ?? $this->fileDataUri(base_path('public/assets/img/invoice-stamp.png')),
             'base' => App::get(CurrencyService::class)->base(),
         ], null);
         $options = new \Dompdf\Options();
@@ -347,7 +348,11 @@ final class FinanceController extends Controller
         if (trim($stored) === '') {
             return null;
         }
-        $file = storage_path('uploads/company/' . basename($stored));
+        return $this->fileDataUri(storage_path('uploads/company/' . basename($stored)));
+    }
+
+    private function fileDataUri(string $file): ?string
+    {
         if (!is_file($file)) {
             return null;
         }

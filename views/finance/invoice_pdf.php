@@ -3,8 +3,21 @@
 $signature = $signature ?? null;
 $i = $invoice;
 $c = $i['currency'];
-$m = static fn ($n) => number_format((float) $n, 2) . ' ' . $c;           // "950.00 AED"
-$d = static fn ($v) => $v ? date('M jS, Y', strtotime((string) $v)) : '';  // "Nov 3rd, 2026"
+// whole amounts show without decimals ("950 AED"); fractional keep 2dp ("950.50 AED")
+$m = static function ($n) use ($c) {
+    $n = (float) $n;
+    $s = fmod($n, 1.0) === 0.0 ? number_format($n, 0) : number_format($n, 2);
+    return $s . ' ' . $c;
+};
+$tax = static fn ($n) => number_format((float) $n, 2) . ' ' . $c;          // tax always 2dp
+// "Nov 3rd, 2026" with the ordinal raised, as in the template
+$d = static function ($v) {
+    if (!$v) {
+        return '';
+    }
+    $t = strtotime((string) $v);
+    return date('M j', $t) . '<sup>' . date('S', $t) . '</sup>, ' . date('Y', $t);
+};
 $balance = (float) $i['total'] - (float) $i['amount_paid'];
 ?>
 <!doctype html><html><head><meta charset="utf-8"><style>
@@ -51,9 +64,9 @@ $balance = (float) $i['total'] - (float) $i['amount_paid'];
     <h1 class="invoice">INVOICE</h1>
     <div class="num"># <?= e($i['invoice_number']) ?></div>
     <table class="meta">
-      <tr><td class="k">Date:</td><td class="v"><?= e($d($i['issue_date'])) ?></td></tr>
+      <tr><td class="k">Date:</td><td class="v"><?= $d($i['issue_date']) ?></td></tr>
       <?php if (!empty($i['payment_terms'])): ?><tr><td class="k">Payment Terms:</td><td class="v"><?= e($i['payment_terms']) ?></td></tr><?php endif; ?>
-      <?php if (!empty($i['due_date'])): ?><tr><td class="k">Due Date:</td><td class="v"><?= e($d($i['due_date'])) ?></td></tr><?php endif; ?>
+      <?php if (!empty($i['due_date'])): ?><tr><td class="k">Due Date:</td><td class="v"><?= $d($i['due_date']) ?></td></tr><?php endif; ?>
       <tr class="due"><td class="k">Balance Due:</td><td class="v"><?= e($m($balance)) ?></td></tr>
     </table>
   </div>
@@ -76,7 +89,7 @@ $balance = (float) $i['total'] - (float) $i['amount_paid'];
 <div class="row">
   <table class="totals">
     <tr><td class="k">Subtotal:</td><td class="v"><?= e($m($i['subtotal'])) ?></td></tr>
-    <tr><td class="k">Tax:</td><td class="v"><?= e($m($i['tax_amount'])) ?></td></tr>
+    <tr><td class="k">Tax:</td><td class="v"><?= e($tax($i['tax_amount'])) ?></td></tr>
     <tr><td class="k">Total Due:</td><td class="v"><?= e($m($i['total'])) ?></td></tr>
   </table>
 </div>

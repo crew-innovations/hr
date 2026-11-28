@@ -101,7 +101,12 @@ final class FinanceModuleTest extends DatabaseTestCase
             [['description' => 'Old Pending', 'quantity' => 1, 'unit_price' => 950]], null, 1
         );
         $invoice = App::get(InvoiceService::class)->find((int) $inv['id']);
-        $html = \App\Core\View::render('finance/invoice_pdf', ['invoice' => $invoice, 'company' => 'CREW INNOVATIONS', 'logo' => null,
+        $uri = static function (string $f): ?string {
+            return is_file($f) ? 'data:image/png;base64,' . base64_encode((string) file_get_contents($f)) : null;
+        };
+        $html = \App\Core\View::render('finance/invoice_pdf', ['invoice' => $invoice, 'company' => 'CREW INNOVATIONS',
+            'logo' => $uri(base_path('public/assets/img/logo.png')),
+            'signature' => $uri(base_path('public/assets/img/invoice-stamp.png')),
             'bank' => (string) App::settings()->get('invoice_bank_details'), 'base' => 'AED'], null);
         $dompdf = new \Dompdf\Dompdf(new \Dompdf\Options());
         $dompdf->loadHtml($html, 'UTF-8');
