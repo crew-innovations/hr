@@ -274,7 +274,7 @@ final class FinanceController extends Controller
         $options->set('isRemoteEnabled', false);
         $dompdf = new \Dompdf\Dompdf($options);
         $dompdf->loadHtml($html, 'UTF-8');
-        $dompdf->setPaper('A4', 'portrait');
+        $dompdf->setPaper('letter', 'portrait'); // matches the CREW template page size
         $dompdf->render();
         return new Response((string) $dompdf->output(), 200, [
             'Content-Type' => 'application/pdf',

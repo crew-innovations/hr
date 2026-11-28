@@ -110,7 +110,7 @@ final class FinanceModuleTest extends DatabaseTestCase
             'bank' => (string) App::settings()->get('invoice_bank_details'), 'base' => 'AED'], null);
         $dompdf = new \Dompdf\Dompdf(new \Dompdf\Options());
         $dompdf->loadHtml($html, 'UTF-8');
-        $dompdf->setPaper('A4', 'portrait');
+        $dompdf->setPaper('letter', 'portrait');
         $dompdf->render();
         $pdf = (string) $dompdf->output();
         $this->assertStringStartsWith('%PDF', $pdf);
