@@ -272,6 +272,12 @@ final class FinanceController extends Controller
         ], null);
         $options = new \Dompdf\Options();
         $options->set('isRemoteEnabled', false);
+        $options->set('isFontSubsettingEnabled', true);
+        $options->set('chroot', base_path());
+        $options->set('fontDir', storage_path('cache'));
+        $options->set('fontCache', storage_path('cache'));
+        $options->set('tempDir', storage_path('cache'));
+        $options->set('defaultFont', 'Lato');
         $dompdf = new \Dompdf\Dompdf($options);
         $dompdf->loadHtml($html, 'UTF-8');
         $dompdf->setPaper('letter', 'portrait'); // matches the CREW template page size

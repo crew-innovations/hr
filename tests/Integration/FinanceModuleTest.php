@@ -108,7 +108,12 @@ final class FinanceModuleTest extends DatabaseTestCase
             'logo' => $uri(base_path('public/assets/img/logo.png')),
             'signature' => $uri(base_path('public/assets/img/invoice-stamp.png')),
             'bank' => (string) App::settings()->get('invoice_bank_details'), 'base' => 'AED'], null);
-        $dompdf = new \Dompdf\Dompdf(new \Dompdf\Options());
+        $opt = new \Dompdf\Options();
+        $opt->set('chroot', base_path());
+        $opt->set('fontDir', storage_path('cache'));
+        $opt->set('fontCache', storage_path('cache'));
+        $opt->set('tempDir', storage_path('cache'));
+        $dompdf = new \Dompdf\Dompdf($opt);
         $dompdf->loadHtml($html, 'UTF-8');
         $dompdf->setPaper('letter', 'portrait');
         $dompdf->render();
