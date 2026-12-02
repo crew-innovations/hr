@@ -142,6 +142,12 @@ $router->group('', ['csrf'], function ($r): void {
         $r->get('/finance/payments', [C\FinanceController::class, 'payments'], ['can:finance.view']);
         $r->post('/finance/payments', [C\FinanceController::class, 'savePayment'], ['can:finance.manage|finance.invoices']);
         $r->post('/finance/payments/{id}/delete', [C\FinanceController::class, 'deletePayment'], ['can:finance.manage|finance.invoices']);
+        $r->get('/finance/expenses', [C\FinanceController::class, 'expenses'], ['can:finance.view']);
+        $r->post('/finance/expenses', [C\FinanceController::class, 'saveExpense'], ['can:finance.manage']);
+        $r->get('/finance/recurring', [C\FinanceController::class, 'recurring'], ['can:finance.view']);
+        $r->post('/finance/recurring', [C\FinanceController::class, 'saveRecurring'], ['can:finance.manage']);
+        $r->post('/finance/recurring/{id}/toggle', [C\FinanceController::class, 'toggleRecurring'], ['can:finance.manage']);
+        $r->post('/finance/recurring/{id}/delete', [C\FinanceController::class, 'deleteRecurring'], ['can:finance.manage']);
         $r->get('/holidays', [C\HolidayController::class, 'index'], ['can:attendance.view']);
         $r->post('/holidays', [C\HolidayController::class, 'store'], ['can:holidays.manage']);
         $r->post('/holidays/{id}/delete', [C\HolidayController::class, 'destroy'], ['can:holidays.manage']);

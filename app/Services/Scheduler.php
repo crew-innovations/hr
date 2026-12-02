@@ -55,6 +55,13 @@ class Scheduler
                 $this->warnLowDisk();
                 return "$log sign-in log entr(ies), $notes notification(s) deleted";
             }],
+            'recurring_invoices' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
+                if (!App::settings()->bool('invoicing_enabled')) {
+                    return 'module off';
+                }
+                $r = App::get(RecurringInvoiceService::class)->generateDue();
+                return $r['created'] . ' recurring invoice(s) created';
+            }],
             'receipt_window' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
                 return App::get(AllowanceService::class)->remindReceiptWindow() . ' receipt reminder(s) sent';
             }],

@@ -25,7 +25,12 @@ use App\Support\Period;
  */
 final class FinanceController extends Controller
 {
-    private const SESSION_2FA = 'finance_2fa_user';
+    /** Session key holding the user id that has passed finance 2FA for the current visit to the module. */
+    public const SESSION_2FA = 'finance_2fa_user';
+    /** Session key: unix time of the last finance page view, for the idle re-lock. */
+    public const SESSION_2FA_AT = 'finance_2fa_at';
+    /** Re-ask for the authenticator code after this many seconds of not being in the finance area. */
+    private const IDLE_LOCK_SECONDS = 600;
 
     /** Reads a user's TOTP secret, tolerating a legacy plaintext value or a missing APP_KEY. */
     private function readSecret(array $user): string
@@ -76,6 +81,15 @@ final class FinanceController extends Controller
         if ((int) (Session::get(self::SESSION_2FA) ?? 0) !== (int) $user['id']) {
             return $this->redirect('/finance/2fa');
         }
+        // Idle re-lock: even without leaving the module, re-ask after a spell of inactivity.
+        $last = (int) (Session::get(self::SESSION_2FA_AT) ?? 0);
+        if ($last > 0 && (time() - $last) > self::IDLE_LOCK_SECONDS) {
+            Session::forget(self::SESSION_2FA);
+            Session::forget(self::SESSION_2FA_AT);
+            Session::flash('error', 'Finance was locked after a while idle. Enter your authenticator code again.');
+            return $this->redirect('/finance/2fa');
+        }
+        Session::put(self::SESSION_2FA_AT, time()); // refresh on each finance page view
         return null;
     }
 
@@ -560,5 +574,113 @@ final class FinanceController extends Controller
         if (!App::auth()->can('finance.manage')) {
             throw new HttpException(403, 'You can view finance but not change it.');
         }
+    }
+
+    // ---------------------------------------------------------------- recurring invoices
+    public function recurring(Request $request): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        $editId = (int) $request->query('edit') ?: null;
+        $svc = App::get(\App\Services\RecurringInvoiceService::class);
+        return $this->view('finance/recurring', [
+            'title' => 'Recurring invoices',
+            'templates' => $svc->list(),
+            'editing' => $editId ? $svc->find($editId) : null,
+            'clients' => App::get(ClientService::class)->all(),
+            'currencies' => App::get(CurrencyService::class)->common(),
+        ]);
+    }
+
+    public function saveRecurring(Request $request): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        $descriptions = (array) $request->input('item_description', []);
+        $quantities = (array) $request->input('item_quantity', []);
+        $prices = (array) $request->input('item_unit_price', []);
+        $items = [];
+        foreach ($descriptions as $i => $d) {
+            $items[] = ['description' => (string) $d, 'quantity' => $quantities[$i] ?? 1, 'unit_price' => $prices[$i] ?? 0];
+        }
+        $id = (int) $request->input('id') ?: null;
+        App::get(\App\Services\RecurringInvoiceService::class)->save($request->all(), $items, $id, $this->userId());
+        return $this->redirect('/finance/recurring', $id ? 'Recurring invoice updated.' : 'Recurring invoice saved. The first draft will be raised on its next run date.');
+    }
+
+    public function toggleRecurring(Request $request, string $id): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        $rid = $this->intParam($id);
+        $active = (int) ($this->db()->fetchValue('SELECT active FROM recurring_invoices WHERE id = :id', ['id' => $rid]) ?? 0) === 1;
+        App::get(\App\Services\RecurringInvoiceService::class)->setActive($rid, !$active, $this->userId());
+        return $this->redirect('/finance/recurring', $active ? 'Recurring invoice paused.' : 'Recurring invoice resumed.');
+    }
+
+    public function deleteRecurring(Request $request, string $id): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        App::get(\App\Services\RecurringInvoiceService::class)->delete($this->intParam($id), $this->userId());
+        return $this->redirect('/finance/recurring', 'Recurring invoice deleted.');
+    }
+
+    // ---------------------------------------------------------------- expenses (outgoing)
+    public function expenses(Request $request): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $period = $this->periodFrom($request);
+        $rows = App::get(PaymentService::class)->list([
+            'direction' => 'out',
+            'from' => $period->start()->format('Y-m-d'),
+            'to' => $period->end()->format('Y-m-d'),
+        ]);
+        $byCategory = [];
+        $total = 0.0;
+        foreach ($rows as $p) {
+            $cat = (string) ($p['category'] ?: 'other');
+            $byCategory[$cat] = ($byCategory[$cat] ?? 0) + (float) $p['base_amount'];
+            $total += (float) $p['base_amount'];
+        }
+        arsort($byCategory);
+        return $this->view('finance/expenses', [
+            'title' => 'Expenses',
+            'period' => $period,
+            'expenses' => $rows,
+            'byCategory' => $byCategory,
+            'total' => round($total, 2),
+            'currencies' => App::get(CurrencyService::class)->common(),
+            'categories' => PaymentService::OUT_CATEGORIES,
+            'base' => App::get(CurrencyService::class)->base(),
+        ]);
+    }
+
+    public function saveExpense(Request $request): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        $data = $request->all();
+        $data['direction'] = 'out'; // this screen only records money going out
+        App::get(PaymentService::class)->record($data, $this->userId());
+        return $this->redirect('/finance/expenses', 'Expense recorded.');
+    }
+
+    private function periodFrom(Request $request): Period
+    {
+        $key = (string) $request->query('period', '');
+        return preg_match('/^\d{4}-\d{2}$/', $key) ? Period::fromString($key) : Period::current();
     }
 }

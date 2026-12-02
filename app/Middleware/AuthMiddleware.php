@@ -24,6 +24,14 @@ final class AuthMiddleware implements Middleware
             }
             return Response::redirect('/login');
         }
+        // Finance holds secret money/client data, so its 2FA unlock lasts only while you stay in the
+        // finance area. Visiting any other page (e.g. Attendance) re-locks it, so returning to finance
+        // asks for the authenticator code again.
+        $path = $request->path();
+        if ($path !== '/finance' && !str_starts_with($path, '/finance/')) {
+            Session::forget(\App\Controllers\FinanceController::SESSION_2FA);
+            Session::forget(\App\Controllers\FinanceController::SESSION_2FA_AT);
+        }
         $user = App::auth()->user();
         if (!empty($user['must_change_password']) && !in_array($request->path(), ['/password/change', '/logout'], true)) {
             if ($request->wantsJson()) {

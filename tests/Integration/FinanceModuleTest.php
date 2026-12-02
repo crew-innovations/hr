@@ -177,6 +177,61 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertSame('Plain Co', $svc->dec('Plain Co'));
     }
 
+    public function testFinance2faUnlockClearsWhenLeavingFinanceArea(): void
+    {
+        $k = \App\Controllers\FinanceController::SESSION_2FA;
+        $next = static fn ($r) => new \App\Core\Response('ok');
+        $mw = new \App\Middleware\AuthMiddleware();
+
+        // unlocked, then a visit to a NON-finance page re-locks finance
+        \App\Core\Session::put($k, 1);
+        \App\Core\Session::put(\App\Controllers\FinanceController::SESSION_2FA_AT, time());
+        $mw->handle(new \App\Core\Request('GET', '/attendance', [], [], [], []), $next);
+        $this->assertNull(\App\Core\Session::get($k), 'leaving finance clears the 2FA unlock');
+
+        // a visit to a finance page keeps the unlock
+        \App\Core\Session::put($k, 1);
+        $mw->handle(new \App\Core\Request('GET', '/finance/invoices', [], [], [], []), $next);
+        $this->assertSame(1, \App\Core\Session::get($k), 'staying inside finance keeps the unlock');
+    }
+
+    public function testRecurringInvoiceGeneratesDraftAndAdvances(): void
+    {
+        $c = $this->client('Retainer Co', 'USD');
+        $svc = App::get(\App\Services\RecurringInvoiceService::class);
+        $tpl = $svc->save(
+            ['client_id' => $c, 'currency' => 'USD', 'day_of_month' => 1, 'interval_months' => 1, 'tax_percent' => '0', 'active' => 1],
+            [['description' => 'Monthly retainer', 'quantity' => 1, 'unit_price' => 500]], null, 1
+        );
+        // force it due today
+        $this->db->update('recurring_invoices', ['next_run_on' => date('Y-m-d')], ['id' => $tpl['id']]);
+
+        $r = $svc->generateDue();
+        $this->assertSame(1, $r['created']);
+        $inv = $this->db->fetch('SELECT * FROM invoices WHERE client_id = :c ORDER BY id DESC LIMIT 1', ['c' => $c]);
+        $this->assertSame('draft', $inv['status'], 'created as a draft, not auto-sent');
+        $this->assertSame('500.00', $inv['total']);
+        // the schedule moved to next month and will not double-create today
+        $row = $this->db->fetch('SELECT next_run_on, last_invoice_id FROM recurring_invoices WHERE id = :id', ['id' => $tpl['id']]);
+        $this->assertGreaterThan(date('Y-m-d'), $row['next_run_on']);
+        $this->assertSame((int) $inv['id'], (int) $row['last_invoice_id']);
+        $this->assertSame(0, $svc->generateDue()['created'], 'not due again this cycle');
+    }
+
+    public function testRecurringAutoSendMarksSent(): void
+    {
+        $c = $this->client('Auto Co', 'USD');
+        $svc = App::get(\App\Services\RecurringInvoiceService::class);
+        $tpl = $svc->save(
+            ['client_id' => $c, 'currency' => 'USD', 'day_of_month' => 1, 'auto_send' => 1, 'active' => 1],
+            [['description' => 'Service', 'quantity' => 1, 'unit_price' => 100]], null, 1
+        );
+        $this->db->update('recurring_invoices', ['next_run_on' => date('Y-m-d')], ['id' => $tpl['id']]);
+        $svc->generateDue();
+        $inv = $this->db->fetch('SELECT status FROM invoices WHERE client_id = :c ORDER BY id DESC LIMIT 1', ['c' => $c]);
+        $this->assertSame('sent', $inv['status']);
+    }
+
     public function testNovemberInvoicePaidInDecemberCountsInDecember(): void
     {
         // Rate known so the AED payment converts; books kept in PKR.
