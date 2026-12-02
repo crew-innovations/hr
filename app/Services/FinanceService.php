@@ -52,6 +52,7 @@ class FinanceService
             'by_currency_in' => $byCurrencyIn,
             'by_counter' => $byCounter,
             'outstanding' => $this->outstandingReceivables(),
+            'outstanding_by_currency' => $this->outstandingByCurrency(),
         ];
     }
 
@@ -65,17 +66,46 @@ class FinanceService
         return (float) App::db()->fetchValue('SELECT COALESCE(SUM(net_salary),0) FROM payroll_items WHERE payroll_run_id = :r', ['r' => (int) $runId]);
     }
 
-    /** Sum of unpaid invoice balances, converted to the base currency. */
+    /** Unpaid invoice balances grouped by their own currency (raw amounts, never converted). */
+    private function outstandingRows(): array
+    {
+        return App::db()->fetchAll(
+            "SELECT currency, COALESCE(SUM(total - amount_paid),0) AS due, COUNT(*) AS n FROM invoices
+             WHERE deleted_at IS NULL AND status IN ('sent','partial') GROUP BY currency ORDER BY due DESC"
+        );
+    }
+
+    /**
+     * Outstanding receivables per currency, each with its base-currency value when a rate is known.
+     * base_due is null when there is no rate yet (so the UI can show the raw amount and flag it,
+     * rather than pretend 1 AED = 1 PKR).
+     * @return list<array{currency:string,due:float,rate:?float,base_due:?float}>
+     */
+    public function outstandingByCurrency(): array
+    {
+        $out = [];
+        foreach ($this->outstandingRows() as $r) {
+            $cur = (string) $r['currency'];
+            $due = (float) $r['due'];
+            $rate = $this->currency()->rateToBase($cur);
+            $out[] = [
+                'currency' => $cur,
+                'due' => round($due, 2),
+                'rate' => $rate,
+                'base_due' => $rate === null ? null : round($due * $rate, 2),
+            ];
+        }
+        return $out;
+    }
+
+    /** Sum of unpaid invoice balances in the base currency; excludes currencies with no known rate. */
     public function outstandingReceivables(): float
     {
-        $rows = App::db()->fetchAll(
-            "SELECT currency, COALESCE(SUM(total - amount_paid),0) AS due FROM invoices
-             WHERE deleted_at IS NULL AND status IN ('sent','partial') GROUP BY currency"
-        );
         $total = 0.0;
-        foreach ($rows as $r) {
-            $rate = $this->currency()->rateToBase((string) $r['currency']) ?? 1.0;
-            $total += (float) $r['due'] * $rate;
+        foreach ($this->outstandingByCurrency() as $r) {
+            if ($r['base_due'] !== null) {
+                $total += $r['base_due'];
+            }
         }
         return round($total, 2);
     }

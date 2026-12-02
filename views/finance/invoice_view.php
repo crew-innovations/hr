@@ -1,6 +1,7 @@
 <?php
-/** @var array $invoice @var string $base */
+/** @var array $invoice @var string $base @var float|null $suggested_rate */
 $i = $invoice; $money = static fn ($n) => number_format((float) $n, 2);
+$foreign = strtoupper((string) $i['currency']) !== strtoupper($base);
 $cur = static fn ($n) => $i['currency'] . ' ' . number_format((float) $n, 2);
 $balance = (float) $i['total'] - (float) $i['amount_paid'];
 ?>
@@ -48,7 +49,14 @@ $balance = (float) $i['total'] - (float) $i['amount_paid'];
             <form method="post" action="<?= e(url('/finance/payments')) ?>" style="margin-top:12px"><?= csrf_field() ?>
                 <input type="hidden" name="direction" value="in"><input type="hidden" name="invoice_id" value="<?= (int) $i['id'] ?>"><input type="hidden" name="currency" value="<?= e($i['currency']) ?>">
                 <div class="field"><label>Record payment (<?= e($i['currency']) ?>)</label><input name="amount" type="number" step="0.01" min="0" value="<?= e($money($balance)) ?>" required></div>
-                <div class="field"><label>Date</label><input name="paid_on" type="date" value="<?= e(date('Y-m-d')) ?>" required></div>
+                <div class="field"><label>Date received</label><input name="paid_on" type="date" value="<?= e(date('Y-m-d')) ?>" required></div>
+                <?php if ($foreign): ?>
+                    <div class="field">
+                        <label>Exchange rate <span class="muted small">(1 <?= e($i['currency']) ?> = ? <?= e($base) ?>)</span></label>
+                        <input name="rate" type="number" step="0.00000001" min="0" value="<?= $suggested_rate !== null ? e(rtrim(rtrim(number_format((float) $suggested_rate, 8, '.', ''), '0'), '.')) : '' ?>"<?= $suggested_rate === null ? ' placeholder="type the rate, e.g. 75.5" required' : '' ?>>
+                        <div class="small muted"><?= $suggested_rate !== null ? 'Suggested rate shown — change it to the rate you actually got.' : 'No automatic rate for ' . e($i['currency']) . '/' . e($base) . ' — enter the rate your bank gave.' ?></div>
+                    </div>
+                <?php endif; ?>
                 <div class="field"><label>Method</label><input name="method" placeholder="Bank / Wise / cash" maxlength="40"></div>
                 <div class="field"><label>Counter</label><input name="counter" placeholder="Office / account" maxlength="80"></div>
                 <button class="btn btn-primary btn-block" type="submit">Add payment</button>

@@ -177,6 +177,31 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertSame('Plain Co', $svc->dec('Plain Co'));
     }
 
+    public function testOutstandingByCurrencyDoesNotFakeMissingRates(): void
+    {
+        // An AED invoice is outstanding while the books are kept in PKR, with NO AED->PKR rate saved.
+        $c = $this->client('Dubai Co', 'AED');
+        App::get(InvoiceService::class)->save(
+            ['client_id' => $c, 'currency' => 'AED', 'issue_date' => '2026-11-01', 'status' => 'sent'],
+            [['description' => 'Old pending', 'quantity' => 1, 'unit_price' => 950]], null, 1
+        );
+        $this->db->update('invoices', ['status' => 'sent'], ['client_id' => $c]);
+
+        $fin = App::get(FinanceService::class);
+        $rows = $fin->outstandingByCurrency();
+        $this->assertSame('AED', $rows[0]['currency']);
+        $this->assertSame(950.0, $rows[0]['due']);
+        $this->assertNull($rows[0]['rate'], 'no AED->PKR rate is known');
+        $this->assertNull($rows[0]['base_due'], 'must not invent a 1:1 conversion');
+        // the base total excludes the unconvertible currency rather than counting AED 950 as PKR 950
+        $this->assertSame(0.0, $fin->outstandingReceivables());
+
+        // once a rate exists, it converts correctly
+        $this->db->insert('currency_rates', ['base' => 'PKR', 'quote' => 'AED', 'rate' => '75.50000000', 'as_of' => date('Y-m-d'), 'fetched_at' => date('Y-m-d H:i:s')]);
+        $fin2 = new FinanceService();
+        $this->assertSame(71725.0, $fin2->outstandingReceivables(), '950 AED * 75.5');
+    }
+
     public function testEncryptedTotpSecretFitsUsersColumn(): void
     {
         // Regression: the encrypted TOTP secret is ~83 chars; the column must hold it

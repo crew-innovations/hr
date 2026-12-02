@@ -18,9 +18,17 @@ $next = $period->next()->key();
     <div class="card stat"><div class="stat-label">Outgoing (payments)</div><div class="stat-value"><?= e($cur($summary['outgoing'])) ?></div></div>
     <div class="card stat"><div class="stat-label">Payroll (salaries)</div><div class="stat-value"><?= e($cur($summary['payroll'])) ?></div></div>
     <div class="card stat"><div class="stat-label">Net</div><div class="stat-value" style="color:<?= $summary['net'] >= 0 ? '#16a34a' : '#dc2626' ?>"><?= e($cur($summary['net'])) ?></div></div>
-    <div class="card stat"><div class="stat-label">Outstanding (receivable)</div><div class="stat-value"><?= e($cur($summary['outstanding'])) ?></div></div>
+    <div class="card stat"><div class="stat-label">Outstanding (receivable)</div><div class="stat-value"><?= e($cur($summary['outstanding'])) ?></div>
+        <?php if (!empty($summary['outstanding_by_currency'])): ?>
+            <div class="small muted" style="margin-top:4px;line-height:1.5">
+                <?php foreach ($summary['outstanding_by_currency'] as $o): if ((float) $o['due'] <= 0) { continue; } ?>
+                    <div><?= e($o['currency'] . ' ' . $money($o['due'])) ?><?= $o['base_due'] === null ? ' <span style="color:#dc2626">· no ' . e($base) . ' rate yet</span>' : '' ?></div>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
+    </div>
 </div>
-<p class="small muted" style="margin:6px 2px 16px">All figures are shown in your base currency (<?= e($base) ?>). Net = incoming − outgoing − payroll.</p>
+<p class="small muted" style="margin:6px 2px 16px">Totals are shown in your base currency (<?= e($base) ?>). Net = incoming − outgoing − payroll. Pending invoices in a currency with no saved rate are listed in their own currency until you record a payment (with its rate) or save a rate.</p>
 
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start">
     <div class="card">

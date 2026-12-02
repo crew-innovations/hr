@@ -406,8 +406,12 @@ final class FinanceController extends Controller
         }
         $invoice = App::get(InvoiceService::class)->find($this->intParam($id)) ?? throw new HttpException(404);
         $this->assertClientAllowed((int) $invoice['client_id']);
+        $cur = App::get(CurrencyService::class);
+        // A suggested rate for the "record payment" box when the invoice is not in the base currency
+        // (e.g. an AED invoice while the books are kept in PKR). Null means type one in by hand.
+        $suggestedRate = $cur->rateToBase((string) $invoice['currency']);
         return $this->view('finance/invoice_view', ['title' => 'Invoice ' . $invoice['invoice_number'], 'invoice' => $invoice,
-            'base' => App::get(CurrencyService::class)->base(), 'full' => $this->canFull()]);
+            'base' => $cur->base(), 'suggested_rate' => $suggestedRate, 'full' => $this->canFull()]);
     }
 
     public function invoicePdf(Request $request, string $id): Response
@@ -492,7 +496,8 @@ final class FinanceController extends Controller
             return $r;
         }
         $data = $request->all();
-        $backTo = '/finance/payments';
+        // Recording against an invoice (e.g. from the invoice page) returns to that invoice.
+        $backTo = !empty($data['invoice_id']) ? '/finance/invoices/' . (int) $data['invoice_id'] : '/finance/payments';
         if (!App::auth()->can('finance.manage')) {
             // accounts person: may ONLY record an incoming payment against one of their own invoices
             if (!App::auth()->can('finance.invoices')) {
