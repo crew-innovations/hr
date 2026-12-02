@@ -177,6 +177,22 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertSame('Plain Co', $svc->dec('Plain Co'));
     }
 
+    public function testEncryptedTotpSecretFitsUsersColumn(): void
+    {
+        // Regression: the encrypted TOTP secret is ~83 chars; the column must hold it
+        // (it was once VARCHAR(64), overflowing and 500-ing the 2FA setup screen).
+        $totp = App::get(TotpService::class);
+        $secret = $totp->generateSecret();
+        $cipher = \App\Support\Crypto::encrypt($secret);
+        $this->assertGreaterThan(64, strlen($cipher), 'encrypted secret is longer than the old column');
+        $uid = (int) $this->db->fetchValue("SELECT id FROM users WHERE email = 'admin@example.com'");
+        $this->db->update('users', ['totp_secret' => $cipher], ['id' => $uid]);
+        // stored without truncation -> decrypts back to the exact secret
+        $stored = (string) $this->db->fetchValue('SELECT totp_secret FROM users WHERE id = :id', ['id' => $uid]);
+        $this->assertSame($cipher, $stored, 'ciphertext stored intact (no truncation)');
+        $this->assertSame($secret, \App\Support\Crypto::decrypt($stored));
+    }
+
     public function testTotpVerifiesRfc6238Vector(): void
     {
         $totp = App::get(TotpService::class);
