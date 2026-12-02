@@ -121,6 +121,30 @@ final class FinanceController extends Controller
         return $this->redirect('/finance', 'Two-factor authentication is on. You can now open the finance module.');
     }
 
+    /** Clears your own 2FA so you can scan a fresh QR (lost/changed phone). */
+    public function twoFactorReset(Request $request): Response
+    {
+        $this->assertModuleOn();
+        $user = $this->user();
+        $this->db()->update('users', ['totp_secret' => null, 'totp_enabled' => 0, 'totp_confirmed_at' => null], ['id' => $user['id']]);
+        Session::forget(self::SESSION_2FA);
+        App::audit()->log('finance.2fa_reset', 'user', (int) $user['id'], 'Reset own finance 2FA', null, null, (int) $user['id']);
+        return $this->redirect('/finance/2fa/setup', 'Scan the new QR code to set up your authenticator again.');
+    }
+
+    /** An admin resets another user's 2FA (e.g. an accounts person who lost their phone). */
+    public function resetUser2fa(Request $request, string $id): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        $uid = $this->intParam($id);
+        $this->db()->update('users', ['totp_secret' => null, 'totp_enabled' => 0, 'totp_confirmed_at' => null], ['id' => $uid]);
+        App::audit()->log('finance.2fa_reset', 'user', $uid, 'Reset finance 2FA for user #' . $uid, null, null, $this->userId());
+        return $this->redirect('/finance/access', '2FA reset — they will scan a new QR the next time they open finance.');
+    }
+
     public function twoFactorChallenge(Request $request): Response
     {
         $this->assertModuleOn();
@@ -270,7 +294,7 @@ final class FinanceController extends Controller
         }
         // users who have the invoice-only permission through their role (and are not full-access / super admin)
         $staff = $this->db()->fetchAll(
-            "SELECT DISTINCT u.id, u.name, u.email, e.full_name AS employee_name
+            "SELECT DISTINCT u.id, u.name, u.email, u.totp_enabled, e.full_name AS employee_name
              FROM users u JOIN roles r ON r.id = u.role_id
              JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id
              LEFT JOIN employees e ON e.id = u.employee_id

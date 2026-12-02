@@ -123,12 +123,14 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/finance/2fa/setup', [C\FinanceController::class, 'twoFactorEnable'], ['can:finance.view|finance.invoices']);
         $r->get('/finance/2fa', [C\FinanceController::class, 'twoFactorChallenge'], ['can:finance.view|finance.invoices']);
         $r->post('/finance/2fa', [C\FinanceController::class, 'twoFactorVerify'], ['can:finance.view|finance.invoices', 'throttle:10,1']);
+        $r->post('/finance/2fa/reset', [C\FinanceController::class, 'twoFactorReset'], ['can:finance.view|finance.invoices', 'throttle:5,10']);
         $r->get('/finance', [C\FinanceController::class, 'dashboard'], ['can:finance.view|finance.invoices']);
         $r->get('/finance/clients', [C\FinanceController::class, 'clients'], ['can:finance.view']);
         $r->post('/finance/clients', [C\FinanceController::class, 'saveClient'], ['can:finance.manage']);
         $r->post('/finance/clients/{id}/delete', [C\FinanceController::class, 'deleteClient'], ['can:finance.manage']);
         $r->get('/finance/access', [C\FinanceController::class, 'access'], ['can:finance.view']);
         $r->post('/finance/access', [C\FinanceController::class, 'saveAccess'], ['can:finance.manage']);
+        $r->post('/finance/access/{id}/reset-2fa', [C\FinanceController::class, 'resetUser2fa'], ['can:finance.manage']);
         $r->get('/finance/invoices', [C\FinanceController::class, 'invoices'], ['can:finance.view|finance.invoices']);
         $r->get('/finance/invoices/new', [C\FinanceController::class, 'invoiceForm'], ['can:finance.view|finance.invoices']);
         $r->post('/finance/invoices', [C\FinanceController::class, 'saveInvoice'], ['can:finance.view|finance.invoices']);
