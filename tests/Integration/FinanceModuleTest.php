@@ -177,6 +177,37 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertSame('Plain Co', $svc->dec('Plain Co'));
     }
 
+    public function testNovemberInvoicePaidInDecemberCountsInDecember(): void
+    {
+        // Rate known so the AED payment converts; books kept in PKR.
+        $this->db->insert('currency_rates', ['base' => 'PKR', 'quote' => 'AED', 'rate' => '75.00000000', 'as_of' => date('Y-m-d'), 'fetched_at' => date('Y-m-d H:i:s')]);
+        $c = $this->client('Dubai Co', 'AED');
+        $inv = App::get(InvoiceService::class)->save(
+            ['client_id' => $c, 'currency' => 'AED', 'issue_date' => '2026-11-01', 'due_date' => '2026-11-10'],
+            [['description' => 'Nov work', 'quantity' => 1, 'unit_price' => 1000]], null, 1
+        );
+        // the client pays on 2 December, at the December rate the user types in
+        App::get(PaymentService::class)->record(
+            ['direction' => 'in', 'invoice_id' => $inv['id'], 'currency' => 'AED', 'amount' => '1000', 'rate' => '75', 'paid_on' => '2026-12-02'],
+            1
+        );
+        $fin = App::get(FinanceService::class);
+        $this->assertSame(0.0, $fin->monthlySummary(Period::fromString('2026-11'))['incoming'], 'November sees nothing — money not in yet');
+        $this->assertSame(75000.0, $fin->monthlySummary(Period::fromString('2026-12'))['incoming'], 'counts in December at the December rate (1000 AED * 75)');
+        // the invoice itself is now paid
+        $this->assertSame('paid', $this->db->fetchValue('SELECT status FROM invoices WHERE id = :id', ['id' => $inv['id']]));
+    }
+
+    public function testIncomingPaymentWithoutInvoice(): void
+    {
+        // No invoice at all: direct money in (e.g. a cash sale / advance).
+        $pay = App::get(PaymentService::class);
+        $p = $pay->record(['direction' => 'in', 'currency' => 'PKR', 'amount' => '5000', 'paid_on' => '2026-12-02', 'counter' => 'Walk-in'], 1);
+        $this->assertNull($p['invoice_id']);
+        $this->assertSame('5000.00', $p['amount']);
+        $this->assertSame(5000.0, App::get(FinanceService::class)->monthlySummary(Period::fromString('2026-12'))['incoming']);
+    }
+
     public function testOutstandingByCurrencyDoesNotFakeMissingRates(): void
     {
         // An AED invoice is outstanding while the books are kept in PKR, with NO AED->PKR rate saved.
