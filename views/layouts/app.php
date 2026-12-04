@@ -78,7 +78,7 @@ if (App\Core\App::settings()->bool('invoicing_enabled')) {
         $nav[] = ['url' => '/finance/clients', 'icon' => 'users', 'label' => 'Clients', 'can' => 'finance.view'];
         $nav[] = ['url' => '/finance/expenses', 'icon' => 'receipt', 'label' => 'Expenses', 'can' => 'finance.view'];
         $nav[] = ['url' => '/finance/salaries', 'icon' => 'coins', 'label' => 'Salaries', 'can' => 'finance.view'];
-        $nav[] = ['url' => '/finance/khata', 'icon' => 'briefcase', 'label' => 'Owner khata', 'can' => 'finance.view'];
+        $nav[] = ['url' => '/finance/khata', 'icon' => 'briefcase', 'label' => 'Owner Drawings', 'can' => 'finance.view'];
         $nav[] = ['url' => '/finance/payments', 'icon' => 'list', 'label' => 'All payments', 'can' => 'finance.view'];
     } elseif (can('finance.invoices')) {
         $nav[] = ['section' => 'Finance'];

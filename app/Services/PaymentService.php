@@ -16,7 +16,7 @@ use App\Exceptions\BusinessRuleException;
  */
 class PaymentService
 {
-    public const OUT_CATEGORIES = ['rent', 'electricity', 'internet', 'utilities', 'renovation', 'salary', 'supplies', 'software', 'vendor', 'travel', 'marketing', 'tax', 'bank_charges', 'refund', 'other'];
+    public const OUT_CATEGORIES = ['rent', 'electricity', 'internet', 'utilities', 'renovation', 'cleaning', 'food', 'salary', 'supplies', 'software', 'vendor', 'travel', 'marketing', 'tax', 'bank_charges', 'refund', 'other'];
 
     private function currency(): CurrencyService
     {

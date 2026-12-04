@@ -89,7 +89,7 @@ class OwnerKhataService
         }
         App::db()->insert('owner_entries', [
             'owner_id' => $ownerId, 'kind' => $kind, 'amount' => number_format($amount, 2, '.', ''),
-            'currency' => App::get(CurrencyService::class)->base(), 'entry_date' => $date,
+            'currency' => 'PKR', 'entry_date' => $date, // owner drawings are always tracked in PKR
             'note' => trim((string) ($data['note'] ?? '')) ?: null, 'created_by' => $userId,
         ]);
         App::audit()->log('owner.' . $kind, 'owner_account', $ownerId,

@@ -58,9 +58,11 @@ class PayeeService
             throw ValidationException::withMessage('name', 'Enter a name.');
         }
         $monthly = trim((string) ($data['monthly_amount'] ?? '')) !== '' ? round((float) $data['monthly_amount'], 2) : null;
+        $category = in_array($data['category'] ?? '', PaymentService::OUT_CATEGORIES, true) ? (string) $data['category'] : 'salary';
         $row = [
             'name' => mb_substr($name, 0, 190),
             'role' => trim((string) ($data['role'] ?? '')) ?: null,
+            'category' => $category,
             'monthly_amount' => $monthly !== null ? number_format($monthly, 2, '.', '') : null,
             'currency' => App::get(CurrencyService::class)->base(),
             'active' => array_key_exists('active', $data) ? (!empty($data['active']) ? 1 : 0) : 1,
@@ -90,7 +92,7 @@ class PayeeService
         App::get(PaymentService::class)->record([
             'direction' => 'out',
             'payee_id' => $payeeId,
-            'category' => 'salary',
+            'category' => (string) ($payee['category'] ?? 'salary'),
             'currency' => $payee['currency'],
             'amount' => $data['amount'] ?? 0,
             'paid_on' => $data['paid_on'] ?? date('Y-m-d'),

@@ -1,12 +1,13 @@
 <?php
 /** @var array $accounts @var array|null $open @var array $entries @var bool $canAddOpen @var array|null $editing @var array $users @var string $base */
+$ccy = 'PKR'; // owner drawings are always tracked in PKR
 $money = static fn ($n) => number_format((float) $n, 2);
-$cur = static fn ($n) => $base . ' ' . number_format((float) $n, 2);
+$cur = static fn ($n) => $ccy . ' ' . number_format((float) $n, 2);
 $canManage = can('finance.manage');
 $e = $editing ?? [];
 ?>
-<div class="page-head"><h1>Owner khata</h1></div>
-<div class="alert alert-info mt-2"><?= icon('info') ?><div>A personal running account for each owner who takes company money for personal use. <b>Withdraw</b> = money taken; <b>Deposit</b> = money returned. The <b>balance</b> is what is still owed to the company. These are owner drawings, <b>not</b> company expenses, so they are kept separate and do not change the income/expense totals. Amounts in <?= e($base) ?>.</div></div>
+<div class="page-head"><h1>Owner Drawings</h1></div>
+<div class="alert alert-info mt-2"><?= icon('info') ?><div>A personal running account for each owner who takes company money for personal use. <b>Withdraw</b> = money taken; <b>Deposit</b> = money returned. The <b>balance</b> is what is still owed to the company. These are owner drawings, <b>not</b> company expenses, so they are kept separate and do not change the income/expense totals. Always in <b>PKR</b>.</div></div>
 
 <div class="card" style="margin:12px 0">
     <table class="table"><thead><tr><th>Owner</th><th style="text-align:right">Withdrawn</th><th style="text-align:right">Returned</th><th style="text-align:right">Balance (owes)</th><th></th></tr></thead><tbody>
@@ -35,7 +36,7 @@ $e = $editing ?? [];
                 <form method="post" action="<?= e(url('/finance/khata/' . (int) $open['id'] . '/entry')) ?>"><?= csrf_field() ?>
                     <div class="form-grid-3" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
                         <div class="field"><label>Type</label><select name="kind"><option value="withdraw">Withdraw (took money)</option><option value="deposit">Deposit (returned money)</option></select></div>
-                        <div class="field"><label>Amount (<?= e($base) ?>)</label><input name="amount" type="number" step="0.01" min="0" required></div>
+                        <div class="field"><label>Amount (<?= e($ccy) ?>)</label><input name="amount" type="number" step="0.01" min="0" required></div>
                         <div class="field"><label>Date</label><input name="entry_date" type="date" value="<?= e(date('Y-m-d')) ?>" required></div>
                     </div>
                     <div class="field"><label>Note</label><input name="note" maxlength="500" placeholder="e.g. personal use"></div>

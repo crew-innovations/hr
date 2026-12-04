@@ -47,7 +47,7 @@ $next = $period->next()->key();
     <?php if (can('finance.manage')): ?>
     <div class="card card-body">
         <h2 style="margin-top:0">Record an expense</h2>
-        <p class="small muted">Money going out — rent, bills, supplies, renovation, etc. Default currency is your base (<?= e($base) ?>).</p>
+        <p class="small muted">Money going out — rent, bills, cleaning, food, renovation, etc. Defaults to <b>PKR</b>; you can pick another currency if an expense was paid in it.</p>
         <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
             <?php foreach (['rent' => 'Rent', 'electricity' => 'Electricity', 'internet' => 'Internet', 'renovation' => 'Renovation', 'supplies' => 'Supplies'] as $qk => $qlabel): ?>
                 <button type="button" class="btn btn-xs quick-cat" data-cat="<?= e($qk) ?>"><?= e($qlabel) ?></button>
@@ -57,7 +57,7 @@ $next = $period->next()->key();
             <div class="field"><label for="e-cat">Category</label>
                 <select id="e-cat" name="category"><?php foreach ($categories as $cat): ?><option value="<?= e($cat) ?>"<?= $cat === 'other' ? ' selected' : '' ?>><?= e($label($cat)) ?></option><?php endforeach; ?></select></div>
             <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
-                <div class="field"><label for="e-cur">Currency</label><select id="e-cur" name="currency"><?php foreach ($currencies as $cc): ?><option value="<?= e($cc) ?>"<?= $cc === $base ? ' selected' : '' ?>><?= e($cc) ?></option><?php endforeach; ?></select></div>
+                <div class="field"><label for="e-cur">Currency</label><select id="e-cur" name="currency"><?php foreach ($currencies as $cc): ?><option value="<?= e($cc) ?>"<?= $cc === 'PKR' ? ' selected' : '' ?>><?= e($cc) ?></option><?php endforeach; ?></select></div>
                 <div class="field"><label for="e-amt">Amount</label><input id="e-amt" name="amount" type="number" step="0.01" min="0" required></div>
             </div>
             <div class="field"><label for="e-rate">Exchange rate to <?= e($base) ?> <span class="muted small">(blank = auto / 1 if same)</span></label><input id="e-rate" name="rate" type="number" step="0.00000001" min="0" placeholder="auto"></div>

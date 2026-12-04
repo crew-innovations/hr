@@ -710,6 +710,7 @@ final class FinanceController extends Controller
             'editing' => $editId ? $svc->find($editId) : null,
             'openPayee' => $openId ? $svc->find($openId) : null,
             'openPayouts' => $openId ? $svc->payouts($openId) : [],
+            'categories' => PaymentService::OUT_CATEGORIES,
             'base' => App::get(CurrencyService::class)->base(),
         ]);
     }
@@ -765,7 +766,7 @@ final class FinanceController extends Controller
         }
         $open = $openId ? $svc->find((int) $openId) : null;
         return $this->view('finance/khata', [
-            'title' => 'Owner khata',
+            'title' => 'Owner Drawings',
             'accounts' => $accounts,
             'open' => $open,
             'entries' => $open ? $svc->entries((int) $open['id']) : [],

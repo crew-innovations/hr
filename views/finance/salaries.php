@@ -1,6 +1,7 @@
 <?php
-/** @var \App\Support\Period $period @var array $payees @var array|null $editing @var array|null $openPayee @var array $openPayouts @var string $base */
+/** @var \App\Support\Period $period @var array $payees @var array|null $editing @var array|null $openPayee @var array $openPayouts @var array $categories @var string $base */
 $money = static fn ($n) => number_format((float) $n, 2);
+$catLabel = static fn ($c) => ucwords(str_replace('_', ' ', (string) $c));
 $cur = static fn ($n) => $base . ' ' . number_format((float) $n, 2);
 $prev = $period->previous()->key();
 $next = $period->next()->key();
@@ -88,6 +89,9 @@ $val = static fn (string $k, $d = '') => e((string) ($e[$k] ?? $d));
             <?php if ($editing): ?><input type="hidden" name="id" value="<?= (int) $editing['id'] ?>"><?php endif; ?>
             <div class="field"><label for="s-name">Name *</label><input id="s-name" name="name" value="<?= $val('name') ?>" required maxlength="190" placeholder="e.g. Imran (CEO)"></div>
             <div class="field"><label for="s-role">Role / note</label><input id="s-role" name="role" value="<?= $val('role') ?>" maxlength="120" placeholder="CEO / Cleaner / Ex-employee"></div>
+            <div class="field"><label for="s-cat">Counts as expense</label>
+                <select id="s-cat" name="category"><?php foreach ($categories as $cat): $sel = ($e['category'] ?? 'salary') === $cat; ?><option value="<?= e($cat) ?>"<?= $sel ? ' selected' : '' ?>><?= e($catLabel($cat)) ?></option><?php endforeach; ?></select>
+                <div class="small muted">e.g. the cleaner's pay as <b>Cleaning</b>; staff as <b>Salary</b>.</div></div>
             <div class="field"><label for="s-amt">Expected per month <span class="muted small">(blank = ad-hoc)</span></label><input id="s-amt" name="monthly_amount" type="number" step="0.01" min="0" value="<?= $editing && $e['monthly_amount'] !== null ? e(rtrim(rtrim((string) $e['monthly_amount'], '0'), '.')) : '' ?>" placeholder="<?= e($base) ?> amount"></div>
             <div class="field"><label for="s-notes">Notes</label><textarea id="s-notes" name="notes" rows="2" maxlength="500"><?= $val('notes') ?></textarea></div>
             <button class="btn btn-primary btn-block" type="submit"><?= $editing ? 'Update' : 'Add person' ?></button>

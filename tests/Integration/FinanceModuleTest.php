@@ -196,10 +196,11 @@ final class FinanceModuleTest extends DatabaseTestCase
     public function testPayeeLedgerTracksPartialPayments(): void
     {
         $svc = App::get(\App\Services\PayeeService::class);
-        // a cleaner with no fixed monthly amount, paid in bits
-        $cleaner = $svc->save(['name' => 'Cleaner', 'role' => 'Cleaner'], null, 1);
+        // a cleaner with no fixed monthly amount, paid in bits — categorised as a cleaning expense
+        $cleaner = $svc->save(['name' => 'Cleaner', 'role' => 'Cleaner', 'category' => 'cleaning'], null, 1);
         $svc->pay($cleaner, ['amount' => '1000', 'paid_on' => '2026-12-02'], 1);
         $svc->pay($cleaner, ['amount' => '2000', 'paid_on' => '2026-12-10'], 1);
+        $this->assertSame('cleaning', $this->db->fetchValue('SELECT category FROM payments WHERE payee_id = :id LIMIT 1', ['id' => $cleaner]), 'cleaner payouts count as cleaning, not salary');
         // a CEO with an expected monthly amount, partly paid
         $ceo = $svc->save(['name' => 'CEO', 'role' => 'CEO', 'monthly_amount' => '100000'], null, 1);
         $svc->pay($ceo, ['amount' => '40000', 'paid_on' => '2026-12-03'], 1);
@@ -230,6 +231,7 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertSame(70000.0, $acct['withdrawn']);
         $this->assertSame(30000.0, $acct['returned']);
         $this->assertSame(40000.0, $acct['balance'], 'owes 70000-30000');
+        $this->assertSame('PKR', $this->db->fetchValue('SELECT currency FROM owner_entries ORDER BY id LIMIT 1'), 'owner drawings are in PKR');
 
         // drawings are NOT company expenses: the outgoing total is unaffected
         $this->assertSame(0.0, App::get(FinanceService::class)->monthlySummary(Period::fromString('2026-12'))['outgoing']);
