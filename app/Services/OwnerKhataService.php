@@ -48,10 +48,10 @@ class OwnerKhataService
         );
     }
 
-    /** True when $userId may add to the account: full finance manager, or the linked owner themselves. */
+    /** True when $userId may add to the account: HR/finance staff (view or manage), or the linked owner. */
     public function canAddFor(array $account, int $userId): bool
     {
-        return App::auth()->can('finance.manage') || (int) ($account['user_id'] ?? 0) === $userId;
+        return App::auth()->can('finance.view') || App::auth()->can('finance.manage') || (int) ($account['user_id'] ?? 0) === $userId;
     }
 
     public function saveAccount(array $data, ?int $id, ?int $userId): int

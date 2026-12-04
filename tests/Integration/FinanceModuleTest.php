@@ -234,6 +234,10 @@ final class FinanceModuleTest extends DatabaseTestCase
         App::auth()->actingAs($empUserId);
         $this->assertTrue($svc->canAddFor($svc->find($mine), $empUserId), 'may add to own khata');
         $this->assertFalse($svc->canAddFor($svc->find($other), $empUserId), 'may not add to someone else\'s');
+
+        // HR / finance staff (here the admin with finance.view) may add to any owner's khata
+        App::auth()->actingAs($adminId);
+        $this->assertTrue($svc->canAddFor($svc->find($other), $adminId), 'HR/finance staff can add to any khata');
     }
 
     public function testPayrollCanExcludeTerminatedEmployees(): void
