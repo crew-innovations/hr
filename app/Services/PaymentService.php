@@ -44,16 +44,18 @@ class PaymentService
             throw ValidationException::withMessage('paid_on', 'Choose a valid date.');
         }
 
+        // Incoming money is measured in the incoming currency (e.g. AED); outgoing in the home currency (PKR).
+        $target = $this->currency()->targetFor($direction);
         // rate: a hand-typed rate always wins; otherwise fetch/cache; otherwise refuse (ask for it)
         $rate = isset($data['rate']) && trim((string) $data['rate']) !== '' ? (float) $data['rate'] : null;
         if ($rate !== null && $rate <= 0) {
             throw ValidationException::withMessage('rate', 'The exchange rate must be greater than zero.');
         }
         if ($rate === null) {
-            $rate = $this->currency()->rateToBase($currency, $paidOn);
+            $rate = $this->currency()->rateTo($currency, $target, $paidOn);
         }
         if ($rate === null) {
-            throw ValidationException::withMessage('rate', 'Could not get an exchange rate for ' . $currency . ' automatically. Please type the rate (1 ' . $currency . ' = ? ' . $this->currency()->base() . ').');
+            throw ValidationException::withMessage('rate', 'Could not get an exchange rate for ' . $currency . ' automatically. Please type the rate (1 ' . $currency . ' = ? ' . $target . ').');
         }
         $baseAmount = round($amount * $rate, 2);
 

@@ -1,6 +1,8 @@
 <?php
-/** @var ?string $direction @var array $payments @var array $clients @var array $openInvoices @var array $currencies @var array $categories @var string $base */
+/** @var ?string $direction @var array $payments @var array $clients @var array $openInvoices @var array $currencies @var array $categories @var string $base @var string $incomingCurrency */
 $money = static fn ($n) => number_format((float) $n, 2);
+// incoming money is measured in the incoming currency (AED), outgoing in the home currency (PKR)
+$domCur = static fn (array $p) => ($p['direction'] ?? 'out') === 'in' ? $incomingCurrency : $base;
 // Who the payment is with: the client's company, else their name, else the payee, else the counter/category.
 $who = static function (array $p): string {
     foreach ([$p['client_company'] ?? '', $p['client_name'] ?? '', $p['payee_name'] ?? '', $p['counter'] ?? '', $p['category'] ?? ''] as $v) {
@@ -19,14 +21,14 @@ $who = static function (array $p): string {
 </div>
 
 <div style="display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start">
-    <div class="card"><table class="table"><thead><tr><th>Date</th><th>Dir</th><th>Amount</th><th>In <?= e($base) ?></th><th>For</th><th></th></tr></thead><tbody>
+    <div class="card"><table class="table"><thead><tr><th>Date</th><th>Dir</th><th>Amount</th><th>Converted</th><th>For</th><th></th></tr></thead><tbody>
         <?php if (!$payments): ?><tr><td colspan="6" class="muted">No payments.</td></tr><?php endif; ?>
         <?php foreach ($payments as $p): ?>
             <tr>
                 <td><?= e(format_date($p['paid_on'], 'd M Y')) ?></td>
                 <td><?= $p['direction'] === 'in' ? '<span class="badge badge-green">IN</span>' : '<span class="badge badge-gray">OUT</span>' ?></td>
                 <td><b><?= e($p['currency'] . ' ' . $money($p['amount'])) ?></b><?= (float) $p['rate_to_base'] != 1.0 ? '<div class="small muted">@ ' . e(rtrim(rtrim($p['rate_to_base'], '0'), '.')) . '</div>' : '' ?></td>
-                <td><?= e($money($p['base_amount'])) ?></td>
+                <td><?= e($domCur($p) . ' ' . $money($p['base_amount'])) ?></td>
                 <td class="small"><?= e($who($p)) ?><?= $p['direction'] === 'out' && $p['category'] ? '<div class="muted">' . e(ucwords(str_replace('_', ' ', (string) $p['category']))) . '</div>' : '' ?></td>
                 <td style="text-align:right"><?php if (can('finance.manage')): ?><form class="inline-form" method="post" action="<?= e(url('/finance/payments/' . $p['id'] . '/delete')) ?>" data-confirm="Delete this payment?"><?= csrf_field() ?><button class="btn btn-xs"><?= icon('trash', 'icon icon-sm') ?></button></form><?php endif; ?></td>
             </tr>
@@ -48,7 +50,7 @@ $who = static function (array $p): string {
                 <div class="field"><label for="p-cur">Currency</label><select id="p-cur" name="currency"><?php foreach ($currencies as $cc): ?><option value="<?= e($cc) ?>"><?= e($cc) ?></option><?php endforeach; ?></select></div>
                 <div class="field"><label for="p-amt">Amount</label><input id="p-amt" name="amount" type="number" step="0.01" min="0" required></div>
             </div>
-            <div class="field"><label for="p-rate">Exchange rate to <?= e($base) ?> <span class="muted small">(blank = auto)</span></label><input id="p-rate" name="rate" type="number" step="0.00000001" min="0" placeholder="auto"></div>
+            <div class="field"><label for="p-rate">Exchange rate <span class="muted small">(blank = auto; incoming → <?= e($incomingCurrency) ?>, outgoing → <?= e($base) ?>)</span></label><input id="p-rate" name="rate" type="number" step="0.00000001" min="0" placeholder="auto"></div>
             <div class="field"><label for="p-date">Date</label><input id="p-date" name="paid_on" type="date" value="<?= e(date('Y-m-d')) ?>" required></div>
             <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
                 <div class="field"><label for="p-method">Method</label><input id="p-method" name="method" maxlength="40" placeholder="Bank / Wise / cash"></div>

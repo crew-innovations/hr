@@ -43,12 +43,13 @@ class FinanceService
         );
 
         return [
-            'base' => $base,
+            'base' => $base, // home currency for outgoing (expenses/salaries), e.g. PKR
+            'incoming_currency' => $this->currency()->incomingCurrency(), // e.g. AED
             'period' => $period->key(),
             'incoming' => round($incoming, 2),
             'outgoing' => round($outgoing, 2),
             'payroll' => round($payroll, 2),
-            'net' => round($incoming - $outgoing - $payroll, 2),
+            // incoming (AED) and outgoing (PKR) are different currencies and different domains — not netted
             'by_currency_in' => $byCurrencyIn,
             'by_counter' => $byCounter,
             'outstanding' => $this->outstandingReceivables(),
@@ -87,7 +88,8 @@ class FinanceService
         foreach ($this->outstandingRows() as $r) {
             $cur = (string) $r['currency'];
             $due = (float) $r['due'];
-            $rate = $this->currency()->rateToBase($cur);
+            // receivables are incoming money, so they are valued in the incoming currency (e.g. AED)
+            $rate = $this->currency()->rateToIncoming($cur);
             $out[] = [
                 'currency' => $cur,
                 'due' => round($due, 2),

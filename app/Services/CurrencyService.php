@@ -27,6 +27,19 @@ class CurrencyService
         return preg_match('/^[A-Z]{3}$/', $c) ? $c : 'PKR';
     }
 
+    /** The currency incoming money is kept in (e.g. AED — the UAE account). Incoming converts to this. */
+    public function incomingCurrency(): string
+    {
+        $c = strtoupper(trim((string) App::settings()->get('incoming_currency', 'AED')));
+        return preg_match('/^[A-Z]{3}$/', $c) ? $c : 'AED';
+    }
+
+    /** The currency a payment converts to, by direction: incoming -> incoming currency, outgoing -> home. */
+    public function targetFor(string $direction): string
+    {
+        return $direction === 'in' ? $this->incomingCurrency() : $this->base();
+    }
+
     public function autoFetch(): bool
     {
         return App::settings()->bool('fx_auto');
@@ -48,8 +61,20 @@ class CurrencyService
      */
     public function rateToBase(string $currency, ?string $onDate = null): ?float
     {
+        return $this->rateTo($currency, $this->base(), $onDate);
+    }
+
+    /** How many incoming-currency units 1 unit of $currency is worth (for incoming payments). */
+    public function rateToIncoming(string $currency, ?string $onDate = null): ?float
+    {
+        return $this->rateTo($currency, $this->incomingCurrency(), $onDate);
+    }
+
+    /** Generic: how many $target units 1 unit of $currency is worth. */
+    public function rateTo(string $currency, string $target, ?string $onDate = null): ?float
+    {
         $currency = $this->normalise($currency);
-        $base = $this->base();
+        $base = $this->normalise($target) ?: $this->base();
         if ($currency === '' || $currency === $base) {
             return 1.0;
         }
@@ -83,6 +108,13 @@ class CurrencyService
     public function toBase(float $amount, string $currency, ?float $rate = null): ?float
     {
         $rate ??= $this->rateToBase($currency);
+        return $rate === null ? null : round($amount * $rate, 2);
+    }
+
+    /** Converts an amount in $currency to the incoming currency (e.g. AED) for incoming money. */
+    public function toIncoming(float $amount, string $currency, ?float $rate = null): ?float
+    {
+        $rate ??= $this->rateToIncoming($currency);
         return $rate === null ? null : round($amount * $rate, 2);
     }
 
@@ -143,8 +175,8 @@ class CurrencyService
     /** A short, fixed list of common codes for dropdowns (plus whatever base is set). */
     public function common(): array
     {
-        $list = ['PKR', 'USD', 'EUR', 'GBP', 'AED', 'SAR', 'CAD', 'AUD', 'INR', 'CNY'];
-        array_unshift($list, $this->base());
+        $list = ['PKR', 'USD', 'EUR', 'GBP', 'AED', 'SAR', 'CAD', 'AUD', 'NZD', 'INR', 'CNY'];
+        array_unshift($list, $this->base(), $this->incomingCurrency());
         return array_values(array_unique($list));
     }
 

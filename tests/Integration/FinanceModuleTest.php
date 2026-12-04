@@ -97,15 +97,17 @@ final class FinanceModuleTest extends DatabaseTestCase
     public function testBaseAmountAndMonthlySummary(): void
     {
         $pay = App::get(PaymentService::class);
-        // USD 100 @ 280 = PKR 28000 incoming; PKR 5000 outgoing
-        $pay->record(['direction' => 'in', 'currency' => 'USD', 'amount' => '100', 'rate' => '280', 'paid_on' => '2026-11-10', 'counter' => 'Lahore'], 1);
+        // incoming is measured in AED: USD 100 @ 3.67 = AED 367; outgoing is PKR: 5000
+        $pay->record(['direction' => 'in', 'currency' => 'USD', 'amount' => '100', 'rate' => '3.67', 'paid_on' => '2026-11-10', 'counter' => 'Lahore'], 1);
         $pay->record(['direction' => 'out', 'currency' => 'PKR', 'amount' => '5000', 'paid_on' => '2026-11-12', 'category' => 'rent'], 1);
 
         $summary = App::get(FinanceService::class)->monthlySummary(Period::fromString('2026-11'));
-        $this->assertSame(28000.0, $summary['incoming']);
-        $this->assertSame(5000.0, $summary['outgoing']);
+        $this->assertSame(367.0, $summary['incoming'], 'incoming totalled in AED');
+        $this->assertSame('AED', $summary['incoming_currency']);
+        $this->assertSame(5000.0, $summary['outgoing'], 'outgoing totalled in PKR');
+        $this->assertSame('PKR', $summary['base']);
         $this->assertSame(0.0, $summary['payroll'], 'no payroll run this month');
-        $this->assertSame(23000.0, $summary['net']);
+        $this->assertArrayNotHasKey('net', $summary, 'incoming and outgoing are never netted');
         $this->assertSame('USD', $summary['by_currency_in'][0]['currency']);
     }
 
@@ -377,9 +379,9 @@ final class FinanceModuleTest extends DatabaseTestCase
 
     public function testIncomingPaymentWithoutInvoice(): void
     {
-        // No invoice at all: direct money in (e.g. a cash sale / advance).
+        // No invoice at all: direct money in (e.g. a cash sale), in the incoming currency (AED).
         $pay = App::get(PaymentService::class);
-        $p = $pay->record(['direction' => 'in', 'currency' => 'PKR', 'amount' => '5000', 'paid_on' => '2026-12-02', 'counter' => 'Walk-in'], 1);
+        $p = $pay->record(['direction' => 'in', 'currency' => 'AED', 'amount' => '5000', 'paid_on' => '2026-12-02', 'counter' => 'Walk-in'], 1);
         $this->assertNull($p['invoice_id']);
         $this->assertSame('5000.00', $p['amount']);
         $this->assertSame(5000.0, App::get(FinanceService::class)->monthlySummary(Period::fromString('2026-12'))['incoming']);
@@ -387,27 +389,27 @@ final class FinanceModuleTest extends DatabaseTestCase
 
     public function testOutstandingByCurrencyDoesNotFakeMissingRates(): void
     {
-        // An AED invoice is outstanding while the books are kept in PKR, with NO AED->PKR rate saved.
-        $c = $this->client('Dubai Co', 'AED');
+        // A CAD invoice is outstanding; incoming is measured in AED and NO CAD->AED rate is saved yet.
+        $c = $this->client('Canada Co', 'CAD');
         App::get(InvoiceService::class)->save(
-            ['client_id' => $c, 'currency' => 'AED', 'issue_date' => '2026-11-01', 'status' => 'sent'],
+            ['client_id' => $c, 'currency' => 'CAD', 'issue_date' => '2026-11-01'],
             [['description' => 'Old pending', 'quantity' => 1, 'unit_price' => 950]], null, 1
         );
         $this->db->update('invoices', ['status' => 'sent'], ['client_id' => $c]);
 
         $fin = App::get(FinanceService::class);
         $rows = $fin->outstandingByCurrency();
-        $this->assertSame('AED', $rows[0]['currency']);
+        $this->assertSame('CAD', $rows[0]['currency']);
         $this->assertSame(950.0, $rows[0]['due']);
-        $this->assertNull($rows[0]['rate'], 'no AED->PKR rate is known');
+        $this->assertNull($rows[0]['rate'], 'no CAD->AED rate is known');
         $this->assertNull($rows[0]['base_due'], 'must not invent a 1:1 conversion');
-        // the base total excludes the unconvertible currency rather than counting AED 950 as PKR 950
+        // the incoming total excludes the unconvertible currency rather than faking a rate
         $this->assertSame(0.0, $fin->outstandingReceivables());
 
-        // once a rate exists, it converts correctly
-        $this->db->insert('currency_rates', ['base' => 'PKR', 'quote' => 'AED', 'rate' => '75.50000000', 'as_of' => date('Y-m-d'), 'fetched_at' => date('Y-m-d H:i:s')]);
+        // once a CAD->AED rate exists, it converts correctly
+        $this->db->insert('currency_rates', ['base' => 'AED', 'quote' => 'CAD', 'rate' => '2.70000000', 'as_of' => date('Y-m-d'), 'fetched_at' => date('Y-m-d H:i:s')]);
         $fin2 = new FinanceService();
-        $this->assertSame(71725.0, $fin2->outstandingReceivables(), '950 AED * 75.5');
+        $this->assertSame(2565.0, $fin2->outstandingReceivables(), '950 CAD * 2.70 = AED');
     }
 
     public function testEncryptedTotpSecretFitsUsersColumn(): void

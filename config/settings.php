@@ -86,8 +86,10 @@ return [
     'finance' => [
         'invoicing_enabled' => ['label' => 'Enable the Invoicing & Finance module', 'type' => 'bool', 'default' => '0',
             'help' => 'Clients, invoices, incoming/outgoing payments in any currency, and a monthly money dashboard connected to payroll. Ships OFF. Opening the module also requires each user to pass Google Authenticator (2FA). Turn ON only when ready.'],
-        'base_currency' => ['label' => 'Base (reporting) currency', 'type' => 'string', 'default' => 'PKR',
-            'help' => '3-letter code (e.g. PKR, USD, EUR). Payments in other currencies are converted to this for the totals and "incoming this month".'],
+        'base_currency' => ['label' => 'Home currency — expenses, salaries, payouts', 'type' => 'string', 'default' => 'PKR',
+            'help' => '3-letter code (e.g. PKR). All OUTGOING money — expenses, salaries, owner drawings — is in this currency; the outgoing totals are shown in it.'],
+        'incoming_currency' => ['label' => 'Incoming currency — invoices & money received', 'type' => 'string', 'default' => 'AED',
+            'help' => '3-letter code (e.g. AED). All INCOMING money lands here (e.g. your UAE account), so invoices and received payments in other currencies (CAD, NZD...) are converted to this. Incoming and outgoing are kept separate and never converted into each other.'],
         'fx_auto' => ['label' => 'Fetch exchange rates automatically', 'type' => 'bool', 'default' => '1',
             'help' => 'When on, the rate for a foreign-currency payment is fetched and cached automatically. You can still type a rate by hand, which always wins. If the rate provider cannot be reached, you are asked to enter the rate.'],
         'fx_provider_url' => ['label' => 'Exchange-rate provider base URL', 'type' => 'string', 'default' => 'https://api.frankfurter.app',

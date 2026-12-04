@@ -430,11 +430,11 @@ final class FinanceController extends Controller
         $invoice = App::get(InvoiceService::class)->find($this->intParam($id)) ?? throw new HttpException(404);
         $this->assertClientAllowed((int) $invoice['client_id']);
         $cur = App::get(CurrencyService::class);
-        // A suggested rate for the "record payment" box when the invoice is not in the base currency
-        // (e.g. an AED invoice while the books are kept in PKR). Null means type one in by hand.
-        $suggestedRate = $cur->rateToBase((string) $invoice['currency']);
+        // Invoices are incoming money, measured in the incoming currency (e.g. AED). A CAD invoice paid
+        // in CAD converts to AED; an AED invoice needs no rate. Null means type the rate by hand.
+        $suggestedRate = $cur->rateToIncoming((string) $invoice['currency']);
         return $this->view('finance/invoice_view', ['title' => 'Invoice ' . $invoice['invoice_number'], 'invoice' => $invoice,
-            'base' => $cur->base(), 'suggested_rate' => $suggestedRate, 'full' => $this->canFull()]);
+            'base' => $cur->incomingCurrency(), 'suggested_rate' => $suggestedRate, 'full' => $this->canFull()]);
     }
 
     public function invoicePdf(Request $request, string $id): Response
@@ -510,6 +510,7 @@ final class FinanceController extends Controller
             'currencies' => App::get(CurrencyService::class)->common(),
             'categories' => PaymentService::OUT_CATEGORIES,
             'base' => App::get(CurrencyService::class)->base(),
+            'incomingCurrency' => App::get(CurrencyService::class)->incomingCurrency(),
         ]);
     }
 
