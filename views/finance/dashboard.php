@@ -87,7 +87,7 @@ $next = $period->next()->key();
             <?php if (!$recentPayments): ?><tr><td class="muted">No payments yet.</td></tr><?php endif; ?>
             <?php foreach ($recentPayments as $p): ?>
                 <tr><td><?= $p['direction'] === 'in' ? '<span class="badge badge-green">IN</span>' : '<span class="badge badge-gray">OUT</span>' ?>
-                    <?= e($p['currency'] . ' ' . $money($p['amount'])) ?><div class="small muted"><?= e($p['client_name'] ?? ($p['category'] ?? '')) ?> · <?= e(format_date($p['paid_on'], 'd M')) ?></div></td>
+                    <?= e($p['currency'] . ' ' . $money($p['amount'])) ?><div class="small muted"><?= e($p['client_company'] ?: ($p['client_name'] ?: ($p['payee_name'] ?? ($p['counter'] ?? ($p['category'] ?? ''))))) ?> · <?= e(format_date($p['paid_on'], 'd M')) ?></div></td>
                     <td style="text-align:right" class="small muted"><?= e($base . ' ' . $money($p['base_amount'])) ?></td></tr>
             <?php endforeach; ?>
         </tbody></table>

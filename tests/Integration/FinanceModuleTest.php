@@ -177,6 +177,22 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertSame('Plain Co', $svc->dec('Plain Co'));
     }
 
+    public function testPaymentListExposesCompanyAndPayeeForLabel(): void
+    {
+        // invoice payment -> list carries the client's company (and name), not just the invoice number
+        $cid = (int) $this->db->insert('clients', App::get(\App\Services\ClientService::class)->encryptRow([
+            'name' => 'Mr Shahzad', 'company' => 'Shahzad Trading',
+        ]) + ['currency' => 'AED']);
+        $this->db->insert('currency_rates', ['base' => 'PKR', 'quote' => 'AED', 'rate' => '75', 'as_of' => date('Y-m-d'), 'fetched_at' => date('Y-m-d H:i:s')]);
+        $inv = App::get(InvoiceService::class)->save(['client_id' => $cid, 'currency' => 'AED', 'issue_date' => '2026-12-01'],
+            [['description' => 'x', 'quantity' => 1, 'unit_price' => 1000]], null, 1);
+        App::get(PaymentService::class)->record(['direction' => 'in', 'invoice_id' => $inv['id'], 'currency' => 'AED', 'amount' => '1000', 'rate' => '75', 'paid_on' => '2026-12-03'], 1);
+
+        $row = App::get(PaymentService::class)->list(['direction' => 'in'])[0];
+        $this->assertSame('Shahzad Trading', $row['client_company'], 'company is available for the FOR column');
+        $this->assertSame('Mr Shahzad', $row['client_name']);
+    }
+
     public function testPayeeLedgerTracksPartialPayments(): void
     {
         $svc = App::get(\App\Services\PayeeService::class);

@@ -249,9 +249,18 @@ final class FinanceController extends Controller
         if ($r = $this->guard()) {
             return $r;
         }
+        $svc = App::get(ClientService::class);
+        $editId = (int) $request->query('edit') ?: null;
+        $editing = null;
+        if ($editId) {
+            $row = $this->db()->fetch('SELECT * FROM clients WHERE id = :id AND deleted_at IS NULL', ['id' => $editId]);
+            $editing = $row ? $svc->hydrate($row) : null;
+        }
         return $this->view('finance/clients', [
             'title' => 'Clients',
-            'clients' => App::get(ClientService::class)->all(),
+            'clients' => $svc->all(),
+            'editing' => $editing,
+            'showForm' => $editing !== null || $request->query('add') !== null,
             'currencies' => App::get(CurrencyService::class)->common(),
         ]);
     }

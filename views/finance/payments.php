@@ -1,6 +1,15 @@
 <?php
 /** @var ?string $direction @var array $payments @var array $clients @var array $openInvoices @var array $currencies @var array $categories @var string $base */
 $money = static fn ($n) => number_format((float) $n, 2);
+// Who the payment is with: the client's company, else their name, else the payee, else the counter/category.
+$who = static function (array $p): string {
+    foreach ([$p['client_company'] ?? '', $p['client_name'] ?? '', $p['payee_name'] ?? '', $p['counter'] ?? '', $p['category'] ?? ''] as $v) {
+        if (trim((string) $v) !== '') {
+            return (string) $v;
+        }
+    }
+    return '—';
+};
 ?>
 <div class="page-head"><h1>Payments</h1></div>
 <div class="tabs" style="margin-bottom:12px">
@@ -18,7 +27,7 @@ $money = static fn ($n) => number_format((float) $n, 2);
                 <td><?= $p['direction'] === 'in' ? '<span class="badge badge-green">IN</span>' : '<span class="badge badge-gray">OUT</span>' ?></td>
                 <td><b><?= e($p['currency'] . ' ' . $money($p['amount'])) ?></b><?= (float) $p['rate_to_base'] != 1.0 ? '<div class="small muted">@ ' . e(rtrim(rtrim($p['rate_to_base'], '0'), '.')) . '</div>' : '' ?></td>
                 <td><?= e($money($p['base_amount'])) ?></td>
-                <td class="small"><?= e($p['invoice_number'] ?? ($p['client_name'] ?? ($p['category'] ?? '—'))) ?><?= $p['counter'] ? '<div class="muted">' . e($p['counter']) . '</div>' : '' ?></td>
+                <td class="small"><?= e($who($p)) ?><?= $p['direction'] === 'out' && $p['category'] ? '<div class="muted">' . e(ucwords(str_replace('_', ' ', (string) $p['category']))) . '</div>' : '' ?></td>
                 <td style="text-align:right"><?php if (can('finance.manage')): ?><form class="inline-form" method="post" action="<?= e(url('/finance/payments/' . $p['id'] . '/delete')) ?>" data-confirm="Delete this payment?"><?= csrf_field() ?><button class="btn btn-xs"><?= icon('trash', 'icon icon-sm') ?></button></form><?php endif; ?></td>
             </tr>
         <?php endforeach; ?>
