@@ -258,6 +258,29 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertTrue($svc->canAddFor($svc->find($other), $adminId), 'HR/finance staff can add to any khata');
     }
 
+    public function testExcludedTerminatedEmployeePayStaysOutOfPayrollTotal(): void
+    {
+        $active = $this->createEmployee('Active One', '50000', '2026-01-01');
+        $left = $this->createEmployee('Left One', '50000', '2026-01-01');
+        $this->db->update('employees', ['status' => 'terminated', 'exit_date' => '2026-12-15'], ['id' => $left]);
+        $period = Period::fromString('2026-12');
+        $this->allPresent([$active, $left], '2026-12');
+        $payroll = App::get(\App\Services\PayrollService::class);
+
+        // HR says NO (do not calculate staff who left): the terminated employee gets no payroll item
+        $run = $payroll->calculate($period, 1, null, false)['run'];
+        $ids = array_map('intval', array_column(
+            $this->db->fetchAll('SELECT employee_id FROM payroll_items WHERE payroll_run_id = :r', ['r' => $run['id']]), 'employee_id'
+        ));
+        $this->assertContains($active, $ids);
+        $this->assertNotContains($left, $ids, 'terminated employee excluded -> no payroll item, so not in the total');
+        $costExcluded = App::get(FinanceService::class)->payrollCost($period);
+
+        // HR says YES: they are included and the payroll cost rises
+        $payroll->calculate($period, 1, null, true);
+        $this->assertGreaterThan($costExcluded, App::get(FinanceService::class)->payrollCost($period), 'including the ex-employee raises the payroll total');
+    }
+
     public function testPayrollCanExcludeTerminatedEmployees(): void
     {
         $active = $this->createEmployee('Active Person');
