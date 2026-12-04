@@ -62,7 +62,7 @@ class PayrollService
      *
      * @return list<array<string,mixed>>
      */
-    public function eligibleEmployees(Period $period, ?array $onlyIds = null): array
+    public function eligibleEmployees(Period $period, ?array $onlyIds = null, bool $includeTerminated = true): array
     {
         $params = ['start' => $period->start()->format('Y-m-d'), 'end' => $period->end()->format('Y-m-d')];
         $extra = '';
@@ -71,11 +71,16 @@ class PayrollService
             $extra = " AND e.id IN $in";
             $params += $inParams;
         }
+        // When HR chooses not to pay people who have left, keep only currently-active employees;
+        // otherwise also include those who exited during the month (so their final salary is run).
+        $statusClause = $includeTerminated
+            ? "AND (e.status = 'active' OR e.exit_date IS NOT NULL)"
+            : "AND e.status = 'active' AND e.exit_date IS NULL";
         return App::db()->fetchAll(
             "SELECT e.*, d.name AS department_name FROM employees e LEFT JOIN departments d ON d.id = e.department_id
              WHERE e.deleted_at IS NULL AND e.joining_date <= :end
                AND (e.exit_date IS NULL OR e.exit_date >= :start)
-               AND (e.status = 'active' OR e.exit_date IS NOT NULL)
+               $statusClause
                $extra
              ORDER BY e.full_name",
             $params
@@ -88,7 +93,7 @@ class PayrollService
      * @param list<int>|null $employeeIds recalculate only these employees
      * @return array{run:array<string,mixed>,skipped:list<string>}
      */
-    public function calculate(Period $period, ?int $userId, ?array $employeeIds = null): array
+    public function calculate(Period $period, ?int $userId, ?array $employeeIds = null, bool $includeTerminated = true): array
     {
         $existing = $this->run($period);
         if ($existing !== null && in_array($existing['status'], PayrollLockService::LOCKED_STATUSES, true)) {
@@ -98,7 +103,7 @@ class PayrollService
         $settings = $this->settingsSnapshot($period, $workingDaysHalves);
         $skipped = [];
 
-        $run = App::db()->transaction(function (Database $db) use ($period, $userId, $employeeIds, $existing, $workingDaysHalves, $settings, &$skipped) {
+        $run = App::db()->transaction(function (Database $db) use ($period, $userId, $employeeIds, $includeTerminated, $existing, $workingDaysHalves, $settings, &$skipped) {
             if ($existing === null) {
                 $runId = $db->insert('payroll_runs', [
                     'period' => $period->key(),
@@ -111,7 +116,7 @@ class PayrollService
                 $db->fetch('SELECT id FROM payroll_runs WHERE id = :id FOR UPDATE', ['id' => $runId]);
             }
 
-            $employees = $this->eligibleEmployees($period, $employeeIds);
+            $employees = $this->eligibleEmployees($period, $employeeIds, $includeTerminated);
             if ($employeeIds === null) {
                 // full recalculation: remove items of employees no longer eligible
                 $db->query('DELETE FROM payroll_items WHERE payroll_run_id = :r', ['r' => $runId]);

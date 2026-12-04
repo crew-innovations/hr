@@ -13,22 +13,32 @@ $next = $period->next()->key();
     </div>
 </div>
 
-<div class="stat-grid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px">
-    <div class="card stat"><div class="stat-label">Incoming this month</div><div class="stat-value" style="color:#16a34a"><?= e($cur($summary['incoming'])) ?></div></div>
-    <div class="card stat"><div class="stat-label">Outgoing (payments)</div><div class="stat-value"><?= e($cur($summary['outgoing'])) ?></div></div>
-    <div class="card stat"><div class="stat-label">Payroll (salaries)</div><div class="stat-value"><?= e($cur($summary['payroll'])) ?></div></div>
-    <div class="card stat"><div class="stat-label">Net</div><div class="stat-value" style="color:<?= $summary['net'] >= 0 ? '#16a34a' : '#dc2626' ?>"><?= e($cur($summary['net'])) ?></div></div>
-    <div class="card stat"><div class="stat-label">Outstanding (receivable)</div><div class="stat-value"><?= e($cur($summary['outstanding'])) ?></div>
-        <?php if (!empty($summary['outstanding_by_currency'])): ?>
-            <div class="small muted" style="margin-top:4px;line-height:1.5">
-                <?php foreach ($summary['outstanding_by_currency'] as $o): if ((float) $o['due'] <= 0) { continue; } ?>
-                    <div><?= e($o['currency'] . ' ' . $money($o['due'])) ?><?= $o['base_due'] === null ? ' <span style="color:#dc2626">· no ' . e($base) . ' rate yet</span>' : '' ?></div>
-                <?php endforeach; ?>
-            </div>
-        <?php endif; ?>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start">
+    <div class="card card-body" style="border-top:3px solid #16a34a">
+        <div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0;color:#16a34a"><?= icon('trending', 'icon icon-sm') ?> Money IN</h2><a class="small" href="<?= e(url('/finance/payments?direction=in')) ?>">View →</a></div>
+        <div class="stat-value" style="font-size:1.8rem;margin:6px 0"><?= e($cur($summary['incoming'])) ?></div>
+        <div class="small muted">Received this month</div>
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border,#eee)">
+            <div class="small">Outstanding (still to collect): <b><?= e($cur($summary['outstanding'])) ?></b></div>
+            <?php if (!empty($summary['outstanding_by_currency'])): ?>
+                <div class="small muted" style="margin-top:3px;line-height:1.6">
+                    <?php foreach ($summary['outstanding_by_currency'] as $o): if ((float) $o['due'] <= 0) { continue; } ?>
+                        <div><?= e($o['currency'] . ' ' . $money($o['due'])) ?><?= $o['base_due'] === null ? ' <span style="color:#dc2626">· no ' . e($base) . ' rate yet</span>' : '' ?></div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </div>
+    </div>
+    <div class="card card-body" style="border-top:3px solid #dc2626">
+        <div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0"><?= icon('receipt', 'icon icon-sm') ?> Money OUT</h2><a class="small" href="<?= e(url('/finance/expenses')) ?>">View →</a></div>
+        <div class="stat-value" style="font-size:1.8rem;margin:6px 0"><?= e($cur($summary['outgoing'])) ?></div>
+        <div class="small muted">Expenses &amp; payouts this month</div>
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border,#eee)">
+            <div class="small">Payroll (salary runs): <b><?= e($cur($summary['payroll'])) ?></b></div>
+        </div>
     </div>
 </div>
-<p class="small muted" style="margin:6px 2px 16px">Totals are shown in your base currency (<?= e($base) ?>). Net = incoming − outgoing − payroll. Pending invoices in a currency with no saved rate are listed in their own currency until you record a payment (with its rate) or save a rate.</p>
+<p class="small muted" style="margin:8px 2px 16px">Money in and money out are kept separate — they're different things, so there's no single "net" figure. Amounts are shown in your base currency (<?= e($base) ?>); pending invoices with no saved rate are listed in their own currency.</p>
 
 <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start">
     <div class="card">

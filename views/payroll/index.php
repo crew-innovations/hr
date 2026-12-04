@@ -50,8 +50,9 @@ $by = fn (?string $k) => $k && isset($users[$run[$k]]) ? ' by ' . $users[$run[$k
     </div>
     <div class="card-foot" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-radius:0 0 var(--radius) var(--radius)">
         <?php if (!$locked && can('payroll.calculate')): ?>
-            <form class="inline-form" method="post" action="<?= e(url('/payroll/calculate')) ?>" <?= $run ? 'data-confirm="Recalculate the whole payroll for ' . e($period->label()) . '? Review/approval will need to be repeated."' : '' ?>>
+            <form class="inline-form" method="post" action="<?= e(url('/payroll/calculate')) ?>" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap" <?= $run ? 'data-confirm="Recalculate the whole payroll for ' . e($period->label()) . '? Review/approval will need to be repeated."' : '' ?>>
                 <?= csrf_field() ?><input type="hidden" name="period" value="<?= e($period->key()) ?>">
+                <label class="check small" title="Include employees who have left/were terminated during this month, so their final salary is calculated"><input type="hidden" name="include_terminated" value="0"><input type="checkbox" name="include_terminated" value="1" checked> Include staff who left this month</label>
                 <button class="btn <?= !$run || $dirty ? 'btn-primary' : '' ?>" type="submit"><?= icon('refresh', 'icon icon-sm') ?> <?= $run ? 'Recalculate' : 'Calculate Payroll' ?></button>
             </form>
         <?php endif; ?>
@@ -89,8 +90,11 @@ $by = fn (?string $k) => $k && isset($users[$run[$k]]) ? ' by ' . $users[$run[$k
             'text' => $eligible . ' employee(s) are eligible for ' . $period->label() . '. Review attendance and leave first, then calculate.']) ?>
         <?php if (can('payroll.calculate')): ?>
         <div style="text-align:center;margin-top:-28px;padding-bottom:40px">
-            <form class="inline-form" method="post" action="<?= e(url('/payroll/calculate')) ?>"><?= csrf_field() ?><input type="hidden" name="period" value="<?= e($period->key()) ?>"><button class="btn btn-primary" type="submit"><?= icon('refresh', 'icon icon-sm') ?> Calculate Payroll</button></form>
-            <a class="btn" href="<?= e(url('/attendance', ['period' => $period->key()])) ?>">Review attendance</a>
+            <form method="post" action="<?= e(url('/payroll/calculate')) ?>" style="display:inline-flex;flex-direction:column;gap:8px;align-items:center"><?= csrf_field() ?><input type="hidden" name="period" value="<?= e($period->key()) ?>">
+                <label class="check small"><input type="hidden" name="include_terminated" value="0"><input type="checkbox" name="include_terminated" value="1" checked> Include staff who left this month</label>
+                <div><button class="btn btn-primary" type="submit"><?= icon('refresh', 'icon icon-sm') ?> Calculate Payroll</button>
+                <a class="btn" href="<?= e(url('/attendance', ['period' => $period->key()])) ?>">Review attendance</a></div>
+            </form>
         </div>
         <?php endif; ?>
     </div>

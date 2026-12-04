@@ -47,7 +47,12 @@ $next = $period->next()->key();
     <?php if (can('finance.manage')): ?>
     <div class="card card-body">
         <h2 style="margin-top:0">Record an expense</h2>
-        <p class="small muted">Money going out — rent, salaries, utilities, supplies, etc. Default currency is your base (<?= e($base) ?>).</p>
+        <p class="small muted">Money going out — rent, bills, supplies, renovation, etc. Default currency is your base (<?= e($base) ?>).</p>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
+            <?php foreach (['rent' => 'Rent', 'electricity' => 'Electricity', 'internet' => 'Internet', 'renovation' => 'Renovation', 'supplies' => 'Supplies'] as $qk => $qlabel): ?>
+                <button type="button" class="btn btn-xs quick-cat" data-cat="<?= e($qk) ?>"><?= e($qlabel) ?></button>
+            <?php endforeach; ?>
+        </div>
         <form method="post" action="<?= e(url('/finance/expenses')) ?>"><?= csrf_field() ?>
             <div class="field"><label for="e-cat">Category</label>
                 <select id="e-cat" name="category"><?php foreach ($categories as $cat): ?><option value="<?= e($cat) ?>"<?= $cat === 'other' ? ' selected' : '' ?>><?= e($label($cat)) ?></option><?php endforeach; ?></select></div>
@@ -67,3 +72,10 @@ $next = $period->next()->key();
     </div>
     <?php endif; ?>
 </div>
+<script>
+document.addEventListener('click', function (e) {
+    var b = e.target.closest('.quick-cat'); if (!b) return;
+    var sel = document.getElementById('e-cat'); if (sel) sel.value = b.getAttribute('data-cat');
+    var amt = document.getElementById('e-amt'); if (amt) amt.focus();
+});
+</script>

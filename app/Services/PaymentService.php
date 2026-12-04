@@ -16,7 +16,7 @@ use App\Exceptions\BusinessRuleException;
  */
 class PaymentService
 {
-    public const OUT_CATEGORIES = ['rent', 'utilities', 'internet', 'software', 'supplies', 'salary', 'vendor', 'travel', 'marketing', 'tax', 'bank_charges', 'refund', 'other'];
+    public const OUT_CATEGORIES = ['rent', 'electricity', 'internet', 'utilities', 'renovation', 'salary', 'supplies', 'software', 'vendor', 'travel', 'marketing', 'tax', 'bank_charges', 'refund', 'other'];
 
     private function currency(): CurrencyService
     {
@@ -59,6 +59,7 @@ class PaymentService
 
         $invoiceId = !empty($data['invoice_id']) ? (int) $data['invoice_id'] : null;
         $clientId = !empty($data['client_id']) ? (int) $data['client_id'] : null;
+        $payeeId = !empty($data['payee_id']) ? (int) $data['payee_id'] : null;
         $invoice = null;
         if ($invoiceId !== null) {
             $invoice = App::db()->fetch('SELECT * FROM invoices WHERE id = :id AND deleted_at IS NULL', ['id' => $invoiceId])
@@ -72,9 +73,9 @@ class PaymentService
         }
         $category = in_array($data['category'] ?? '', self::OUT_CATEGORIES, true) ? $data['category'] : ($direction === 'out' ? 'other' : null);
 
-        return App::db()->transaction(function (Database $db) use ($direction, $invoiceId, $clientId, $paidOn, $currency, $amount, $rate, $baseAmount, $data, $category, $userId, $invoice) {
+        return App::db()->transaction(function (Database $db) use ($direction, $invoiceId, $clientId, $payeeId, $paidOn, $currency, $amount, $rate, $baseAmount, $data, $category, $userId, $invoice) {
             $id = (int) $db->insert('payments', [
-                'direction' => $direction, 'invoice_id' => $invoiceId, 'client_id' => $clientId, 'paid_on' => $paidOn,
+                'direction' => $direction, 'invoice_id' => $invoiceId, 'client_id' => $clientId, 'payee_id' => $payeeId, 'paid_on' => $paidOn,
                 'currency' => $currency, 'amount' => number_format($amount, 2, '.', ''), 'rate_to_base' => number_format($rate, 8, '.', ''),
                 'base_amount' => number_format($baseAmount, 2, '.', ''), 'method' => trim((string) ($data['method'] ?? '')) ?: null,
                 'counter' => trim((string) ($data['counter'] ?? '')) ?: null, 'category' => $category,

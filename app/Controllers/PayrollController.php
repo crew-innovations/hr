@@ -84,8 +84,10 @@ final class PayrollController extends Controller
     public function calculate(Request $request): Response
     {
         $data = $this->validate($request, ['period' => 'required|month']);
-        $result = $this->payroll->calculate(Period::fromString($data['period']), $this->userId());
-        $message = "Payroll calculated for {$result['run']['employee_count']} employee(s).";
+        $includeTerminated = (string) $request->input('include_terminated', '1') === '1';
+        $result = $this->payroll->calculate(Period::fromString($data['period']), $this->userId(), null, $includeTerminated);
+        $message = "Payroll calculated for {$result['run']['employee_count']} employee(s)."
+            . ($includeTerminated ? '' : ' Employees who have left were excluded.');
         if ($result['skipped']) {
             Session::flash('warning', 'Skipped: ' . implode('; ', $result['skipped']));
         }

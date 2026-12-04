@@ -144,6 +144,14 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/finance/payments/{id}/delete', [C\FinanceController::class, 'deletePayment'], ['can:finance.manage|finance.invoices']);
         $r->get('/finance/expenses', [C\FinanceController::class, 'expenses'], ['can:finance.view']);
         $r->post('/finance/expenses', [C\FinanceController::class, 'saveExpense'], ['can:finance.manage']);
+        $r->get('/finance/salaries', [C\FinanceController::class, 'salaries'], ['can:finance.view']);
+        $r->post('/finance/salaries', [C\FinanceController::class, 'savePayee'], ['can:finance.manage']);
+        $r->post('/finance/salaries/{id}/toggle', [C\FinanceController::class, 'togglePayee'], ['can:finance.manage']);
+        $r->post('/finance/salaries/{id}/pay', [C\FinanceController::class, 'payPayee'], ['can:finance.manage']);
+        $r->get('/finance/khata', [C\FinanceController::class, 'khata'], ['can:finance.view']);
+        $r->post('/finance/khata', [C\FinanceController::class, 'saveOwner'], ['can:finance.manage']);
+        $r->post('/finance/khata/{id}/entry', [C\FinanceController::class, 'addKhataEntry'], ['can:finance.view']);
+        $r->post('/finance/khata/entries/{id}/delete', [C\FinanceController::class, 'deleteKhataEntry'], ['can:finance.manage']);
         $r->get('/finance/recurring', [C\FinanceController::class, 'recurring'], ['can:finance.view']);
         $r->post('/finance/recurring', [C\FinanceController::class, 'saveRecurring'], ['can:finance.manage']);
         $r->post('/finance/recurring/{id}/toggle', [C\FinanceController::class, 'toggleRecurring'], ['can:finance.manage']);

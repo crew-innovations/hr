@@ -683,4 +683,123 @@ final class FinanceController extends Controller
         $key = (string) $request->query('period', '');
         return preg_match('/^\d{4}-\d{2}$/', $key) ? Period::fromString($key) : Period::current();
     }
+
+    // ---------------------------------------------------------------- salaries / payouts (off-payroll)
+    public function salaries(Request $request): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $period = $this->periodFrom($request);
+        $svc = App::get(\App\Services\PayeeService::class);
+        $editId = (int) $request->query('edit') ?: null;
+        $openId = (int) $request->query('open') ?: null;
+        return $this->view('finance/salaries', [
+            'title' => 'Salaries & payouts',
+            'period' => $period,
+            'payees' => $svc->listForPeriod($period),
+            'editing' => $editId ? $svc->find($editId) : null,
+            'openPayee' => $openId ? $svc->find($openId) : null,
+            'openPayouts' => $openId ? $svc->payouts($openId) : [],
+            'base' => App::get(CurrencyService::class)->base(),
+        ]);
+    }
+
+    public function savePayee(Request $request): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        $id = (int) $request->input('id') ?: null;
+        App::get(\App\Services\PayeeService::class)->save($request->all(), $id, $this->userId());
+        return $this->redirect('/finance/salaries', $id ? 'Person updated.' : 'Person added. You can now record what they are paid.');
+    }
+
+    public function togglePayee(Request $request, string $id): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        $pid = $this->intParam($id);
+        $active = (int) ($this->db()->fetchValue('SELECT active FROM payees WHERE id = :id', ['id' => $pid]) ?? 0) === 1;
+        App::get(\App\Services\PayeeService::class)->setActive($pid, !$active, $this->userId());
+        return $this->redirect('/finance/salaries', $active ? 'Marked inactive.' : 'Marked active.');
+    }
+
+    public function payPayee(Request $request, string $id): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        $pid = $this->intParam($id);
+        App::get(\App\Services\PayeeService::class)->pay($pid, $request->all(), $this->userId());
+        return $this->redirect('/finance/salaries?open=' . $pid, 'Payment to this person recorded.');
+    }
+
+    // ---------------------------------------------------------------- owner khata (CEO drawings)
+    public function khata(Request $request): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $svc = App::get(\App\Services\OwnerKhataService::class);
+        $accounts = $svc->accounts();
+        $uid = $this->userId();
+        // default to the owner linked to me (so a CEO opens on their own khata), else the first
+        $openId = (int) $request->query('open') ?: null;
+        if ($openId === null) {
+            $mine = $svc->forUser((int) $uid);
+            $openId = $mine ? (int) $mine['id'] : ($accounts[0]['id'] ?? null);
+        }
+        $open = $openId ? $svc->find((int) $openId) : null;
+        return $this->view('finance/khata', [
+            'title' => 'Owner khata',
+            'accounts' => $accounts,
+            'open' => $open,
+            'entries' => $open ? $svc->entries((int) $open['id']) : [],
+            'canAddOpen' => $open ? $svc->canAddFor($open, (int) $uid) : false,
+            'editing' => ($eid = (int) $request->query('edit')) ? $svc->find($eid) : null,
+            'users' => App::auth()->can('finance.manage') ? $this->db()->fetchAll("SELECT id, name FROM users WHERE status = 'active' AND deleted_at IS NULL ORDER BY name") : [],
+            'base' => App::get(CurrencyService::class)->base(),
+        ]);
+    }
+
+    public function saveOwner(Request $request): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        $id = (int) $request->input('id') ?: null;
+        App::get(\App\Services\OwnerKhataService::class)->saveAccount($request->all(), $id, $this->userId());
+        return $this->redirect('/finance/khata', $id ? 'Owner updated.' : 'Owner khata created.');
+    }
+
+    public function addKhataEntry(Request $request, string $id): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $svc = App::get(\App\Services\OwnerKhataService::class);
+        $oid = $this->intParam($id);
+        $account = $svc->find($oid) ?? throw new HttpException(404);
+        if (!$svc->canAddFor($account, (int) $this->userId())) {
+            throw new HttpException(403, 'You can only add entries to your own khata.');
+        }
+        $svc->addEntry($oid, $request->all(), $this->userId());
+        return $this->redirect('/finance/khata?open=' . $oid, 'Entry added.');
+    }
+
+    public function deleteKhataEntry(Request $request, string $id): Response
+    {
+        if ($r = $this->guard()) {
+            return $r;
+        }
+        $this->requireManage();
+        App::get(\App\Services\OwnerKhataService::class)->deleteEntry($this->intParam($id), $this->userId());
+        return $this->redirect('/finance/khata', 'Entry removed.');
+    }
 }

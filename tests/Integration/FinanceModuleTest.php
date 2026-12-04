@@ -177,6 +177,83 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertSame('Plain Co', $svc->dec('Plain Co'));
     }
 
+    public function testPayeeLedgerTracksPartialPayments(): void
+    {
+        $svc = App::get(\App\Services\PayeeService::class);
+        // a cleaner with no fixed monthly amount, paid in bits
+        $cleaner = $svc->save(['name' => 'Cleaner', 'role' => 'Cleaner'], null, 1);
+        $svc->pay($cleaner, ['amount' => '1000', 'paid_on' => '2026-12-02'], 1);
+        $svc->pay($cleaner, ['amount' => '2000', 'paid_on' => '2026-12-10'], 1);
+        // a CEO with an expected monthly amount, partly paid
+        $ceo = $svc->save(['name' => 'CEO', 'role' => 'CEO', 'monthly_amount' => '100000'], null, 1);
+        $svc->pay($ceo, ['amount' => '40000', 'paid_on' => '2026-12-03'], 1);
+
+        $rows = $svc->listForPeriod(Period::fromString('2026-12'));
+        $byName = [];
+        foreach ($rows as $r) {
+            $byName[$r['name']] = $r;
+        }
+        $this->assertSame(3000.0, $byName['Cleaner']['paid_period'], 'cleaner total 1000+2000');
+        $this->assertNull($byName['Cleaner']['balance'], 'no expected amount -> no balance');
+        $this->assertSame(40000.0, $byName['CEO']['paid_period']);
+        $this->assertSame(60000.0, $byName['CEO']['balance'], 'owes 100000-40000');
+
+        // these payouts are outgoing salary expenses, counted in the month's outgoing total
+        $this->assertSame(43000.0, App::get(FinanceService::class)->monthlySummary(Period::fromString('2026-12'))['outgoing']);
+    }
+
+    public function testOwnerKhataTracksDrawingsSeparately(): void
+    {
+        $svc = App::get(\App\Services\OwnerKhataService::class);
+        $id = $svc->saveAccount(['name' => 'CEO One'], null, 1);
+        $svc->addEntry($id, ['kind' => 'withdraw', 'amount' => '50000', 'entry_date' => '2026-12-02'], 1);
+        $svc->addEntry($id, ['kind' => 'withdraw', 'amount' => '20000', 'entry_date' => '2026-12-10'], 1);
+        $svc->addEntry($id, ['kind' => 'deposit', 'amount' => '30000', 'entry_date' => '2026-12-20'], 1);
+
+        $acct = array_values(array_filter($svc->accounts(), fn ($a) => (int) $a['id'] === $id))[0];
+        $this->assertSame(70000.0, $acct['withdrawn']);
+        $this->assertSame(30000.0, $acct['returned']);
+        $this->assertSame(40000.0, $acct['balance'], 'owes 70000-30000');
+
+        // drawings are NOT company expenses: the outgoing total is unaffected
+        $this->assertSame(0.0, App::get(FinanceService::class)->monthlySummary(Period::fromString('2026-12'))['outgoing']);
+    }
+
+    public function testKhataSelfAddPermission(): void
+    {
+        $svc = App::get(\App\Services\OwnerKhataService::class);
+        $adminId = (int) $this->db->fetchValue("SELECT id FROM users WHERE email = 'admin@example.com'");
+        // a plain employee login (no finance.manage), linked to their own khata
+        $empUserId = (int) $this->db->insert('users', [
+            'role_id' => (int) $this->db->fetchValue("SELECT id FROM roles WHERE slug = 'employee'"),
+            'name' => 'CEO Two', 'email' => 'ceo2@example.com', 'password_hash' => password_hash('x12345678', PASSWORD_DEFAULT),
+        ]);
+        $mine = $svc->saveAccount(['name' => 'CEO Two', 'user_id' => $empUserId], null, $adminId);
+        $other = $svc->saveAccount(['name' => 'CEO One'], null, $adminId);
+
+        App::auth()->actingAs($empUserId);
+        $this->assertTrue($svc->canAddFor($svc->find($mine), $empUserId), 'may add to own khata');
+        $this->assertFalse($svc->canAddFor($svc->find($other), $empUserId), 'may not add to someone else\'s');
+    }
+
+    public function testPayrollCanExcludeTerminatedEmployees(): void
+    {
+        $active = $this->createEmployee('Active Person');
+        $left = $this->createEmployee('Left Person');
+        // mark the second as terminated, having exited mid-month
+        $this->db->update('employees', ['status' => 'terminated', 'exit_date' => '2026-12-15'], ['id' => $left]);
+        $period = Period::fromString('2026-12');
+        $svc = App::get(\App\Services\PayrollService::class);
+
+        $withTerminated = array_column($svc->eligibleEmployees($period, null, true), 'id');
+        $this->assertContains($active, $withTerminated);
+        $this->assertContains($left, $withTerminated, 'included when HR says yes');
+
+        $withoutTerminated = array_column($svc->eligibleEmployees($period, null, false), 'id');
+        $this->assertContains($active, $withoutTerminated);
+        $this->assertNotContains($left, $withoutTerminated, 'excluded when HR says no');
+    }
+
     public function testFinance2faUnlockClearsWhenLeavingFinanceArea(): void
     {
         $k = \App\Controllers\FinanceController::SESSION_2FA;
