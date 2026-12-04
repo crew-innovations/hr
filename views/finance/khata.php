@@ -7,7 +7,7 @@ $canManage = can('finance.manage');
 $e = $editing ?? [];
 ?>
 <div class="page-head"><h1>Owner Drawings</h1></div>
-<div class="alert alert-info mt-2"><?= icon('info') ?><div>A personal running account for each owner who takes company money for personal use. <b>Withdraw</b> = money taken; <b>Deposit</b> = money returned. The <b>balance</b> is what is still owed to the company. These are owner drawings, <b>not</b> company expenses, so they are kept separate and do not change the income/expense totals. Always in <b>PKR</b>.</div></div>
+<div class="alert alert-info mt-2"><?= icon('info') ?><div>Think of this as each owner's personal <b>advance / loan (udhaar)</b> from the company — money taken for personal use that is owed back. It is <b>not a company expense</b>, so it is kept completely separate and never changes the income or expense totals. <b>Withdraw</b> = money taken (udhaar increases); <b>Deposit</b> = money returned (udhaar reduces). The <b>balance</b> is what the owner still owes the company. Always in <b>PKR</b>.</div></div>
 
 <div class="card" style="margin:12px 0">
     <table class="table"><thead><tr><th>Owner</th><th style="text-align:right">Withdrawn</th><th style="text-align:right">Returned</th><th style="text-align:right">Balance (owes)</th><th></th></tr></thead><tbody>
