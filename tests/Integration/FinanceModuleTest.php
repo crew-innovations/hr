@@ -260,6 +260,23 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertTrue($svc->canAddFor($svc->find($other), $adminId), 'HR/finance staff can add to any khata');
     }
 
+    public function testFinanceStartsDecemberCleanupDropsPrePeriodSalaries(): void
+    {
+        // a payroll salary expense paid before December (should be removed), one in December (kept),
+        // and a manual expense dated before December (kept — not payroll-linked)
+        $this->db->insert('payments', ['direction' => 'out', 'payroll_run_id' => 1, 'paid_on' => '2026-11-30', 'currency' => 'PKR', 'amount' => '40000', 'rate_to_base' => '1', 'base_amount' => '40000', 'category' => 'salary', 'counter' => 'Nov Guy']);
+        $this->db->insert('payments', ['direction' => 'out', 'payroll_run_id' => 2, 'paid_on' => '2026-12-03', 'currency' => 'PKR', 'amount' => '50000', 'rate_to_base' => '1', 'base_amount' => '50000', 'category' => 'salary', 'counter' => 'Dec Guy']);
+        $this->db->insert('payments', ['direction' => 'out', 'paid_on' => '2026-11-15', 'currency' => 'PKR', 'amount' => '1000', 'rate_to_base' => '1', 'base_amount' => '1000', 'category' => 'rent', 'counter' => 'Landlord']);
+
+        $this->db->query((string) file_get_contents(base_path('database/migrations/0053_finance_starts_december.sql')));
+
+        $kept = $this->db->fetchAll('SELECT counter, category FROM payments ORDER BY id');
+        $counters = array_column($kept, 'counter');
+        $this->assertNotContains('Nov Guy', $counters, 'pre-December payroll salary removed');
+        $this->assertContains('Dec Guy', $counters, 'December payroll salary kept');
+        $this->assertContains('Landlord', $counters, 'manual (non-payroll) expense kept even if pre-December');
+    }
+
     public function testBackfillCreatesExpensesForAlreadyPaidPayrolls(): void
     {
         $emp = $this->createEmployee('Old Pay', '40000', '2026-01-01');
