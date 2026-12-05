@@ -672,6 +672,8 @@ final class FinanceController extends Controller
             'total' => round($total, 2),
             'currencies' => App::get(CurrencyService::class)->common(),
             'categories' => PaymentService::OUT_CATEGORIES,
+            // owners (from Owner Drawings) so a CEO's variable monthly salary can be logged by name
+            'owners' => $this->db()->fetchAll('SELECT name FROM owner_accounts WHERE active = 1 ORDER BY name'),
             'base' => App::get(CurrencyService::class)->base(),
         ]);
     }

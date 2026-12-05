@@ -1,5 +1,5 @@
 <?php
-/** @var \App\Support\Period $period @var array $expenses @var array $byCategory @var float $total @var array $currencies @var array $categories @var string $base */
+/** @var \App\Support\Period $period @var array $expenses @var array $byCategory @var float $total @var array $currencies @var array $categories @var array $owners @var string $base */
 $money = static fn ($n) => number_format((float) $n, 2);
 $cur = static fn ($n) => $base . ' ' . number_format((float) $n, 2);
 $label = static fn ($c) => ucwords(str_replace('_', ' ', (string) $c));
@@ -54,6 +54,11 @@ $next = $period->next()->key();
             <?php endforeach; ?>
         </div>
         <form method="post" action="<?= e(url('/finance/expenses')) ?>"><?= csrf_field() ?>
+            <?php if ($owners): ?>
+            <div class="field"><label for="e-owner">Owner salary <span class="muted small">(optional — for a CEO's monthly pay)</span></label>
+                <select id="e-owner"><option value="">— not an owner salary —</option><?php foreach ($owners as $o): ?><option value="<?= e($o['name']) ?>"><?= e($o['name']) ?></option><?php endforeach; ?></select>
+                <div class="small muted">Pick an owner to log their salary as an expense by name; the amount can differ each month.</div></div>
+            <?php endif; ?>
             <div class="field"><label for="e-cat">Category</label>
                 <select id="e-cat" name="category"><?php foreach ($categories as $cat): ?><option value="<?= e($cat) ?>"<?= $cat === 'other' ? ' selected' : '' ?>><?= e($label($cat)) ?></option><?php endforeach; ?></select></div>
             <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -76,6 +81,14 @@ $next = $period->next()->key();
 document.addEventListener('click', function (e) {
     var b = e.target.closest('.quick-cat'); if (!b) return;
     var sel = document.getElementById('e-cat'); if (sel) sel.value = b.getAttribute('data-cat');
+    var amt = document.getElementById('e-amt'); if (amt) amt.focus();
+});
+var ownerSel = document.getElementById('e-owner');
+if (ownerSel) ownerSel.addEventListener('change', function () {
+    var name = ownerSel.value;
+    if (!name) return;
+    var cat = document.getElementById('e-cat'); if (cat) cat.value = 'salary';
+    var to = document.getElementById('e-to'); if (to) to.value = name;
     var amt = document.getElementById('e-amt'); if (amt) amt.focus();
 });
 </script>
