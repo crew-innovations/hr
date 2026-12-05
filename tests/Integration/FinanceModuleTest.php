@@ -260,6 +260,23 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertTrue($svc->canAddFor($svc->find($other), $adminId), 'HR/finance staff can add to any khata');
     }
 
+    public function testLateArrivalDayAppearsInDeductionBreakdown(): void
+    {
+        $emp = $this->createEmployee('Ali', '50000', '2026-01-01');
+        $row = $this->db->fetch('SELECT * FROM employees WHERE id = :id', ['id' => $emp]);
+        // a present day with late minutes beyond the 15-min grace
+        $this->db->insert('attendance_records', [
+            'employee_id' => $emp, 'attendance_date' => '2026-11-02', 'status' => 'present',
+            'late_minutes' => 30, 'source' => 'manual',
+        ]);
+        $s = App::get(\App\Services\PayrollService::class)->attendanceSummary($row, Period::fromString('2026-11'));
+        $this->assertGreaterThanOrEqual(1, $s['late_count']);
+        $late = array_values(array_filter($s['problem_days'], fn ($p) => $p['what'] === 'Late arrival'));
+        $this->assertNotEmpty($late, 'the late day is now listed so HR can see and fix it');
+        $this->assertSame('2026-11-02', $late[0]['date']);
+        $this->assertStringContainsString('30 min', $late[0]['note']);
+    }
+
     public function testFinanceStartsDecemberCleanupDropsPrePeriodSalaries(): void
     {
         // a payroll salary expense paid before December (should be removed), one in December (kept),

@@ -341,6 +341,9 @@ class PayrollService
             }
             if ($status === AttendanceStatus::PRESENT && (int) ($record['late_minutes'] ?? 0) > $grace) {
                 $s['late_count']++;
+                // make late days visible in the "which days caused deductions" list so HR can check/fix them
+                $s['problem_days'][] = ['date' => $date, 'what' => 'Late arrival', 'source' => $record['source'] ?? '',
+                    'note' => 'Late ' . (int) $record['late_minutes'] . ' min (grace ' . $grace . ' min)'];
             }
         }
         return $s;
