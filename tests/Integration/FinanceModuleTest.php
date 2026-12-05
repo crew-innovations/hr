@@ -260,6 +260,32 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertTrue($svc->canAddFor($svc->find($other), $adminId), 'HR/finance staff can add to any khata');
     }
 
+    public function testHrPresentOverrideClearsStaleLate(): void
+    {
+        $emp = $this->createEmployee('Ali Akbar', '50000', '2026-01-01');
+        // a tracker record carrying a phantom late
+        $this->db->insert('attendance_records', [
+            'employee_id' => $emp, 'attendance_date' => '2026-11-03', 'status' => 'present',
+            'late_minutes' => 45, 'check_in' => '09:50:00', 'source' => 'api',
+        ]);
+        // HR overrides the day to Present without entering a time (correcting the tracker)
+        App::get(\App\Services\WebAttendanceService::class)->manualEntry($emp, '2026-11-03', null, null, 'present', 'Was on time — tracker error', 1);
+        $row = $this->db->fetch('SELECT status, late_minutes FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $emp, 'd' => '2026-11-03']);
+        $this->assertSame('present', $row['status']);
+        $this->assertSame(0, (int) $row['late_minutes'], 'HR override cleared the stale late arrival');
+    }
+
+    public function testCorrectionCreditAddsEarningForNextPayroll(): void
+    {
+        $emp = $this->createEmployee('Refund Me', '50000', '2026-01-01');
+        App::get(\App\Services\PayrollService::class)->issueCorrection($emp, 1250.0, 'Refund of incorrect late deduction', '2026-12', false, 1);
+        $adj = $this->db->fetch("SELECT * FROM payroll_adjustments WHERE employee_id = :e AND period = '2026-12' AND deleted_at IS NULL", ['e' => $emp]);
+        $this->assertNotNull($adj);
+        $this->assertSame('earning', $adj['kind']);
+        $this->assertSame(1250.0, (float) $adj['amount']);
+        $this->assertStringContainsString('Refund', (string) $adj['reason']);
+    }
+
     public function testLateArrivalDayAppearsInDeductionBreakdown(): void
     {
         $emp = $this->createEmployee('Ali', '50000', '2026-01-01');

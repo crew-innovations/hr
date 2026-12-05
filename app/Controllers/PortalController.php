@@ -297,8 +297,17 @@ final class PortalController extends Controller
         if (is_unpaid_intern($this->employeeId())) {
             return $this->page('portal/internship', ['title' => 'My Internship', 'employee' => $this->employee()]);
         }
+        // credits added for a payroll that has not been paid yet — shown as "coming in next payroll"
+        $pendingCredits = $this->db()->fetchAll(
+            "SELECT a.period, a.reason, a.amount FROM payroll_adjustments a
+             WHERE a.employee_id = :e AND a.kind = 'earning' AND a.deleted_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM payroll_runs r WHERE r.period = a.period AND r.status IN ('paid','emailed'))
+             ORDER BY a.period",
+            ['e' => $this->employeeId()]
+        );
         return $this->page('portal/payslips', ['title' => 'Payslips', 'items' => $this->finalizedItems($this->employeeId()),
             'hasAllowances' => App::get(AllowanceService::class)->hasAllowances($this->employeeId()),
+            'pendingCredits' => $pendingCredits,
             'advances' => App::get(AdvanceService::class)->list(['employee_id' => $this->employeeId()])]);
     }
 

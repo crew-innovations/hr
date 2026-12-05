@@ -144,7 +144,18 @@ final class PayrollController extends Controller
             'snapshot' => json_decode((string) $item['calculation_snapshot'], true) ?: [],
             'warnings' => json_decode((string) $item['warnings'], true) ?: [],
             'locked' => in_array($item['run_status'], PayrollLockService::LOCKED_STATUSES, true),
+            'nextPeriod' => Period::fromString($item['period'])->next()->key(),
         ]);
+    }
+
+    public function issueCorrection(Request $request, string $id): Response
+    {
+        $item = $this->findOrFail('SELECT i.employee_id, i.employee_name, r.period FROM payroll_items i JOIN payroll_runs r ON r.id = i.payroll_run_id WHERE i.id = :id', ['id' => $this->intParam($id)]);
+        $data = $this->validate($request, ['amount' => 'required|numeric', 'reason' => 'nullable|max:255', 'period' => 'required|month']);
+        $notify = (string) $request->input('notify', '0') === '1';
+        $this->payroll->issueCorrection((int) $item['employee_id'], (float) $data['amount'], (string) ($data['reason'] ?? ''), $data['period'], $notify, $this->userId());
+        return $this->redirect('/payroll/items/' . $this->intParam($id),
+            'Correction credit added to the ' . period_label($data['period']) . ' payroll' . ($notify ? ' and the employee was notified with an apology.' : '.'));
     }
 
     public function recalculateItem(Request $request, string $id): Response

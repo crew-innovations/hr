@@ -671,8 +671,12 @@ class WebAttendanceService
             $extra['remarks'] = trim(($d['remarks'] ? $d['remarks'] . ' · ' : '') . $note);
         } else {
             $leaveTypeId = $existing && $existing['status'] === $status && $existing['leave_type_id'] ? (int) $existing['leave_type_id'] : null;
-            if ($effectiveIn !== null) {
-                $extra['late_minutes'] = max(0, intdiv(strtotime($date . ' ' . $effectiveIn) - $this->time($date, 'work_start_time', '09:00')->getTimestamp(), 60));
+            // HR override is authoritative: compute late only from a sign-in time HR enters now; otherwise
+            // clear any stale late (e.g. a tracker-set late) so marking a day Present removes a wrong late charge.
+            if ($checkIn !== null) {
+                $extra['late_minutes'] = max(0, intdiv(strtotime($date . ' ' . $checkIn) - $this->time($date, 'work_start_time', '09:00')->getTimestamp(), 60));
+            } else {
+                $extra['late_minutes'] = 0;
             }
             $extra['remarks'] = $note;
         }

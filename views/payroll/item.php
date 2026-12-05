@@ -102,6 +102,22 @@ $h = fn ($v) => days(App\Support\Days::fromHalves((int) $v));
     </div>
 </div>
 
+<?php if (can('payroll.calculate')): ?>
+<div class="card mt-3">
+    <div class="card-head"><div><h2>Issue a correction credit</h2><p>Refund a wrong deduction in a later payroll — optionally notify the employee with an apology</p></div></div>
+    <div class="card-body">
+        <form method="post" action="<?= e(url('/payroll/items/' . $item['id'] . '/correction')) ?>" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;align-items:end"><?= csrf_field() ?>
+            <div class="field"><label>Amount to credit</label><input name="amount" type="number" step="0.01" min="0" required placeholder="e.g. the wrong deduction"></div>
+            <div class="field"><label>Add to payroll</label><input name="period" type="month" value="<?= e($nextPeriod) ?>" required></div>
+            <div class="field" style="grid-column:1/-1"><label>Reason (shown to the employee)</label><input name="reason" maxlength="255" value="Refund of an incorrect deduction" required></div>
+            <label class="check"><input type="checkbox" name="notify" value="1" checked> Notify the employee (portal + email apology)</label>
+            <div><button class="btn btn-primary" type="submit"><?= icon('check', 'icon icon-sm') ?> Issue credit</button></div>
+        </form>
+        <p class="help mt-2">The amount is added as an earning on the chosen month&rsquo;s payroll, so it is paid in that run. If &ldquo;notify&rdquo; is on, the employee gets a portal notice and an apology email, and the pending credit shows on their portal.</p>
+    </div>
+</div>
+<?php endif; ?>
+
 <?php if ($adjustments): ?>
 <div class="card mt-3">
     <div class="card-head"><h2>Earnings &amp; deductions entered for this month</h2></div>

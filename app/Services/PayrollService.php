@@ -630,6 +630,32 @@ class PayrollService
         return $id;
     }
 
+    /**
+     * Issues a correction credit to an employee: adds the amount as an earning on a future (open)
+     * payroll so it is paid in that run, and optionally notifies the employee on their portal and by
+     * email with an apology. Used to refund a wrong deduction in the next salary.
+     */
+    public function issueCorrection(int $employeeId, float $amount, string $reason, string $period, bool $notify, ?int $userId): int
+    {
+        if ($amount <= 0) {
+            throw new BusinessRuleException('Enter an amount greater than zero.');
+        }
+        $reason = trim($reason) !== '' ? trim($reason) : 'Payroll correction';
+        $id = $this->addAdjustment([
+            'employee_id' => $employeeId, 'period' => $period, 'type' => 'other_earning',
+            'amount' => $amount, 'reason' => $reason, 'notes' => 'Correction credit',
+        ], $userId);
+        if ($notify) {
+            $body = 'We found a mistake in your earlier salary and are putting it right. An amount of ' . money($amount)
+                . ' will be added to your ' . period_label($period) . ' salary. We are sorry for the error.'
+                . ($reason !== 'Payroll correction' ? ' (' . $reason . ')' : '');
+            App::get(NotifyService::class)->toEmployee($employeeId, 'Payroll correction — our apology', $body, '/portal/payslips', true);
+        }
+        App::audit()->log('payroll.correction_issued', 'employee', $employeeId,
+            'Correction credit of ' . money($amount) . ' for ' . period_label($period) . ($notify ? ' (employee notified)' : ''), null, ['amount' => $amount, 'reason' => $reason]);
+        return $id;
+    }
+
     public function deleteAdjustment(int $id, ?int $userId): void
     {
         $row = App::db()->fetch('SELECT * FROM payroll_adjustments WHERE id = :id AND deleted_at IS NULL', ['id' => $id]);

@@ -177,6 +177,7 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/payroll/{id}/reopen', [C\PayrollController::class, 'reopen'], ['can:payroll.reopen']);
         $r->get('/payroll/items/{id}', [C\PayrollController::class, 'item'], ['can:payroll.view']);
         $r->post('/payroll/items/{id}/recalculate', [C\PayrollController::class, 'recalculateItem'], ['can:payroll.calculate']);
+        $r->post('/payroll/items/{id}/correction', [C\PayrollController::class, 'issueCorrection'], ['can:payroll.calculate']);
         $r->post('/payroll/items/{id}/remarks', [C\PayrollController::class, 'remarks'], ['can:payroll.calculate']);
         $r->get('/payroll/adjustments', [C\PayrollController::class, 'adjustments'], ['can:payroll.view']);
         $r->post('/payroll/adjustments', [C\PayrollController::class, 'storeAdjustment'], ['can:payroll.calculate']);
