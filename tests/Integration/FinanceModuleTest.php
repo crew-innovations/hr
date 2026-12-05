@@ -260,6 +260,35 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertTrue($svc->canAddFor($svc->find($other), $adminId), 'HR/finance staff can add to any khata');
     }
 
+    public function testBackfillCreatesExpensesForAlreadyPaidPayrolls(): void
+    {
+        $emp = $this->createEmployee('Old Pay', '40000', '2026-01-01');
+        $period = Period::fromString('2026-10');
+        $this->allPresent([$emp], '2026-10');
+        $payroll = App::get(\App\Services\PayrollService::class);
+        $runId = (int) $payroll->calculate($period, 1)['run']['id'];
+        $payroll->transition($runId, 'reviewed', 1);
+        $payroll->transition($runId, 'approved', 1);
+        $payroll->transition($runId, 'finalized', 1);
+        $payroll->transition($runId, 'paid', 1, '2026-11-02');
+        // simulate pre-feature data: it was paid but no salary expense exists; pin the paid date
+        $this->db->query('DELETE FROM payments WHERE payroll_run_id = :r', ['r' => $runId]);
+        $this->db->update('payroll_runs', ['paid_at' => '2026-11-02 10:00:00'], ['id' => $runId]);
+        $this->assertCount(0, $this->db->fetchAll('SELECT id FROM payments WHERE payroll_run_id = :r', ['r' => $runId]));
+
+        // run the one-time backfill migration
+        $this->db->query((string) file_get_contents(base_path('database/migrations/0052_backfill_paid_payroll_expenses.sql')));
+
+        $rows = $this->db->fetchAll('SELECT * FROM payments WHERE payroll_run_id = :r', ['r' => $runId]);
+        $this->assertCount(1, $rows, 'backfilled one salary expense');
+        $this->assertSame('2026-11-02', (string) $rows[0]['paid_on'], 'dated to when it was marked paid');
+        $this->assertSame('salary', $rows[0]['category']);
+        $this->assertSame('Old Pay', $rows[0]['counter']);
+        // running it again does not duplicate
+        $this->db->query((string) file_get_contents(base_path('database/migrations/0052_backfill_paid_payroll_expenses.sql')));
+        $this->assertCount(1, $this->db->fetchAll('SELECT id FROM payments WHERE payroll_run_id = :r', ['r' => $runId]), 'idempotent');
+    }
+
     public function testPaidPayrollBecomesPerPersonExpenseOnPayDate(): void
     {
         $emp = $this->createEmployee('Pay Me', '50000', '2026-01-01');
