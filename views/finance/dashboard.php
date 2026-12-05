@@ -36,9 +36,9 @@ $next = $period->next()->key();
     <div class="card card-body" style="border-top:3px solid #dc2626">
         <div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0"><?= icon('receipt', 'icon icon-sm') ?> Money OUT</h2><a class="small" href="<?= e(url('/finance/expenses')) ?>">View →</a></div>
         <div class="stat-value" style="font-size:1.8rem;margin:6px 0"><?= e($outCur($summary['outgoing'])) ?></div>
-        <div class="small muted">Expenses &amp; payouts this month (in <?= e($outCurCode) ?>)</div>
+        <div class="small muted">Expenses, salaries &amp; payouts this month (in <?= e($outCurCode) ?>)</div>
         <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border,#eee)">
-            <div class="small">Payroll (salary runs): <b><?= e($outCur($summary['payroll'])) ?></b></div>
+            <div class="small">Of which salaries paid: <b><?= e($outCur($summary['salaries_out'] ?? 0)) ?></b> <span class="muted">(part of the total above)</span></div>
         </div>
     </div>
 </div>

@@ -411,10 +411,10 @@ class PayrollService
         'paid' => ['from' => ['finalized', 'emailed'], 'permission' => 'payroll.mark_paid', 'column' => 'paid'],
     ];
 
-    public function transition(int $runId, string $to, ?int $userId): array
+    public function transition(int $runId, string $to, ?int $userId, ?string $paidOn = null): array
     {
         $rule = self::TRANSITIONS[$to] ?? throw new BusinessRuleException('Unknown payroll status.');
-        return App::db()->transaction(function (Database $db) use ($runId, $to, $rule, $userId) {
+        return App::db()->transaction(function (Database $db) use ($runId, $to, $rule, $userId, $paidOn) {
             $run = $db->fetch('SELECT * FROM payroll_runs WHERE id = :id FOR UPDATE', ['id' => $runId]);
             if ($run === null) {
                 throw new BusinessRuleException('Payroll run not found.');
@@ -436,6 +436,11 @@ class PayrollService
             if ($to === 'finalized') {
                 $this->applyAdvanceSettlements($db, $run, $userId);
             }
+            if ($to === 'paid') {
+                // record each employee's salary as an outgoing expense, dated on the pay date
+                $payDate = $paidOn && \DateTimeImmutable::createFromFormat('!Y-m-d', $paidOn) ? $paidOn : date('Y-m-d');
+                $this->recordSalaryPayments($db, $run, $payDate, $userId);
+            }
             $db->update('payroll_runs', [
                 'status' => $to,
                 $rule['column'] . '_at' => date('Y-m-d H:i:s'),
@@ -444,6 +449,35 @@ class PayrollService
             App::audit()->log('payroll.' . $to, 'payroll_run', $runId, 'Payroll ' . period_label($run['period']) . ' marked ' . $to, ['status' => $run['status']], ['status' => $to]);
             return $this->runById($runId);
         });
+    }
+
+    /**
+     * Writes each employee's net salary as an outgoing "salary" expense dated on the pay date, so the
+     * money shows in that month's expenses, per person. Idempotent: clears any previous ones first.
+     * @param array<string,mixed> $run
+     */
+    private function recordSalaryPayments(Database $db, array $run, string $payDate, ?int $userId): void
+    {
+        $db->query('DELETE FROM payments WHERE payroll_run_id = :r', ['r' => $run['id']]);
+        $items = $db->fetchAll(
+            'SELECT i.employee_id, i.net_salary, e.full_name FROM payroll_items i
+             JOIN employees e ON e.id = i.employee_id WHERE i.payroll_run_id = :r ORDER BY e.full_name',
+            ['r' => $run['id']]
+        );
+        $home = App::get(CurrencyService::class)->base(); // salaries are paid in the home currency (PKR)
+        $label = 'Salary ' . period_label($run['period']);
+        foreach ($items as $it) {
+            $net = round((float) $it['net_salary'], 2);
+            if ($net <= 0) {
+                continue;
+            }
+            $db->insert('payments', [
+                'direction' => 'out', 'payroll_run_id' => (int) $run['id'], 'employee_id' => (int) $it['employee_id'],
+                'paid_on' => $payDate, 'currency' => $home, 'amount' => number_format($net, 2, '.', ''),
+                'rate_to_base' => '1.00000000', 'base_amount' => number_format($net, 2, '.', ''),
+                'category' => 'salary', 'counter' => $it['full_name'], 'note' => $label, 'created_by' => $userId,
+            ]);
+        }
     }
 
     /** @param array<string,mixed> $run */
@@ -483,6 +517,8 @@ class PayrollService
                 $db->delete('advance_settlements', ['id' => $settlement['id']]);
                 $db->query("UPDATE salary_advances SET status = 'active' WHERE id = :id AND status = 'settled'", ['id' => $settlement['advance_id']]);
             }
+            // remove the salary expense rows this run created when it was marked paid
+            $db->query('DELETE FROM payments WHERE payroll_run_id = :r', ['r' => $runId]);
             $payslips = $db->fetchColumn('SELECT payslip_path FROM payroll_items WHERE payroll_run_id = :r AND payslip_path IS NOT NULL', ['r' => $runId]);
             $db->query('UPDATE payroll_items SET payslip_path = NULL, payslip_generated_at = NULL WHERE payroll_run_id = :r', ['r' => $runId]);
             $db->update('payroll_runs', [

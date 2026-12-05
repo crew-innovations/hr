@@ -99,12 +99,14 @@ final class PayrollController extends Controller
         $data = $this->validate($request, ['to' => 'required|in:reviewed,approved,finalized,paid']);
         $permission = ['reviewed' => 'payroll.review', 'approved' => 'payroll.approve', 'finalized' => 'payroll.finalize', 'paid' => 'payroll.mark_paid'][$data['to']];
         $this->authorize($permission);
-        $run = $this->payroll->transition($this->intParam($id), $data['to'], $this->userId());
+        // the pay date decides which month the salary expense falls in (e.g. Nov payroll paid in Dec)
+        $paidOn = $data['to'] === 'paid' ? (string) $request->input('pay_date', date('Y-m-d')) : null;
+        $run = $this->payroll->transition($this->intParam($id), $data['to'], $this->userId(), $paidOn);
         $messages = [
             'reviewed' => 'Payroll marked as reviewed.',
             'approved' => 'Payroll approved.',
             'finalized' => 'Payroll finalized and locked. Advance settlements were recorded. You can now generate and email payslips.',
-            'paid' => 'Payroll marked as paid.',
+            'paid' => 'Payroll marked as paid. Each salary is now recorded as an expense on the pay date.',
         ];
         return $this->redirect('/payroll?period=' . $run['period'], $messages[$data['to']]);
     }

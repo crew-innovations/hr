@@ -29,6 +29,8 @@ class FinanceService
 
         $incoming = (float) $db->fetchValue("SELECT COALESCE(SUM(base_amount),0) FROM payments WHERE direction = 'in' AND paid_on BETWEEN :s AND :e", ['s' => $start, 'e' => $end]);
         $outgoing = (float) $db->fetchValue("SELECT COALESCE(SUM(base_amount),0) FROM payments WHERE direction = 'out' AND paid_on BETWEEN :s AND :e", ['s' => $start, 'e' => $end]);
+        // salaries actually paid out this month (part of outgoing above) — by pay date, every person
+        $salariesOut = (float) $db->fetchValue("SELECT COALESCE(SUM(base_amount),0) FROM payments WHERE direction = 'out' AND category = 'salary' AND paid_on BETWEEN :s AND :e", ['s' => $start, 'e' => $end]);
         $payroll = $this->payrollCost($period);
 
         $byCurrencyIn = $db->fetchAll(
@@ -48,6 +50,7 @@ class FinanceService
             'period' => $period->key(),
             'incoming' => round($incoming, 2),
             'outgoing' => round($outgoing, 2),
+            'salaries_out' => round($salariesOut, 2),
             'payroll' => round($payroll, 2),
             // incoming (AED) and outgoing (PKR) are different currencies and different domains — not netted
             'by_currency_in' => $byCurrencyIn,

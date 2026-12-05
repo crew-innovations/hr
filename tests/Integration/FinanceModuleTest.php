@@ -260,6 +260,38 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertTrue($svc->canAddFor($svc->find($other), $adminId), 'HR/finance staff can add to any khata');
     }
 
+    public function testPaidPayrollBecomesPerPersonExpenseOnPayDate(): void
+    {
+        $emp = $this->createEmployee('Pay Me', '50000', '2026-01-01');
+        $period = Period::fromString('2026-11');
+        $this->allPresent([$emp], '2026-11');
+        $payroll = App::get(\App\Services\PayrollService::class);
+        $runId = (int) $payroll->calculate($period, 1)['run']['id'];
+        $payroll->transition($runId, 'reviewed', 1);
+        $payroll->transition($runId, 'approved', 1);
+        $payroll->transition($runId, 'finalized', 1);
+        // paid in December even though it is November's payroll
+        $payroll->transition($runId, 'paid', 1, '2026-12-05');
+
+        $rows = $this->db->fetchAll('SELECT * FROM payments WHERE payroll_run_id = :r', ['r' => $runId]);
+        $this->assertCount(1, $rows, 'one salary expense per employee');
+        $this->assertSame('2026-12-05', (string) $rows[0]['paid_on'], 'dated on the pay date, not the payroll month');
+        $this->assertSame('out', $rows[0]['direction']);
+        $this->assertSame('salary', $rows[0]['category']);
+        $this->assertSame('Pay Me', $rows[0]['counter'], 'shows who it was paid to');
+        $this->assertGreaterThan(0, (float) $rows[0]['amount']);
+
+        $fin = App::get(FinanceService::class);
+        $this->assertSame(0.0, $fin->monthlySummary($period)['outgoing'], 'not an expense in November (not paid then)');
+        $decOut = $fin->monthlySummary(Period::fromString('2026-12'))['outgoing'];
+        $this->assertSame((float) $rows[0]['amount'], $decOut, 'the salary is a December expense');
+        $this->assertSame($decOut, $fin->monthlySummary(Period::fromString('2026-12'))['salaries_out']);
+
+        // reopening the payroll removes the salary expense again
+        $payroll->reopen($runId, 'correction', 1);
+        $this->assertCount(0, $this->db->fetchAll('SELECT * FROM payments WHERE payroll_run_id = :r', ['r' => $runId]));
+    }
+
     public function testExcludedTerminatedEmployeePayStaysOutOfPayrollTotal(): void
     {
         $active = $this->createEmployee('Active One', '50000', '2026-01-01');

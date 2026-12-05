@@ -72,7 +72,9 @@ $by = fn (?string $k) => $k && isset($users[$run[$k]]) ? ' by ' . $users[$run[$k
             <a class="btn btn-primary" href="<?= e(url('/payslips/send', ['period' => $period->key()])) ?>"><?= icon('send', 'icon icon-sm') ?> Send Payslips</a>
         <?php endif; ?>
         <?php if (in_array($status, ['finalized', 'emailed'], true) && !$paidDone && can('payroll.mark_paid')): ?>
-            <form class="inline-form" method="post" action="<?= e(url('/payroll/' . $run['id'] . '/transition')) ?>" data-confirm="Confirm salaries for <?= e($period->label()) ?> have been paid?"><?= csrf_field() ?><input type="hidden" name="to" value="paid"><button class="btn" type="submit"><?= icon('check-circle', 'icon icon-sm') ?> Mark as Paid</button></form>
+            <form class="inline-form" method="post" action="<?= e(url('/payroll/' . $run['id'] . '/transition')) ?>" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap" data-confirm="Confirm salaries for <?= e($period->label()) ?> have been paid? Each salary will be recorded as an expense on the pay date below."><?= csrf_field() ?><input type="hidden" name="to" value="paid">
+                <label class="check small" title="The date the salaries were actually paid — decides which month's expenses they appear in">Pay date <input type="date" name="pay_date" value="<?= e(date('Y-m-d')) ?>" required></label>
+                <button class="btn" type="submit"><?= icon('check-circle', 'icon icon-sm') ?> Mark as Paid</button></form>
         <?php endif; ?>
         <?php if ($run && !$locked && can('payroll.calculate')): ?>
             <form class="inline-form" method="post" action="<?= e(url('/payroll/' . $run['id'] . '/discard')) ?>" style="margin-left:auto" data-confirm="Undo the <?= e($period->label()) ?> salary calculation? The month will show as not calculated. Attendance and salaries are not changed."><?= csrf_field() ?><button class="btn btn-danger" type="submit"><?= icon('x', 'icon icon-sm') ?> Undo calculation</button></form>
