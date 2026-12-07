@@ -86,6 +86,7 @@ class RecurringInvoiceService
             'title' => trim((string) ($data['title'] ?? '')) ?: null,
             'currency' => $currency,
             'tax_percent' => number_format(max(0.0, min(100.0, (float) ($data['tax_percent'] ?? 0))), 3, '.', ''),
+            'discount_amount' => number_format(max(0.0, round((float) ($data['discount_amount'] ?? 0), 2)), 2, '.', ''),
             'payment_terms' => trim((string) ($data['payment_terms'] ?? '')) ?: null,
             'bill_to' => trim((string) ($data['bill_to'] ?? '')) !== '' ? mb_substr(trim((string) $data['bill_to']), 0, 500) : null,
             'bank_details' => trim((string) ($data['bank_details'] ?? '')) ?: null,
@@ -162,7 +163,7 @@ class RecurringInvoiceService
                 $inv = $invoices->save([
                     'client_id' => (int) $t['client_id'], 'currency' => $t['currency'], 'issue_date' => $runOn, 'due_date' => $dueDate,
                     'payment_terms' => $t['payment_terms'], 'bill_to' => $t['bill_to'], 'bank_details' => $t['bank_details'],
-                    'tax_percent' => $t['tax_percent'], 'notes' => $t['notes'],
+                    'tax_percent' => $t['tax_percent'], 'discount_amount' => $t['discount_amount'] ?? 0, 'notes' => $t['notes'],
                 ], $items, null, null);
                 if ((int) $t['auto_send'] === 1) {
                     $invoices->markSent((int) $inv['id'], null);

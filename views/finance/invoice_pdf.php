@@ -102,6 +102,7 @@ $balance = (float) $i['total'] - (float) $i['amount_paid'];
 <div class="row">
   <table class="totals">
     <tr><td class="k">Subtotal:</td><td class="v"><?= e($m($i['subtotal'])) ?></td></tr>
+    <?php if ((float) ($i['discount_amount'] ?? 0) > 0): ?><tr><td class="k">Discount:</td><td class="v">- <?= e($m($i['discount_amount'])) ?></td></tr><?php endif; ?>
     <tr><td class="k">Tax:</td><td class="v"><?= e($tax($i['tax_amount'])) ?></td></tr>
     <tr><td class="k">Total Due:</td><td class="v"><?= e($m($i['total'])) ?></td></tr>
   </table>

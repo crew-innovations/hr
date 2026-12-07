@@ -17,7 +17,7 @@ $next = $period->next()->key();
     </div>
 </div>
 
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start">
+<div class="fin-two">
     <div class="card card-body" style="border-top:3px solid #16a34a">
         <div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0;color:#16a34a"><?= icon('trending', 'icon icon-sm') ?> Money IN</h2><a class="small" href="<?= e(url('/finance/payments?direction=in')) ?>">View →</a></div>
         <div class="stat-value" style="font-size:1.8rem;margin:6px 0"><?= e($inCur($summary['incoming'])) ?></div>
@@ -44,7 +44,7 @@ $next = $period->next()->key();
 </div>
 <p class="small muted" style="margin:8px 2px 16px">Incoming is kept in <b><?= e($inCurCode) ?></b> (your receiving account) and outgoing in <b><?= e($outCurCode) ?></b> — two separate things, so there is no single "net" figure. Pending invoices with no saved rate are listed in their own currency.</p>
 
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start">
+<div class="fin-two">
     <div class="card">
         <div class="card-head"><h2>Incoming by currency</h2></div>
         <table class="table"><thead><tr><th>Currency</th><th>Received</th><th>In <?= e($inCurCode) ?></th><th>#</th></tr></thead><tbody>
@@ -74,7 +74,7 @@ $next = $period->next()->key();
     </tbody></table>
 </div>
 
-<div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start;margin-top:16px">
+<div class="fin-two" style="margin-top:16px">
     <div class="card">
         <div class="card-head" style="display:flex;justify-content:space-between"><h2>Recent invoices</h2><a class="small" href="<?= e(url('/finance/invoices')) ?>">All →</a></div>
         <table class="table"><tbody>

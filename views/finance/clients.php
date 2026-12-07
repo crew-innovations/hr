@@ -16,7 +16,7 @@ $open = $showForm || $editing;
     <h2 style="margin-top:0"><?= $editing ? 'Edit client' : 'Add client' ?></h2>
     <form method="post" action="<?= e(url('/finance/clients')) ?>"><?= csrf_field() ?>
         <?php if ($editing): ?><input type="hidden" name="id" value="<?= (int) $editing['id'] ?>"><?php endif; ?>
-        <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+        <div class="fin-two">
             <div class="field"><label for="c-name">Client name *</label><input id="c-name" name="name" value="<?= $val('name') ?>" required maxlength="190" placeholder="Person or company you bill" autofocus></div>
             <div class="field"><label for="c-company">Company <span class="muted small">(optional)</span></label><input id="c-company" name="company" value="<?= $val('company') ?>" maxlength="190" placeholder="Leave blank if same as name"></div>
             <div class="field"><label for="c-currency">They pay in</label>
@@ -24,7 +24,7 @@ $open = $showForm || $editing;
         </div>
         <details<?= ($e['email'] ?? $e['phone'] ?? $e['country'] ?? $e['tax_number'] ?? $e['address'] ?? '') ? ' open' : '' ?> style="margin:6px 0 10px">
             <summary class="small" style="cursor:pointer;color:var(--primary,#4f46e5)">More details (email, phone, address, tax no.)</summary>
-            <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:10px">
+            <div class="fin-two" style="margin-top:10px">
                 <div class="field"><label for="c-email">Email</label><input id="c-email" name="email" type="email" value="<?= $val('email') ?>" maxlength="190"></div>
                 <div class="field"><label for="c-phone">Phone</label><input id="c-phone" name="phone" value="<?= $val('phone') ?>" maxlength="40"></div>
                 <div class="field"><label for="c-country">Country</label><input id="c-country" name="country" value="<?= $val('country') ?>" maxlength="80"></div>

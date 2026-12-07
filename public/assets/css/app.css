@@ -446,6 +446,14 @@ table.att { border-collapse: separate; border-spacing: 0; font-size: 12px; }
     .page-actions { width: 100%; }
     h1 { font-size: 19px; }
 }
+/* Finance module responsive layout helpers */
+.fin-split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; align-items: start; }
+.fin-two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.fin-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fin-row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+@media (max-width: 860px) { .fin-split { grid-template-columns: 1fr; } }
+@media (max-width: 720px) { .fin-two, .fin-row2, .fin-row3 { grid-template-columns: 1fr; } }
 @media print {
     .sidebar, .topbar, .page-actions, .filters, .btn { display: none !important; }
     .main { margin: 0 !important; }

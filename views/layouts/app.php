@@ -206,6 +206,7 @@ foreach ($nav as $item) {
     </div>
 </div>
 <script src="<?= e(asset('js/app.js')) ?>"></script>
+<script src="<?= e(asset('js/finance.js')) ?>"></script>
 <script src="<?= e(asset('js/pwa.js')) ?>"></script>
 </body>
 </html>

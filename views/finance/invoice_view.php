@@ -17,7 +17,7 @@ $balance = (float) $i['total'] - (float) $i['amount_paid'];
     </div>
 </div>
 
-<div style="display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start">
+<div class="fin-split">
     <div class="card card-body">
         <div style="display:flex;justify-content:space-between"><div><b><?= e($i['client_name']) ?></b><div class="small muted"><?= nl2br(e((string) ($i['client_address'] ?? ''))) ?></div></div>
             <div class="small" style="text-align:right">Issued <?= e(format_date($i['issue_date'], 'd M Y')) ?><?= $i['due_date'] ? '<br>Due ' . e(format_date($i['due_date'], 'd M Y')) : '' ?></div></div>
@@ -27,6 +27,7 @@ $balance = (float) $i['total'] - (float) $i['amount_paid'];
             <?php endforeach; ?>
         </tbody><tfoot>
             <tr><td colspan="3" style="text-align:right">Subtotal</td><td style="text-align:right"><?= e($cur($i['subtotal'])) ?></td></tr>
+            <?php if ((float) ($i['discount_amount'] ?? 0) > 0): ?><tr><td colspan="3" style="text-align:right">Discount</td><td style="text-align:right">− <?= e($cur($i['discount_amount'])) ?></td></tr><?php endif; ?>
             <?php if ((float) $i['tax_amount'] > 0): ?><tr><td colspan="3" style="text-align:right">Tax (<?= e(rtrim(rtrim($i['tax_percent'], '0'), '.')) ?>%)</td><td style="text-align:right"><?= e($cur($i['tax_amount'])) ?></td></tr><?php endif; ?>
             <tr><td colspan="3" style="text-align:right"><b>Total</b></td><td style="text-align:right"><b><?= e($cur($i['total'])) ?></b></td></tr>
             <tr><td colspan="3" style="text-align:right">Paid</td><td style="text-align:right"><?= e($cur($i['amount_paid'])) ?></td></tr>

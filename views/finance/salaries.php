@@ -50,7 +50,7 @@ $val = static fn (string $k, $d = '') => e((string) ($e[$k] ?? $d));
     </tbody></table>
 </div>
 
-<div style="display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start">
+<div class="fin-split">
     <div>
         <?php if ($openPayee): ?>
             <div class="card">
@@ -69,7 +69,7 @@ $val = static fn (string $k, $d = '') => e((string) ($e[$k] ?? $d));
                 </tbody></table>
                 <?php if ($canManage): ?>
                 <form method="post" action="<?= e(url('/finance/salaries/' . (int) $openPayee['id'] . '/pay')) ?>" class="card-body" style="border-top:1px solid var(--border,#eee)"><?= csrf_field() ?>
-                    <div class="form-grid-3" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
+                    <div class="fin-row3">
                         <div class="field"><label>Amount</label><input name="amount" type="number" step="0.01" min="0" required></div>
                         <div class="field"><label>Date</label><input name="paid_on" type="date" value="<?= e(date('Y-m-d')) ?>" required></div>
                         <div class="field"><label>Method</label><input name="method" maxlength="40" placeholder="Cash / bank"></div>

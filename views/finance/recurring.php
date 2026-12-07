@@ -50,11 +50,13 @@ $money = static fn ($n) => number_format((float) $n, 2);
                 <?php endforeach; ?>
             </select></div>
         <div class="field"><label for="due_days">Due after (days)</label><input id="due_days" name="due_days" type="number" min="0" value="<?= $val('due_days') ?>" placeholder="e.g. 7"></div>
+        <div class="field"><label for="discount_amount">Discount</label><input id="discount_amount" name="discount_amount" type="number" step="0.01" min="0" value="<?= $editing && isset($e['discount_amount']) ? e(rtrim(rtrim((string) $e['discount_amount'], '0'), '.')) : '0' ?>" placeholder="0"></div>
         <div class="field"><label for="tax_percent">Tax %</label><input id="tax_percent" name="tax_percent" type="number" step="0.001" min="0" max="100" value="<?= $val('tax_percent', '0') ?>"></div>
         <div class="field"><label for="payment_terms">Payment terms</label><input id="payment_terms" name="payment_terms" value="<?= $val('payment_terms') ?>" maxlength="60" placeholder="e.g. ACCOUNT, Net 7"></div>
     </div>
 
     <h3 class="section">Line items</h3>
+    <div class="table-scroll">
     <table class="table" id="items"><thead><tr><th>Description</th><th style="width:90px">Qty</th><th style="width:130px">Unit price</th><th style="width:120px">Amount</th><th></th></tr></thead>
         <tbody>
         <?php $rows = $items ?: [['description' => '', 'quantity' => 1, 'unit_price' => 0]]; foreach ($rows as $it): ?>
@@ -68,11 +70,12 @@ $money = static fn ($n) => number_format((float) $n, 2);
         <?php endforeach; ?>
         </tbody>
     </table>
+    </div>
     <button type="button" class="btn btn-xs" id="add-row"><?= icon('plus', 'icon icon-sm') ?> Add line</button>
     <div style="text-align:right;margin:10px 0"><b>Subtotal: <span id="subtotal">0.00</span></b></div>
 
     <h3 class="section">Footer &amp; options</h3>
-    <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+    <div class="fin-two">
         <div class="field"><label for="bill_to">Bill To (blank = client's name/address)</label>
             <textarea id="bill_to" name="bill_to" rows="3" maxlength="500"><?= $val('bill_to') ?></textarea></div>
         <div class="field"><label for="bank_details">Bank / account details</label>
@@ -87,30 +90,4 @@ $money = static fn ($n) => number_format((float) $n, 2);
     <div style="margin-top:12px"><button class="btn btn-primary" type="submit"><?= $editing ? 'Update' : 'Save recurring invoice' ?></button>
         <?php if ($editing): ?><a class="btn" href="<?= e(url('/finance/recurring')) ?>">Cancel</a><?php endif; ?></div>
 </form>
-<script>
-(function () {
-    var table = document.getElementById('items').querySelector('tbody');
-    function recalc() {
-        var sub = 0;
-        table.querySelectorAll('tr').forEach(function (tr) {
-            var q = parseFloat(tr.querySelector('.qty').value) || 0, p = parseFloat(tr.querySelector('.price').value) || 0;
-            var a = q * p; sub += a; tr.querySelector('.amount').textContent = a.toFixed(2);
-        });
-        document.getElementById('subtotal').textContent = sub.toFixed(2);
-    }
-    document.getElementById('add-row').addEventListener('click', function () {
-        var tr = table.querySelector('tr').cloneNode(true);
-        tr.querySelectorAll('input').forEach(function (i) { if (i.name !== 'item_quantity[]') i.value = ''; else i.value = '1'; });
-        tr.querySelector('.amount').textContent = '0.00';
-        table.appendChild(tr);
-    });
-    document.addEventListener('click', function (e) { if (e.target.closest('.rm') && table.querySelectorAll('tr').length > 1) { e.target.closest('tr').remove(); recalc(); } });
-    document.addEventListener('input', function (e) { if (e.target.classList.contains('qty') || e.target.classList.contains('price')) recalc(); });
-    var sel = document.getElementById('client_id');
-    sel.addEventListener('change', function () {
-        var map = JSON.parse(sel.getAttribute('data-currencies') || '{}'); var c = map[sel.value];
-        if (c) document.getElementById('currency').value = c;
-    });
-    recalc();
-})();
-</script>
+

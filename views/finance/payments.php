@@ -20,7 +20,7 @@ $who = static function (array $p): string {
     <a class="tab <?= $direction === 'out' ? 'active' : '' ?>" href="<?= e(url('/finance/payments?direction=out')) ?>">Outgoing</a>
 </div>
 
-<div style="display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start">
+<div class="fin-split">
     <div class="card"><table class="table"><thead><tr><th>Date</th><th>Dir</th><th>Amount</th><th>Converted</th><th>For</th><th></th></tr></thead><tbody>
         <?php if (!$payments): ?><tr><td colspan="6" class="muted">No payments.</td></tr><?php endif; ?>
         <?php foreach ($payments as $p): ?>
@@ -46,13 +46,13 @@ $who = static function (array $p): string {
                     <?php foreach ($openInvoices as $o): ?><option value="<?= (int) $o['id'] ?>" data-currency="<?= e($o['currency']) ?>"><?= e($o['invoice_number'] . ' · ' . $o['client_name'] . ' · ' . $o['currency'] . ' ' . $money($o['total'])) ?></option><?php endforeach; ?></select></div>
             <div class="field"><label for="p-client">Client (optional)</label>
                 <select id="p-client" name="client_id"><option value="">—</option><?php foreach ($clients as $c): ?><option value="<?= (int) $c['id'] ?>"><?= e($c['name']) ?></option><?php endforeach; ?></select></div>
-            <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div class="fin-row2">
                 <div class="field"><label for="p-cur">Currency</label><select id="p-cur" name="currency"><?php foreach ($currencies as $cc): ?><option value="<?= e($cc) ?>"><?= e($cc) ?></option><?php endforeach; ?></select></div>
                 <div class="field"><label for="p-amt">Amount</label><input id="p-amt" name="amount" type="number" step="0.01" min="0" required></div>
             </div>
             <div class="field"><label for="p-rate">Exchange rate <span class="muted small">(blank = auto; incoming → <?= e($incomingCurrency) ?>, outgoing → <?= e($base) ?>)</span></label><input id="p-rate" name="rate" type="number" step="0.00000001" min="0" placeholder="auto"></div>
             <div class="field"><label for="p-date">Date</label><input id="p-date" name="paid_on" type="date" value="<?= e(date('Y-m-d')) ?>" required></div>
-            <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div class="fin-row2">
                 <div class="field"><label for="p-method">Method</label><input id="p-method" name="method" maxlength="40" placeholder="Bank / Wise / cash"></div>
                 <div class="field"><label for="p-counter">Counter</label><input id="p-counter" name="counter" maxlength="80" placeholder="Office / account"></div>
             </div>
@@ -64,9 +64,3 @@ $who = static function (array $p): string {
     </div>
     <?php endif; ?>
 </div>
-<script>
-(function () {
-    var inv = document.getElementById('p-inv'), cur = document.getElementById('p-cur');
-    if (inv) inv.addEventListener('change', function () { var o = inv.options[inv.selectedIndex]; var c = o && o.getAttribute('data-currency'); if (c) cur.value = c; });
-})();
-</script>

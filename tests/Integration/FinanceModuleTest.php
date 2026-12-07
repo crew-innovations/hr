@@ -67,6 +67,20 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertSame('275.00', $row['amount_paid']);
     }
 
+    public function testInvoiceDiscountAppliesBeforeTax(): void
+    {
+        $c = $this->client('Disc Co', 'AED');
+        $inv = App::get(InvoiceService::class)->save(
+            ['client_id' => $c, 'currency' => 'AED', 'issue_date' => '2026-12-01', 'discount_amount' => '50', 'tax_percent' => '10'],
+            [['description' => 'x', 'quantity' => 1, 'unit_price' => 1000]], null, 1
+        );
+        // subtotal 1000, less 50 discount = 950 taxable, +10% tax = 95, total 1045
+        $this->assertSame('1000.00', $inv['subtotal']);
+        $this->assertSame('50.00', $inv['discount_amount']);
+        $this->assertSame('95.00', $inv['tax_amount']);
+        $this->assertSame('1045.00', $inv['total']);
+    }
+
     public function testInvoiceBillToAndBankDetailsAreEditablePerInvoice(): void
     {
         $c = $this->client('Acme', 'USD');

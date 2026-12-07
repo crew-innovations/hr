@@ -23,10 +23,12 @@ $val = static fn (string $k, $d = '') => e((string) ($inv[$k] ?? $d));
         <div class="field"><label for="issue_date">Issue date *</label><input id="issue_date" name="issue_date" type="date" value="<?= $val('issue_date', date('Y-m-d')) ?>" required></div>
         <div class="field"><label for="due_date">Due date</label><input id="due_date" name="due_date" type="date" value="<?= $val('due_date') ?>"></div>
         <div class="field"><label for="payment_terms">Payment terms</label><input id="payment_terms" name="payment_terms" value="<?= $val('payment_terms') ?>" maxlength="60" placeholder="e.g. ACCOUNT, Net 7"></div>
+        <div class="field"><label for="discount_amount">Discount</label><input id="discount_amount" name="discount_amount" type="number" step="0.01" min="0" value="<?= $val('discount_amount', '0') ?>" placeholder="0"></div>
         <div class="field"><label for="tax_percent">Tax %</label><input id="tax_percent" name="tax_percent" type="number" step="0.001" min="0" max="100" value="<?= $val('tax_percent', '0') ?>"></div>
     </div>
 
     <h3 class="section">Line items</h3>
+    <div class="table-scroll">
     <table class="table" id="items"><thead><tr><th>Description</th><th style="width:90px">Qty</th><th style="width:130px">Unit price</th><th style="width:120px">Amount</th><th></th></tr></thead>
         <tbody>
         <?php $rows = $items ?: [['description' => '', 'quantity' => 1, 'unit_price' => 0]]; foreach ($rows as $it): ?>
@@ -40,11 +42,16 @@ $val = static fn (string $k, $d = '') => e((string) ($inv[$k] ?? $d));
         <?php endforeach; ?>
         </tbody>
     </table>
+    </div>
     <button type="button" class="btn btn-xs" id="add-row"><?= icon('plus', 'icon icon-sm') ?> Add line</button>
-    <div style="text-align:right;margin:10px 0"><b>Subtotal: <span id="subtotal">0.00</span></b></div>
+    <div style="text-align:right;margin:10px 0;line-height:1.9">
+        <div>Subtotal: <b><span id="subtotal">0.00</span></b></div>
+        <div class="small muted">less discount, plus tax →</div>
+        <div style="font-size:1.1rem">Total: <b><span id="grand-total">0.00</span></b></div>
+    </div>
 
     <h3 class="section">Bill To &amp; footer</h3>
-    <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+    <div class="fin-two">
         <div class="field"><label for="bill_to">Bill To (name &amp; address on the invoice)</label>
             <textarea id="bill_to" name="bill_to" rows="4" maxlength="500" placeholder="Leave empty to use the client's name/address"><?= $val('bill_to') ?></textarea>
             <div class="help">Overrides what's printed under "Bill To". Blank = the selected client's name and address.</div></div>
@@ -56,40 +63,4 @@ $val = static fn (string $k, $d = '') => e((string) ($inv[$k] ?? $d));
     <div><button class="btn btn-primary" type="submit">Save invoice</button>
         <a class="btn" href="<?= e(url($invoice ? '/finance/invoices/' . $invoice['id'] : '/finance/invoices')) ?>">Cancel</a></div>
 </form>
-<script>
-(function () {
-    var table = document.getElementById('items').querySelector('tbody');
-    function recalc() {
-        var sub = 0;
-        table.querySelectorAll('tr').forEach(function (tr) {
-            var q = parseFloat(tr.querySelector('.qty').value) || 0, p = parseFloat(tr.querySelector('.price').value) || 0;
-            var a = q * p; sub += a; tr.querySelector('.amount').textContent = a.toFixed(2);
-        });
-        document.getElementById('subtotal').textContent = sub.toFixed(2);
-    }
-    document.getElementById('add-row').addEventListener('click', function () {
-        var tr = table.querySelector('tr').cloneNode(true);
-        tr.querySelectorAll('input').forEach(function (i) { if (i.name !== 'item_quantity[]') i.value = ''; else i.value = '1'; });
-        tr.querySelector('.amount').textContent = '0.00';
-        table.appendChild(tr);
-    });
-    document.addEventListener('click', function (e) { if (e.target.closest('.rm') && table.querySelectorAll('tr').length > 1) { e.target.closest('tr').remove(); recalc(); } });
-    document.addEventListener('input', function (e) { if (e.target.classList.contains('qty') || e.target.classList.contains('price')) recalc(); });
-    // when the client changes, default the currency to the client's
-    var sel = document.getElementById('client_id');
-    var info = {}; try { info = JSON.parse(sel.getAttribute('data-info') || '{}'); } catch (e) {}
-    sel.addEventListener('change', function () {
-        var map = JSON.parse(sel.getAttribute('data-currencies') || '{}'); var c = map[sel.value];
-        if (c) document.getElementById('currency').value = c;
-        // prefill Bill To from the client (only when it's still empty, so manual edits are kept)
-        var bt = document.getElementById('bill_to'), ci = info[sel.value];
-        if (bt && ci && bt.value.trim() === '') {
-            var lines = [ci.name || ''];
-            if (ci.company && ci.company !== ci.name) lines.push(ci.company);
-            if (ci.address) lines.push(ci.address);
-            bt.value = lines.join('\n');
-        }
-    });
-    recalc();
-})();
-</script>
+

@@ -27,14 +27,14 @@ $e = $editing ?? [];
     </tbody></table>
 </div>
 
-<div style="display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start">
+<div class="fin-split">
     <div>
         <?php if ($open): ?>
             <?php if ($canAddOpen): ?>
             <div class="card card-body" style="margin-bottom:12px">
                 <h2 style="margin-top:0">Add to <?= e($open['name']) ?>'s khata</h2>
                 <form method="post" action="<?= e(url('/finance/khata/' . (int) $open['id'] . '/entry')) ?>"><?= csrf_field() ?>
-                    <div class="form-grid-3" style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px">
+                    <div class="fin-row3">
                         <div class="field"><label>Type</label><select name="kind"><option value="withdraw">Withdraw (took money)</option><option value="deposit">Deposit (returned money)</option></select></div>
                         <div class="field"><label>Amount (<?= e($ccy) ?>)</label><input name="amount" type="number" step="0.01" min="0" required></div>
                         <div class="field"><label>Date</label><input name="entry_date" type="date" value="<?= e(date('Y-m-d')) ?>" required></div>

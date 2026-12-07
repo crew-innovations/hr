@@ -51,17 +51,20 @@ class InvoiceService
         foreach ($clean as $it) {
             $subtotal += $it['amount'];
         }
+        $discount = max(0.0, min($subtotal, round((float) ($data['discount_amount'] ?? 0), 2)));
+        $taxable = round($subtotal - $discount, 2);
         $taxPercent = max(0.0, min(100.0, (float) ($data['tax_percent'] ?? 0)));
-        $taxAmount = round($subtotal * $taxPercent / 100, 2);
-        $total = round($subtotal + $taxAmount, 2);
+        $taxAmount = round($taxable * $taxPercent / 100, 2);
+        $total = round($taxable + $taxAmount, 2);
 
-        return App::db()->transaction(function (Database $db) use ($data, $clean, $invoiceId, $userId, $currency, $clientId, $issue, $due, $subtotal, $taxPercent, $taxAmount, $total) {
+        return App::db()->transaction(function (Database $db) use ($data, $clean, $invoiceId, $userId, $currency, $clientId, $issue, $due, $subtotal, $discount, $taxPercent, $taxAmount, $total) {
             $row = [
                 'client_id' => $clientId, 'currency' => $currency, 'issue_date' => $issue, 'due_date' => $due,
                 'payment_terms' => trim((string) ($data['payment_terms'] ?? '')) ?: null,
                 'bill_to' => trim((string) ($data['bill_to'] ?? '')) !== '' ? mb_substr(trim((string) $data['bill_to']), 0, 500) : null,
                 'bank_details' => trim((string) ($data['bank_details'] ?? '')) ?: null,
-                'subtotal' => number_format($subtotal, 2, '.', ''), 'tax_percent' => number_format($taxPercent, 3, '.', ''),
+                'subtotal' => number_format($subtotal, 2, '.', ''), 'discount_amount' => number_format($discount, 2, '.', ''),
+                'tax_percent' => number_format($taxPercent, 3, '.', ''),
                 'tax_amount' => number_format($taxAmount, 2, '.', ''), 'total' => number_format($total, 2, '.', ''),
                 'notes' => trim((string) ($data['notes'] ?? '')) ?: null,
             ];

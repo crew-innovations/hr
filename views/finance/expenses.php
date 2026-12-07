@@ -14,7 +14,7 @@ $next = $period->next()->key();
     </div>
 </div>
 
-<div style="display:grid;grid-template-columns:1fr 340px;gap:16px;align-items:start">
+<div class="fin-split">
     <div>
         <div class="card stat" style="margin-bottom:12px"><div class="stat-label">Total expenses this month</div><div class="stat-value"><?= e($cur($total)) ?></div></div>
 
@@ -61,13 +61,13 @@ $next = $period->next()->key();
             <?php endif; ?>
             <div class="field"><label for="e-cat">Category</label>
                 <select id="e-cat" name="category"><?php foreach ($categories as $cat): ?><option value="<?= e($cat) ?>"<?= $cat === 'other' ? ' selected' : '' ?>><?= e($label($cat)) ?></option><?php endforeach; ?></select></div>
-            <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div class="fin-row2">
                 <div class="field"><label for="e-cur">Currency</label><select id="e-cur" name="currency"><?php foreach ($currencies as $cc): ?><option value="<?= e($cc) ?>"<?= $cc === 'PKR' ? ' selected' : '' ?>><?= e($cc) ?></option><?php endforeach; ?></select></div>
                 <div class="field"><label for="e-amt">Amount</label><input id="e-amt" name="amount" type="number" step="0.01" min="0" required></div>
             </div>
             <div class="field"><label for="e-rate">Exchange rate to <?= e($base) ?> <span class="muted small">(blank = auto / 1 if same)</span></label><input id="e-rate" name="rate" type="number" step="0.00000001" min="0" placeholder="auto"></div>
             <div class="field"><label for="e-date">Date</label><input id="e-date" name="paid_on" type="date" value="<?= e(date('Y-m-d')) ?>" required></div>
-            <div class="form-grid-2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div class="fin-row2">
                 <div class="field"><label for="e-to">Paid to</label><input id="e-to" name="counter" maxlength="80" placeholder="Landlord / vendor"></div>
                 <div class="field"><label for="e-method">Method</label><input id="e-method" name="method" maxlength="40" placeholder="Bank / cash"></div>
             </div>
@@ -77,18 +77,4 @@ $next = $period->next()->key();
     </div>
     <?php endif; ?>
 </div>
-<script>
-document.addEventListener('click', function (e) {
-    var b = e.target.closest('.quick-cat'); if (!b) return;
-    var sel = document.getElementById('e-cat'); if (sel) sel.value = b.getAttribute('data-cat');
-    var amt = document.getElementById('e-amt'); if (amt) amt.focus();
-});
-var ownerSel = document.getElementById('e-owner');
-if (ownerSel) ownerSel.addEventListener('change', function () {
-    var name = ownerSel.value;
-    if (!name) return;
-    var cat = document.getElementById('e-cat'); if (cat) cat.value = 'salary';
-    var to = document.getElementById('e-to'); if (to) to.value = name;
-    var amt = document.getElementById('e-amt'); if (amt) amt.focus();
-});
-</script>
+
