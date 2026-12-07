@@ -14,6 +14,25 @@ final class TimeTrackerTest extends DatabaseTestCase
 {
     private TimeTrackerService $t;
 
+    public function testActiveAppCountsAsWorkButStaysRecorded(): void
+    {
+        App::settings()->set('remote_distraction_words', 'whatsapp,youtube,netflix');
+        $emp = $this->createEmployee('Ali Akbar');
+        // WhatsApp counts as work for Ali, but is NOT in allowed_distractions, so it stays recorded
+        $this->db->update('employees', ['active_apps' => 'whatsapp', 'allowed_distractions' => 'youtube'], ['id' => $emp]);
+        $svc = new TimeTrackerService();
+
+        // counts as active work
+        $this->assertTrue($svc->isAllowedApp('WhatsApp - Google Chrome', $emp));
+        // still flagged as a distraction, so the client keeps recording the clip
+        $words = $svc->distractionWords($emp);
+        $this->assertContains('whatsapp', $words, 'WhatsApp stays in the distraction list -> still recorded');
+        $this->assertSame('distraction', $svc->classifyApp('WhatsApp Web', $emp)['category']);
+        // a fully-allowed app (youtube) is removed from the distraction list -> not recorded
+        $this->assertNotContains('youtube', $words);
+        $this->assertTrue($svc->isAllowedApp('YouTube - Chrome', $emp), 'allowed apps also count as active');
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

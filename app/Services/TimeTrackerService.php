@@ -72,6 +72,33 @@ final class TimeTrackerService
         return array_values(array_filter($words, fn ($w) => $w !== ''));
     }
 
+    /** @return list<string> apps that count as WORK for this employee but are still recorded (lower-cased). */
+    public function activeApps(int $employeeId): array
+    {
+        $raw = (string) ($this->emp($employeeId)['active_apps'] ?? '');
+        $words = array_map(fn ($w) => mb_strtolower(trim($w)), explode(',', $raw));
+        return array_values(array_filter($words, fn ($w) => $w !== ''));
+    }
+
+    /**
+     * True when the foreground window should count as active work for this person — either an app HR
+     * fully allows (allowed_distractions: not recorded) or a work app that is still recorded (active_apps,
+     * e.g. WhatsApp for support). Lets the time count as active without silencing the screen clip.
+     */
+    public function isAllowedApp(string $window, ?int $employeeId): bool
+    {
+        if ($employeeId === null || trim($window) === '') {
+            return false;
+        }
+        $title = mb_strtolower($window);
+        foreach (array_merge($this->allowedDistractions($employeeId), $this->activeApps($employeeId)) as $word) {
+            if (mb_strlen($word) >= 3 && mb_strpos($title, $word) !== false) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** @var array<int,array<string,mixed>> */
     private array $empCache = [];
 
@@ -425,8 +452,15 @@ final class TimeTrackerService
         // what app / website was in front, and whether HR has paused this person ("mark idle")
         $app = $this->classifyApp((string) $window, $employeeId);
         $held = (int) App::db()->fetchValue('SELECT tracker_hold FROM employees WHERE id = :id', ['id' => $employeeId]) === 1;
-        if ($held || $app['category'] === 'distraction') {
-            $state = 'idle'; // HR paused them, or a distraction (WhatsApp / YouTube …) is in front
+        if ($held) {
+            $state = 'idle'; // HR paused this person
+        } elseif ($this->isAllowedApp((string) $window, $employeeId)) {
+            // an app HR marks as work for this person (e.g. WhatsApp for customer support) counts as
+            // active even with no keyboard/mouse, and even though it is still in the recorded-distraction
+            // list — so the screen clip keeps recording while the time is not treated as idle.
+            $state = 'active';
+        } elseif ($app['category'] === 'distraction') {
+            $state = 'idle'; // a distraction (YouTube, Netflix …) is in front
         }
         if ($window !== null && $gap > 0 && $gap <= self::MAX_GAP) {
             $this->recordApp($employeeId, $s['work_date'], $app, $gap, $at);
