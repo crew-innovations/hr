@@ -1,0 +1,143 @@
+# External watchdog for https://hr.crewinnovations.tech
+#
+# The server runs its own watchdog every 5 minutes (bin/watchdog.php from Hostinger cron), which
+# repairs and emails by itself. This workflow is the backup for when the server is so broken it
+# cannot email: every 30 minutes GitHub checks the site from outside. If it is down it logs in over
+# SSH and runs the repair, checks again, and opens a GitHub issue that @mentions the owner (GitHub
+# emails it). When the site is back, the issue is closed (another email).
+#
+# Uses the same secrets as the deploy workflow (HOSTINGER_SSH_*), in the "production" environment.
+# Optional repository variable WATCHDOG_NOTIFY: GitHub user(s) to @mention, default the repo owner.
+name: Watchdog
+
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  issues: write
+  actions: read
+
+concurrency:
+  group: watchdog
+  cancel-in-progress: false
+
+env:
+  SITE: https://hr.crewinnovations.tech
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      healthy: ${{ steps.probe.outputs.healthy }}
+      detail: ${{ steps.probe.outputs.detail }}
+      deploying: ${{ steps.deploying.outputs.result }}
+    steps:
+      - name: Skip while a deployment is running
+        id: deploying
+        uses: actions/github-script@v7
+        with:
+          result-encoding: string
+          script: |
+            const runs = await github.rest.actions.listWorkflowRuns({ owner: context.repo.owner, repo: context.repo.repo, workflow_id: 'deploy.yml', status: 'in_progress', per_page: 1 });
+            return runs.data.total_count > 0 ? 'yes' : 'no';
+      - name: Check /api/health from outside
+        id: probe
+        run: |
+          detail="no response"
+          for i in 1 2 3; do
+            code=$(curl -s -o body.txt -w '%{http_code}' --max-time 25 "$SITE/api/health?gh=$(date +%s)" || true)
+            if [ "$code" = "200" ]; then echo "healthy=yes" >> "$GITHUB_OUTPUT"; echo "detail=HTTP 200" >> "$GITHUB_OUTPUT"; exit 0; fi
+            detail="HTTP ${code:-000} $(head -c 150 body.txt 2>/dev/null | tr -d '\n\r')"
+            sleep 20
+          done
+          echo "healthy=no" >> "$GITHUB_OUTPUT"
+          echo "detail=$detail" >> "$GITHUB_OUTPUT"
+          echo "::warning::Site check failed: $detail"
+
+  heal:
+    needs: check
+    if: needs.check.outputs.healthy != 'yes' && needs.check.outputs.deploying != 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    outputs:
+      healed: ${{ steps.recheck.outputs.healed }}
+      log: ${{ steps.repair.outputs.log }}
+    steps:
+      - name: Load SSH key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.HOSTINGER_SSH_KEY }}
+      - name: Run the repair on the server
+        id: repair
+        env:
+          HOST: ${{ secrets.HOSTINGER_SSH_HOST }}
+          PORT: ${{ secrets.HOSTINGER_SSH_PORT }}
+          USER: ${{ secrets.HOSTINGER_SSH_USER }}
+          APP: ${{ secrets.HOSTINGER_APP_PATH }}
+        run: |
+          out=$(timeout 300 ssh -p "${PORT:-65002}" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 "$USER@$HOST" \
+                "cd '$APP' && php bin/watchdog.php --heal 2>&1 | tail -n 15" 2>&1) || true
+          echo "$out"
+          { echo 'log<<EOF'; echo "${out:-could not log in over SSH (server unreachable?)}" | tail -n 15; echo 'EOF'; } >> "$GITHUB_OUTPUT"
+      - name: Check again
+        id: recheck
+        run: |
+          sleep 15
+          code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 "$SITE/api/health?gh=$(date +%s)" || true)
+          [ "$code" = "200" ] && echo "healed=yes" >> "$GITHUB_OUTPUT" || echo "healed=no" >> "$GITHUB_OUTPUT"
+
+  report:
+    needs: [check, heal]
+    if: always() && needs.check.outputs.deploying != 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open, update or close the outage issue
+        uses: actions/github-script@v7
+        env:
+          HEALTHY: ${{ needs.check.outputs.healthy }}
+          DETAIL: ${{ needs.check.outputs.detail }}
+          HEALED: ${{ needs.heal.outputs.healed }}
+          HEAL_LOG: ${{ needs.heal.outputs.log }}
+          NOTIFY: ${{ vars.WATCHDOG_NOTIFY }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const label = 'site-down';
+            const site = process.env.SITE || 'https://hr.crewinnovations.tech';
+            const mention = (process.env.NOTIFY || owner).split(/[ ,]+/).filter(Boolean).map(u => '@' + u.replace(/^@/, '')).join(' ');
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const now = new Date().toLocaleString('en-GB', { timeZone: 'Asia/Karachi' }) + ' PKT';
+            try { await github.rest.issues.createLabel({ owner, repo, name: label, color: 'd73a4a', description: 'Opened by the watchdog while the HR site is down' }); } catch (e) {}
+
+            const open = (await github.rest.issues.listForRepo({ owner, repo, state: 'open', labels: label, per_page: 1 })).data[0];
+            const up = process.env.HEALTHY === 'yes' || process.env.HEALED === 'yes';
+            const healLog = process.env.HEAL_LOG ? '\n\nRepair log:\n```\n' + process.env.HEAL_LOG + '\n```' : '';
+
+            if (up) {
+              if (open) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: open.number,
+                  body: `${mention} ✅ ${site} is working again (${now}).` + (process.env.HEALED === 'yes' ? ' The watchdog repaired it automatically.' : '') + healLog });
+                await github.rest.issues.update({ owner, repo, issue_number: open.number, state: 'closed' });
+              } else if (process.env.HEALED === 'yes') {
+                const i = await github.rest.issues.create({ owner, repo, labels: [label], assignees: [owner],
+                  title: `HR site was down and repaired itself (${now})`,
+                  body: `${mention} ${site} failed its health check (${process.env.DETAIL}). The watchdog ran the repair and the site is working again. No action needed.${healLog}\n\n[Run](${runUrl})` });
+                await github.rest.issues.update({ owner, repo, issue_number: i.data.number, state: 'closed' });
+              }
+              return;
+            }
+
+            const body = `${mention} 🔴 ${site} is DOWN (${now}).\n\nHealth check: ${process.env.DETAIL}\nAutomatic repair: ${process.env.HEALED === 'no' ? 'tried, did not fix it' : 'not run'}${healLog}\n\n`
+              + `What to check: hPanel > Websites > hr.crewinnovations.tech (Plan resources, Databases, File Manager), or contact Hostinger support. `
+              + `The watchdog checks again every 30 minutes and closes this issue when the site is back.\n\n[Run](${runUrl})`;
+            if (!open) {
+              await github.rest.issues.create({ owner, repo, labels: [label], assignees: [owner], title: `HR site is DOWN (${now})`, body });
+            } else if (Date.now() - new Date(open.updated_at).getTime() > 55 * 60 * 1000) {
+              await github.rest.issues.createComment({ owner, repo, issue_number: open.number, body: `${mention} Still down (${now}): ${process.env.DETAIL}${healLog}` });
+            }
