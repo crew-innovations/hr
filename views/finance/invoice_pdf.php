@@ -114,7 +114,7 @@ $taxPct = rtrim(rtrim((string) $i['tax_percent'], '0'), '.');
   <table>
     <tr><td class="k">Subtotal:</td><td class="v"><?= e($m($i['subtotal'])) ?></td></tr>
     <?php if ($discount > 0): ?><tr><td class="k">Discount:</td><td class="v">- <?= e($m($discount)) ?></td></tr><?php endif; ?>
-    <tr><td class="k">Tax<?= $taxPct !== '0' && $taxPct !== '' ? ' (' . e($taxPct) . '%)' : '' ?>:</td><td class="v"><?= e($m($i['tax_amount'])) ?></td></tr>
+    <?php if ((float) $i['tax_amount'] > 0): ?><tr><td class="k">Tax<?= $taxPct !== '0' && $taxPct !== '' ? ' (' . e($taxPct) . '%)' : '' ?>:</td><td class="v"><?= e($m($i['tax_amount'])) ?></td></tr><?php endif; ?>
     <tr><td class="k">Total:</td><td class="v"><?= e($m($i['total'])) ?></td></tr>
     <?php if ($paid > 0): ?><tr><td class="k">Amount Paid:</td><td class="v">- <?= e($m($paid)) ?></td></tr><?php endif; ?>
     <tr class="grand"><td class="k">Balance Due:</td><td class="v"><?= e($m($balance)) ?></td></tr>
