@@ -138,6 +138,28 @@ If cron is unavailable, the app still works:
 
 An HTTP trigger also exists: `https://hr.crewinnovations.tech/cron/run?token=<CRON_TOKEN from .env>`.
 
+
+## Step 10 — Watchdog (automatic repair + outage emails)
+
+Add a second cron job in hPanel → **Advanced → Cron Jobs**, every 5 minutes (`*/5 * * * *`):
+
+```
+/usr/bin/php /home/u123456789/domains/hr.crewinnovations.tech/public_html/bin/watchdog.php --quiet
+```
+
+Every run it checks the database, storage, disk space, the public site and whether all Crew
+Trackers dropped off at the same moment (employees cannot reach the server). When something is
+wrong it repairs what it can by itself (reconnects MySQL, stops hung PHP processes, clears stuck
+scheduler locks, deletes expired session files, runs the scheduler). If the problem is still
+there after two runs it emails the super admins (plus `ALERT_EMAIL` in `.env`), reminds them
+hourly, and emails again when the site is back. Log: `storage/logs/watchdog.log`.
+
+Test the email: `php bin/watchdog.php --test-email`
+
+Backup from outside: `.github/workflows/watchdog.yml` checks the site from GitHub every
+30 minutes. If it is down it runs the repair over SSH and opens a GitHub issue that @mentions the
+owner (GitHub emails it); the issue is closed automatically when the site is back.
+
 ## Steps 10–15 — Go-live checks
 
 | # | Test | Where | Expected |

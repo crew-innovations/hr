@@ -16,6 +16,8 @@ final class Database
 {
     private PDO $pdo;
     private int $transactionDepth = 0;
+    /** @var array<string,mixed>|null connection settings, kept so a dropped connection can be reopened */
+    private ?array $config = null;
 
     public function __construct(PDO $pdo)
     {
@@ -24,6 +26,14 @@ final class Database
 
     /** @param array<string,mixed> $config */
     public static function connect(array $config): self
+    {
+        $db = new self(self::open($config));
+        $db->config = $config;
+        return $db;
+    }
+
+    /** @param array<string,mixed> $config */
+    private static function open(array $config): PDO
     {
         $dsn = sprintf(
             'mysql:host=%s;port=%d;dbname=%s;charset=utf8mb4',
@@ -39,7 +49,20 @@ final class Database
         ]);
         $timezone = (new \DateTimeImmutable('now'))->format('P');
         $pdo->exec("SET time_zone = '" . $timezone . "', sql_mode = 'STRICT_ALL_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO'");
-        return new self($pdo);
+        return $pdo;
+    }
+
+    /**
+     * True for "MySQL server has gone away" (2006) and "Lost connection" (2013). Shared hosts
+     * close idle connections quickly, e.g. while a request waits on Google Drive or runs the
+     * post-response scheduler, so the next query on that connection fails.
+     */
+    private static function isConnectionLost(\PDOException $e): bool
+    {
+        $code = (int) ($e->errorInfo[1] ?? 0);
+        return in_array($code, [2006, 2013], true)
+            || str_contains($e->getMessage(), 'server has gone away')
+            || str_contains($e->getMessage(), 'Lost connection to MySQL');
     }
 
     public function pdo(): PDO
@@ -49,6 +72,21 @@ final class Database
 
     /** @param array<int|string,mixed> $params */
     public function query(string $sql, array $params = []): PDOStatement
+    {
+        try {
+            return $this->run($sql, $params);
+        } catch (\PDOException $e) {
+            // Reconnect once and retry, but never inside a transaction (its work is already lost).
+            if ($this->config === null || $this->transactionDepth > 0 || !self::isConnectionLost($e)) {
+                throw $e;
+            }
+            $this->pdo = self::open($this->config);
+            return $this->run($sql, $params);
+        }
+    }
+
+    /** @param array<int|string,mixed> $params */
+    private function run(string $sql, array $params): PDOStatement
     {
         $stmt = $this->pdo->prepare($sql);
         foreach ($params as $key => $value) {
@@ -147,7 +185,15 @@ final class Database
     {
         $outer = $this->transactionDepth === 0;
         if ($outer) {
-            $this->pdo->beginTransaction();
+            try {
+                $this->pdo->beginTransaction();
+            } catch (\PDOException $e) {
+                if ($this->config === null || !self::isConnectionLost($e)) {
+                    throw $e;
+                }
+                $this->pdo = self::open($this->config);
+                $this->pdo->beginTransaction();
+            }
         }
         $this->transactionDepth++;
         try {
