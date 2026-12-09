@@ -97,6 +97,10 @@
             var c = o && o.getAttribute('data-currency');
             var pcur = document.getElementById('p-cur');
             if (c && pcur) { pcur.value = c; }
+            // auto-select the invoice's client so HR doesn't have to pick it
+            var cl = o && o.getAttribute('data-client');
+            var pcl = document.getElementById('p-client');
+            if (pcl) { pcl.value = (cl && cl !== '0') ? cl : ''; }
             return;
         }
         if (t.id === 'client_id') {
