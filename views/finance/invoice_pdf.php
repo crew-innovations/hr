@@ -51,7 +51,7 @@ $taxPct = rtrim(rtrim((string) $i['tax_percent'], '0'), '.');
   table.items tbody td.c { text-align: center; }
   table.items tbody td.n { text-align: right; white-space: nowrap; }
   table.items tbody tr:last-child td { border-bottom: none; }
-  .totals { float: right; width: 270px; margin-top: 44px; }
+  .totals { float: right; width: 270px; margin-top: 110px; }
   .totals table { width: 100%; border-collapse: collapse; }
   .totals td { padding: 6px 10px; font-size: 13px; }
   .totals td.k { color: #7a7a7a; font-weight: bold; }

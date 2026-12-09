@@ -463,7 +463,7 @@ final class FinanceController extends Controller
         $options->set('defaultFont', 'Lato');
         $dompdf = new \Dompdf\Dompdf($options);
         $dompdf->loadHtml($html, 'UTF-8');
-        $dompdf->setPaper('a4', 'portrait'); // matches the CREW invoice template (A4)
+        $dompdf->setPaper('letter', 'portrait'); // matches the CREW invoice template
         $dompdf->render();
         // Name the file after the company (else client name, else invoice number): "Al Mignas Invoice.pdf"
         $who = trim((string) ($invoice['client_company'] ?? '')) ?: (trim((string) ($invoice['client_name'] ?? '')) ?: (string) $invoice['invoice_number']);
