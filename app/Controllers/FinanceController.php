@@ -465,9 +465,13 @@ final class FinanceController extends Controller
         $dompdf->loadHtml($html, 'UTF-8');
         $dompdf->setPaper('letter', 'portrait'); // matches the CREW template page size
         $dompdf->render();
+        // Name the file after the company (else client name, else invoice number): "Al Mignas Invoice.pdf"
+        $who = trim((string) ($invoice['client_company'] ?? '')) ?: (trim((string) ($invoice['client_name'] ?? '')) ?: (string) $invoice['invoice_number']);
+        $safe = trim((string) preg_replace('/\s+/', ' ', (string) preg_replace('/[^A-Za-z0-9 ._-]/', '', $who)));
+        $fileName = ($safe !== '' ? $safe : (string) $invoice['invoice_number']) . ' Invoice.pdf';
         return new Response((string) $dompdf->output(), 200, [
             'Content-Type' => 'application/pdf',
-            'Content-Disposition' => 'inline; filename="' . $invoice['invoice_number'] . '.pdf"',
+            'Content-Disposition' => 'inline; filename="' . $fileName . '"',
             'Cache-Control' => 'private, no-store',
         ]);
     }
