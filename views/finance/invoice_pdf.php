@@ -65,7 +65,8 @@ $taxPct = rtrim(rtrim((string) $i['tax_percent'], '0'), '.');
   .bank div { font-size: 13px; line-height: 1.6; }
   .seal { text-align: right; }
   .seal img { max-width: 210px; max-height: 165px; }
-  .inv-footer { text-align: center; color: #aaa; font-size: 11px; border-top: 1px solid #eee; padding-top: 10px; margin-top: 40px; }
+  /* pinned to the bottom of the page, so it always sits at the very end */
+  .inv-footer { position: fixed; bottom: 6px; left: 0; right: 0; text-align: center; color: #aaa; font-size: 11px; border-top: 1px solid #eee; padding-top: 8px; }
 </style></head><body>
 
 <div class="row">
