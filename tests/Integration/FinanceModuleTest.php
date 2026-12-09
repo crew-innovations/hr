@@ -149,7 +149,7 @@ final class FinanceModuleTest extends DatabaseTestCase
         $opt->set('tempDir', storage_path('cache'));
         $dompdf = new \Dompdf\Dompdf($opt);
         $dompdf->loadHtml($html, 'UTF-8');
-        $dompdf->setPaper('letter', 'portrait');
+        $dompdf->setPaper('a4', 'portrait');
         $dompdf->render();
         $pdf = (string) $dompdf->output();
         $this->assertStringStartsWith('%PDF', $pdf);
