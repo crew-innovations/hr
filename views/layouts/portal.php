@@ -64,6 +64,10 @@ $requirePush = App\Services\PortalAppGate::pushRequired();
             <button type="button" data-push-enable data-push-test><?= icon('bell', 'icon icon-sm') ?> Test notifications</button>
             <a href="<?= e(url('/portal/notices')) ?>"><?= icon('bell', 'icon icon-sm') ?> Company notices</a>
             <a href="<?= e(url('/guide')) ?>"><?= icon('info', 'icon icon-sm') ?> How to use Crew</a>
+            <?php if (App\Core\App::settings()->bool('invoicing_enabled')): ?>
+                <?php if (can('finance.view')): ?><a href="<?= e(url('/finance')) ?>"><?= icon('wallet', 'icon icon-sm') ?> Finance</a>
+                <?php elseif (can('finance.invoices')): ?><a href="<?= e(url('/finance/invoices')) ?>"><?= icon('file', 'icon icon-sm') ?> Invoices</a><?php endif; ?>
+            <?php endif; ?>
             <?php if (can('dashboard.view')): ?><a href="<?= e(url('/')) ?>"><?= icon('dashboard', 'icon icon-sm') ?> Admin panel</a><?php endif; ?>
             <div class="divider"></div>
             <form method="post" action="<?= e(url('/logout')) ?>"><?= csrf_field() ?><button type="submit"><?= icon('logout', 'icon icon-sm') ?> Sign out</button></form>
