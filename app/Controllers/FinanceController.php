@@ -510,7 +510,7 @@ final class FinanceController extends Controller
             'direction' => $direction,
             'payments' => App::get(PaymentService::class)->list(['direction' => $direction]),
             'clients' => App::get(ClientService::class)->all(),
-            'openInvoices' => App::get(InvoiceService::class)->list(['status' => 'sent']),
+            'openInvoices' => App::get(InvoiceService::class)->list(['status' => 'open']),
             'currencies' => App::get(CurrencyService::class)->common(),
             'categories' => PaymentService::OUT_CATEGORIES,
             'base' => App::get(CurrencyService::class)->base(),

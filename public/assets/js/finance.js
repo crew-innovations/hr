@@ -101,6 +101,10 @@
             var cl = o && o.getAttribute('data-client');
             var pcl = document.getElementById('p-client');
             if (pcl) { pcl.value = (cl && cl !== '0') ? cl : ''; }
+            // pre-fill the amount with what is still owed (handles partially-paid invoices)
+            var due = o && o.getAttribute('data-due');
+            var pamt = document.getElementById('p-amt');
+            if (pamt && t.value && due) { pamt.value = due; }
             return;
         }
         if (t.id === 'client_id') {

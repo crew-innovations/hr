@@ -26,6 +26,11 @@ return [
             'email_logs.view', 'announcements.manage',
         ],
     ],
+    'invoice_staff' => [
+        'name' => 'Invoice Staff',
+        'description' => 'Create invoices & record incoming payments for assigned clients only (no dashboard, turnover or other clients).',
+        'permissions' => ['portal.access', 'finance.invoices'],
+    ],
     'employee' => [
         'name' => 'Employee',
         'description' => 'Employee self-service portal (own records only).',

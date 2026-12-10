@@ -189,8 +189,13 @@ class InvoiceService
         $where = ['i.deleted_at IS NULL'];
         $params = [];
         if (!empty($filters['status']) && $filters['status'] !== 'all') {
-            $where[] = 'i.status = :s';
-            $params['s'] = $filters['status'];
+            if ($filters['status'] === 'open') {
+                // still owed money: sent OR partially paid (so a partial invoice can still take a payment)
+                $where[] = "i.status IN ('sent', 'partial')";
+            } else {
+                $where[] = 'i.status = :s';
+                $params['s'] = $filters['status'];
+            }
         }
         if (!empty($filters['client_id'])) {
             $where[] = 'i.client_id = :c';

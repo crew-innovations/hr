@@ -43,7 +43,7 @@ $who = static function (array $p): string {
                 <select id="p-dir" name="direction"><option value="in">Incoming (received)</option><option value="out">Outgoing (paid)</option></select></div>
             <div class="field"><label for="p-inv">Against invoice (incoming)</label>
                 <select id="p-inv" name="invoice_id"><option value="">— none —</option>
-                    <?php foreach ($openInvoices as $o): ?><option value="<?= (int) $o['id'] ?>" data-currency="<?= e($o['currency']) ?>" data-client="<?= (int) $o['client_id'] ?>"><?= e($o['invoice_number'] . ' · ' . $o['client_name'] . ' · ' . $o['currency'] . ' ' . $money($o['total'])) ?></option><?php endforeach; ?></select></div>
+                    <?php foreach ($openInvoices as $o): $paid = (float) ($o['amount_paid'] ?? 0); $due = (float) $o['total'] - $paid; ?><option value="<?= (int) $o['id'] ?>" data-currency="<?= e($o['currency']) ?>" data-client="<?= (int) $o['client_id'] ?>" data-due="<?= e(number_format(max(0, $due), 2, '.', '')) ?>"><?= e($o['invoice_number'] . ' · ' . $o['client_name'] . ' · ' . $o['currency'] . ' ' . $money($due) . ($paid > 0 ? ' due (of ' . $money($o['total']) . ')' : '')) ?></option><?php endforeach; ?></select></div>
             <div class="field"><label for="p-client">Client (optional)</label>
                 <select id="p-client" name="client_id"><option value="">—</option><?php foreach ($clients as $c): ?><option value="<?= (int) $c['id'] ?>"><?= e($c['name']) ?></option><?php endforeach; ?></select></div>
             <div class="fin-row2">

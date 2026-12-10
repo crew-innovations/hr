@@ -67,6 +67,32 @@ final class FinanceModuleTest extends DatabaseTestCase
         $this->assertSame('275.00', $row['amount_paid']);
     }
 
+    public function testPartiallyPaidInvoiceStaysInOpenListForMorePayments(): void
+    {
+        $c = $this->client('Partial Co', 'AED');
+        $svc = App::get(InvoiceService::class);
+        $inv = $svc->save(
+            ['client_id' => $c, 'currency' => 'AED', 'issue_date' => '2026-12-01'],
+            [['description' => 'Work', 'quantity' => 1, 'unit_price' => 500]],
+            null, 1
+        );
+        $svc->markSent($inv['id'], 1);
+        // a part payment makes it 'partial'; it must remain selectable so the rest can be recorded
+        App::get(PaymentService::class)->record(['direction' => 'in', 'invoice_id' => $inv['id'], 'currency' => 'AED', 'amount' => '200', 'paid_on' => '2026-12-02'], 1);
+        $this->assertSame('partial', $this->db->fetchValue('SELECT status FROM invoices WHERE id = :id', ['id' => $inv['id']]));
+        $open = $svc->list(['status' => 'open']);
+        $ids = array_column($open, 'id');
+        $this->assertContains((int) $inv['id'], array_map('intval', $ids), 'partial invoice stays in the open list');
+        $row = null;
+        foreach ($open as $o) {
+            if ((int) $o['id'] === (int) $inv['id']) {
+                $row = $o;
+            }
+        }
+        $this->assertNotNull($row);
+        $this->assertSame('300.00', number_format((float) $row['total'] - (float) $row['amount_paid'], 2, '.', ''), 'remaining balance is 300');
+    }
+
     public function testInvoiceDiscountAppliesBeforeTax(): void
     {
         $c = $this->client('Disc Co', 'AED');
