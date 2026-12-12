@@ -234,6 +234,37 @@ All jobs **catch up** over the last few days in case a run was missed, and they
 
 ---
 
+## 11. Crew SRM (sales system) integration — sales staff only
+
+Business developers also have a daily **sales target** in the Crew SRM. When the
+SRM integration is switched on (**Settings → SRM integration**, OFF by default)
+and an employee is in the **SRM employees** list, these extra rules apply on top
+of the normal attendance rules above. Everyone not in that list is unaffected.
+
+- **One login.** HR is the master for logins. When a sales employee's password
+  is set/changed/reset — or right after they next sign in to HR — it is sent to
+  the SRM, so they use the **same email + password** in both. Passwords are
+  never stored or logged. The settings screen shows an **"SRM login readiness"**
+  box (how many have sent their password, who is still waiting).
+- **Sign-out gate.** A sales employee may not sign out of the office until their
+  SRM target is reached (or the SRM admin gives extra time / excuses the day).
+  When they press Sign out, HR asks the SRM first; if the target isn't met, the
+  sign-out is refused with a message. An approved **Leave early** or a leave for
+  the day bypasses the gate (normal HR rules apply). If the SRM can't be reached,
+  the sign-out is **allowed** (people are never locked in) and HR is notified.
+- **Daily-target attendance.** The SRM decides each sales day (target reached →
+  Present; 1st/2nd miss of the month → warning, still Present; 3rd miss+ →
+  half day). HR applies exactly what the SRM says: on a **half day** the HR
+  status is downgraded (Present → Half Day Absent; Half Day Leave → Half Leave +
+  Half Absent; Half Day Absent → Absent). If the SRM later excuses/completes the
+  day, HR **restores** the earlier status. Locked payroll months are never
+  changed (HR is notified instead).
+- **Warnings.** On a 1st/2nd miss the employee gets an HR warning (push + email);
+  on a 3rd miss+ a half-day notice. If the day is later excused, the notice is
+  withdrawn.
+- **Office hours** come from HR; the SRM aligns to them automatically — the SRM
+  admin sets nothing.
+
 *Everything above is how the system behaves today. If you want any rule changed
 (grace time, how late maps to a status, the office radius, etc.), it's a settings
 change — tell HR or the developer the value you want.*

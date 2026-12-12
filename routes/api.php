@@ -3,6 +3,7 @@
 /** @var App\Core\Router $router */
 
 use App\Controllers\Api\AttendanceApiController;
+use App\Controllers\Api\SrmWebhookController;
 use App\Controllers\Api\TrackerApiController;
 
 // Machine-to-machine API (biometric devices / sync agents). API key required.
@@ -11,6 +12,8 @@ $router->group('/api', ['throttle:120,1'], function ($r): void {
     $r->post('/biometric/logs', [AttendanceApiController::class, 'logs'], ['api:attendance:write']);
     $r->post('/attendance/import', [AttendanceApiController::class, 'import'], ['api:attendance:write']);
     $r->post('/attendance/sync', [AttendanceApiController::class, 'sync'], ['api:attendance:sync']);
+    // Crew SRM webhook (SRM -> HR). Verified by HMAC signature inside the controller, not an API key.
+    $r->post('/srm/webhook', [SrmWebhookController::class, 'handle']);
 });
 
 // Crew Tracker desktop app. Each remote worker's computer authenticates with its

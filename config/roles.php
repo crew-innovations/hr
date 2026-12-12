@@ -24,6 +24,7 @@ return [
             'payslips.view', 'payslips.generate', 'payslips.email',
             'reports.view', 'reports.export',
             'email_logs.view', 'announcements.manage',
+            'srm.manage',
         ],
     ],
     'invoice_staff' => [

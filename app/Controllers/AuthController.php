@@ -115,6 +115,7 @@ final class AuthController extends Controller
             $db->delete('remember_tokens', ['user_id' => $reset['user_id']]);
         });
         App::audit()->log('auth.password_reset', 'user', $reset['user_id'], 'Password reset completed', null, null, (int) $reset['user_id']);
+        App::get(\App\Services\Srm\SrmService::class)->syncPasswordByUser((int) $reset['user_id'], (string) $data['password']);
         return $this->redirect('/login', 'Your password has been updated. Please sign in.');
     }
 
@@ -142,6 +143,7 @@ final class AuthController extends Controller
         $this->db()->delete('remember_tokens', ['user_id' => $user['id']]);
         Session::regenerate();
         App::audit()->log('auth.password_changed', 'user', $user['id'], 'Temporary password replaced at first sign-in', null, null, (int) $user['id']);
+        App::get(\App\Services\Srm\SrmService::class)->syncPasswordByUser((int) $user['id'], (string) $data['password']);
         return $this->redirect(!empty($user['employee_id']) && App::settings()->bool('employee_portal_enabled') ? '/portal/profile' : '/', 'Password saved. Welcome!');
     }
 }

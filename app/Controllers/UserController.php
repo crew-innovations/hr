@@ -72,6 +72,10 @@ final class UserController extends Controller
             'must_change_password' => $request->input('email_login') ? 1 : 0,
         ]);
         App::audit()->log('user.created', 'user', $id, "User {$data['email']} created", null, array_diff_key($data, ['password' => 1]));
+        // email_login users choose their own password at first sign-in (synced then), so don't push the temp one
+        if (!$request->input('email_login')) {
+            App::get(\App\Services\Srm\SrmService::class)->syncPasswordByUser((int) $id, (string) $data['password']);
+        }
         if ($request->input('email_login')) {
             App::get(\App\Services\OnboardingService::class)->sendCredentials($id, $data['password'], $this->userId());
             return $this->redirect('/users', 'User created. The login details were emailed to ' . $data['email'] . '; they must choose a new password at first sign-in.');
@@ -98,6 +102,9 @@ final class UserController extends Controller
             $this->db()->delete('remember_tokens', ['user_id' => $user['id']]);
         }
         App::audit()->log('user.updated', 'user', $user['id'], "User {$data['email']} updated", array_intersect_key($user, $fields), array_diff_key($fields, ['password_hash' => 1]) + ($data['password'] ? ['password' => 'changed'] : []));
+        if ($data['password']) {
+            App::get(\App\Services\Srm\SrmService::class)->syncPasswordByUser((int) $user['id'], (string) $data['password']);
+        }
         return $this->redirect('/users', 'User updated.');
     }
 }

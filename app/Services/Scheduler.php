@@ -105,6 +105,38 @@ class Scheduler
                 $processed = $service->process();
                 return count($pulled) . " device(s) pulled, {$processed['imported']} day(s) processed";
             }],
+            // Crew SRM: deliver queued login field-syncs (name/active) with backoff.
+            'srm_sync' => ['interval' => 300, 'web' => false, 'run' => function (): string {
+                $srm = App::get(\App\Services\Srm\SrmService::class);
+                if (!$srm->enabled()) {
+                    return 'module off';
+                }
+                $q = $srm->processQueue();
+                return "{$q['sent']} login sync(s), {$q['failed']} failed";
+            }],
+            // Crew SRM: pull today + yesterday's attendance days (webhook backstop).
+            'srm_pull' => ['interval' => 1800, 'web' => false, 'run' => function (): string {
+                $srm = App::get(\App\Services\Srm\SrmService::class);
+                if (!$srm->enabled()) {
+                    return 'module off';
+                }
+                $n = $srm->pullRange(date('Y-m-d', strtotime('-1 day')), date('Y-m-d'));
+                return "$n SRM day(s) pulled";
+            }],
+            // Crew SRM: nightly — pull the last 7 days and check the one-login readiness.
+            'srm_nightly' => ['interval' => 86400, 'web' => false, 'run' => function (): string {
+                $srm = App::get(\App\Services\Srm\SrmService::class);
+                if (!$srm->enabled()) {
+                    return 'module off';
+                }
+                $n = $srm->pullRange(date('Y-m-d', strtotime('-7 days')), date('Y-m-d'));
+                $r = $srm->loginReadiness();
+                if ($r['waiting'] !== [] || $r['problems'] !== []) {
+                    App::get(\App\Services\NotifyService::class)->toPermission('srm.manage', 'SRM nightly check',
+                        "{$r['sent']} of {$r['total']} passwords sent; " . count($r['waiting']) . ' waiting, ' . count($r['problems']) . ' problem(s).', '/settings/srm');
+                }
+                return "$n day(s) pulled; {$r['sent']}/{$r['total']} logins ready";
+            }],
             'backup_email' => ['interval' => 3600, 'web' => true, 'run' => function (): string {
                 $settings = App::settings();
                 if (!$settings->bool('backup_email_enabled')) {

@@ -138,6 +138,13 @@ class Auth
         if ($remember) {
             $this->issueRememberToken((int) $row['id'], $request);
         }
+        // One login for HR + SRM: send this password to the SRM once if it has not had it since the
+        // last change. Best-effort — it must never block or fail the sign-in.
+        try {
+            App::get(\App\Services\Srm\SrmService::class)->syncPasswordOnSignIn((int) $row['id'], $password);
+        } catch (\Throwable $e) {
+            \App\Core\Logger::warning('SRM sync-on-sign-in failed', ['error' => $e->getMessage()]);
+        }
         return ['ok' => true];
     }
 

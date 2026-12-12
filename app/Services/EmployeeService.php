@@ -156,6 +156,17 @@ class EmployeeService
         App::db()->update('employees', $fields + ['updated_by' => $userId], ['id' => $id]);
         App::get(PayrollLockService::class)->markDirty();
         App::audit()->log('employee.updated', 'employee', $id, "Employee {$fields['full_name']} updated", $existing, $fields);
+        // Keep the SRM login's name / active state in step (queued; never carries a password).
+        $srmFields = [];
+        if (($fields['full_name'] ?? $existing['full_name']) !== $existing['full_name']) {
+            $srmFields['name'] = $fields['full_name'];
+        }
+        if (($fields['status'] ?? $existing['status']) !== $existing['status']) {
+            $srmFields['active'] = ($fields['status'] ?? '') === 'active';
+        }
+        if ($srmFields !== []) {
+            App::get(\App\Services\Srm\SrmService::class)->queueFieldSync($id, $srmFields);
+        }
     }
 
     /**
@@ -230,6 +241,9 @@ class EmployeeService
         }
         App::audit()->log('employee.status', 'employee', $id, "{$existing['full_name']} marked $status",
             ['status' => $existing['status'], 'exit_date' => $existing['exit_date']], ['status' => $status, 'exit_date' => $data['exit_date']]);
+        if ($status !== $existing['status']) {
+            App::get(\App\Services\Srm\SrmService::class)->queueFieldSync($id, ['active' => $status === 'active']);
+        }
     }
 
     /**

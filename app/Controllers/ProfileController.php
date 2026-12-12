@@ -32,6 +32,7 @@ final class ProfileController extends Controller
         $this->db()->update('users', ['password_hash' => password_hash($data['password'], PASSWORD_DEFAULT), 'password_changed_at' => date('Y-m-d H:i:s')], ['id' => $this->userId()]);
         $this->db()->delete('remember_tokens', ['user_id' => $this->userId()]);
         App::audit()->log('auth.password_changed', 'user', $this->userId(), 'Password changed');
+        App::get(\App\Services\Srm\SrmService::class)->syncPasswordByUser($this->userId(), (string) $data['password']);
         return $this->redirect('/profile', 'Your password has been changed.');
     }
 }

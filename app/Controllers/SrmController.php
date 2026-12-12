@@ -1,0 +1,89 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use App\Core\App;
+use App\Core\Request;
+use App\Core\Response;
+use App\Services\Srm\SrmClient;
+use App\Services\Srm\SrmException;
+use App\Services\Srm\SrmService;
+use App\Support\Crypto;
+
+/**
+ * HR admin screen for the Crew SRM integration (permission srm.manage).
+ * Switch (OFF by default), the "SRM employees" list (business developers), API key (masked),
+ * Test connection, the one-login readiness box, the sync log and the recent SRM days.
+ */
+final class SrmController extends Controller
+{
+    private function srm(): SrmService
+    {
+        return App::get(SrmService::class);
+    }
+
+    public function index(Request $request): Response
+    {
+        $srm = $this->srm();
+        $settings = App::settings();
+        $key = App::get(SrmClient::class)->apiKey();
+        $employees = $this->db()->fetchAll("SELECT id, full_name, employee_code, status FROM employees WHERE deleted_at IS NULL AND status = 'active' ORDER BY full_name");
+        return $this->view('settings/srm', [
+            'title' => 'Crew SRM integration',
+            'enabled' => $settings->bool('srm_enabled'),
+            'baseUrl' => (string) $settings->get('srm_base_url', SrmClient::DEFAULT_BASE_URL),
+            'keyMasked' => $key !== '' ? '••••••••' . substr($key, -4) : '',
+            'hasKey' => $key !== '',
+            'webhookUrl' => App::get(\App\Services\NotifyService::class)->absoluteUrl('/api/srm/webhook'),
+            'pilotIds' => $srm->scopeIds(),
+            'employees' => $employees,
+            'readiness' => $srm->enabled() && App::get(SrmClient::class)->configured() ? $srm->loginReadiness() : null,
+            'log' => $this->db()->fetchAll('SELECT * FROM srm_sync_log ORDER BY id DESC LIMIT 30'),
+            'days' => $this->db()->fetchAll('SELECT d.*, e.full_name FROM srm_attendance_days d LEFT JOIN employees e ON e.id = d.employee_id ORDER BY d.srm_date DESC, d.id DESC LIMIT 30'),
+        ]);
+    }
+
+    public function save(Request $request): Response
+    {
+        $settings = App::settings();
+        $uid = $this->userId();
+        $settings->set('srm_enabled', $request->input('srm_enabled') ? '1' : '0', $uid);
+        $base = trim((string) $request->input('srm_base_url'));
+        $settings->set('srm_base_url', $base !== '' ? $base : SrmClient::DEFAULT_BASE_URL, $uid);
+        $pilot = array_values(array_unique(array_map('intval', (array) $request->input('pilot_ids', []))));
+        $settings->set('srm_pilot_ids', json_encode($pilot), $uid);
+        // Only overwrite the key when a new one is actually entered (the field shows a mask otherwise).
+        $newKey = trim((string) $request->input('srm_api_key'));
+        if ($newKey !== '' && !str_starts_with($newKey, '•')) {
+            // Stored as ciphertext; SrmClient::apiKey() decrypts the v1: value when reading it.
+            $settings->set('srm_api_key', Crypto::encrypt($newKey), $uid);
+            App::audit()->log('srm.key_set', 'setting', null, 'SRM API key set/updated (…' . substr($newKey, -4) . ')', null, null, $uid);
+        }
+        App::audit()->log('srm.settings_saved', 'setting', null, 'SRM settings saved (enabled=' . ($request->input('srm_enabled') ? 'yes' : 'no') . ', ' . count($pilot) . ' employee(s))', null, null, $uid);
+        return $this->redirect('/settings/srm', 'SRM settings saved.');
+    }
+
+    public function test(Request $request): Response
+    {
+        try {
+            $items = App::get(SrmClient::class)->getEmployees();
+            return $this->redirect('/settings/srm', 'Connected to the SRM — ' . count($items) . ' SRM account(s) found.');
+        } catch (SrmException $e) {
+            \App\Core\Session::flash('error', 'SRM test failed: ' . $e->srmCode . ' — ' . $e->getMessage());
+            return $this->redirect('/settings/srm');
+        }
+    }
+
+    public function syncNow(Request $request): Response
+    {
+        $srm = $this->srm();
+        if (!$srm->enabled()) {
+            return $this->redirect('/settings/srm', 'Turn the module on first.');
+        }
+        $q = $srm->processQueue();
+        $n = $srm->pullRange(date('Y-m-d', strtotime('-1 day')), date('Y-m-d'));
+        return $this->redirect('/settings/srm', "Synced: {$q['sent']} login change(s), $n attendance day(s) pulled.");
+    }
+}

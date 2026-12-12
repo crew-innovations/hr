@@ -51,6 +51,9 @@ return [
         'finance.manage' => 'Create & edit invoices, clients and payments (needs full finance access)',
         'finance.invoices' => 'Accounts person: make invoices ONLY for assigned clients (no dashboard/turnover/payments)',
     ],
+    'SRM integration' => [
+        'srm.manage' => 'Manage the Crew SRM (sales system) integration: switch, pilot list, API key, sync & checks',
+    ],
     'Salary Advances' => [
         'advances.view' => 'View salary advances',
         'advances.manage' => 'Create & manage salary advances',

@@ -455,6 +455,16 @@ class WebAttendanceService
             throw new BusinessRuleException('Your employee profile is not active.');
         }
         $ctx = $this->context($employee, $ip, $now);
+        // Crew SRM sign-out gate (sales staff): before the selfie / place check, the SRM may refuse an
+        // early sign-out until the daily target is reached. No-op unless the module is on and the
+        // employee is in scope; an approved early-leave / leave bypasses it (handled in signOutGate).
+        if ($type === 'out') {
+            $gate = App::get(\App\Services\Srm\SrmService::class)->signOutGate($employee, $now->format('Y-m-d'));
+            if ($gate !== null && $gate['allowed'] === false) {
+                $this->logPunch($employeeId, 'out', $now, $ip, $userAgent, null, null, 'rejected', 'SRM target: ' . $gate['message']);
+                throw new BusinessRuleException((string) $gate['message']);
+            }
+        }
         if ($type === 'out' && !$ctx['can_sign_out']) {
             $reason = $this->blockReason($employee, $ctx, $now, 'out') ?? 'You have not signed in today, or you already signed out.';
             $this->logPunch($employeeId, $type, $now, $ip, $userAgent, null, null, 'rejected', $reason);

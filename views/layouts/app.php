@@ -52,6 +52,7 @@ $nav = [
     ['url' => '/settings', 'icon' => 'settings', 'label' => 'Settings', 'can' => 'settings.manage'],
     ['url' => '/users', 'icon' => 'key', 'label' => 'Users & Roles', 'can' => 'users.manage'],
     ['url' => '/biometric', 'icon' => 'fingerprint', 'label' => 'Biometric', 'can' => 'biometric.manage'],
+    ['url' => '/settings/srm', 'icon' => 'refresh', 'label' => 'SRM integration', 'can' => 'srm.manage'],
 ];
 if ($portal) {
     $nav = array_merge($staff ? [['section' => 'My Space']] : [['section' => null]], [

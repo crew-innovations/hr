@@ -1,0 +1,335 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration;
+
+use App\Controllers\Api\SrmWebhookController;
+use App\Core\App;
+use App\Core\Request;
+use App\Models\AttendanceStatus;
+use App\Services\AttendanceService;
+use App\Services\Srm\SrmClient;
+use App\Services\Srm\SrmException;
+use App\Services\Srm\SrmService;
+
+/**
+ * A fake SRM so the whole integration is tested without any network. Records the PUT /employees
+ * calls (to prove the password is sent and never logged) and returns scripted answers.
+ */
+final class FakeSrmClient extends SrmClient
+{
+    /** @var list<array<string,mixed>> */
+    public array $putCalls = [];
+    /** @var list<array<string,mixed>> */
+    public array $employees = [];
+    public ?array $signOut = null;
+    public ?\Throwable $signOutThrow = null;
+    public ?\Throwable $putThrow = null;
+
+    public function apiKey(): string
+    {
+        return 'srmhr_testkey';
+    }
+
+    public function configured(): bool
+    {
+        return true;
+    }
+
+    public function getEmployees(): array
+    {
+        return $this->employees;
+    }
+
+    public function putEmployee(array $fields): array
+    {
+        $this->putCalls[] = $fields;
+        if ($this->putThrow !== null) {
+            throw $this->putThrow;
+        }
+        return ['created' => false, 'email' => $fields['email'], 'role' => 'TEAM_MEMBER', 'active' => true,
+            'changed' => array_values(array_intersect(['password', 'name', 'active'], array_keys($fields)))];
+    }
+
+    public function signOutCheck(string $email): array
+    {
+        if ($this->signOutThrow !== null) {
+            throw $this->signOutThrow;
+        }
+        return $this->signOut ?? ['allowed' => true, 'reason' => 'NO_TARGET'];
+    }
+}
+
+final class SrmIntegrationTest extends DatabaseTestCase
+{
+    private FakeSrmClient $fake;
+    private SrmService $srm;
+    private const KEY = 'srmhr_testkey';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->createAdmin();
+        App::settings()->set('srm_enabled', '1');
+        App::settings()->set('app_url', 'https://hr.example.com');
+        $this->fake = new FakeSrmClient();
+        App::set(SrmClient::class, $this->fake);
+        $this->srm = App::get(SrmService::class);
+    }
+
+    /** @return array{0:int,1:string} employee id + email of a scoped (business-developer) employee with a login. */
+    private function bdEmployee(string $name = 'Ali BD', string $provider = 'web', ?string $srmEmail = null): array
+    {
+        $empId = $this->createEmployee($name, '40000', '2025-01-01', ['attendance_provider' => $provider]);
+        $email = strtolower(str_replace(' ', '.', $name)) . '@example.com';
+        $roleId = (int) $this->db->fetchValue("SELECT id FROM roles WHERE slug = 'employee'");
+        $this->db->insert('users', ['role_id' => $roleId, 'name' => $name, 'email' => $email, 'employee_id' => $empId,
+            'password_hash' => password_hash('Initial-12345', PASSWORD_DEFAULT), 'password_changed_at' => date('Y-m-d H:i:s', time() - 3600), 'status' => 'active']);
+        if ($srmEmail !== null) {
+            $this->db->update('employees', ['srm_email' => $srmEmail], ['id' => $empId]);
+        }
+        App::settings()->set('srm_pilot_ids', json_encode([$empId]));
+        return [$empId, $srmEmail ?? $email];
+    }
+
+    private function day(string $srmId, string $email, string $date, string $result, string $mark, array $extra = []): array
+    {
+        return $extra + ['id' => $srmId, 'email' => $email, 'name' => 'X', 'date' => $date,
+            'target' => 150, 'submitted' => 130, 'left' => 20, 'result' => $result, 'mark' => $mark,
+            'deadline' => $date . 'T13:00:00.000Z', 'checkIn' => $date . 'T04:00:00.000Z', 'checkOut' => null,
+            'missNo' => null, 'warning' => null, 'halfDay' => false];
+    }
+
+    // ---------------------------------------------------------------- webhook
+    public function testWebhookRejectsBadSignatureAndAcceptsGoodOneAndIsIdempotent(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $this->attendance()->mark($empId, '2026-12-01', AttendanceStatus::PRESENT, null, [], 'web', null);
+        $payload = json_encode(['event' => 'attendance.day', 'sentAt' => '2026-12-01T13:00:05Z', 'data' => $this->day('d1', $email, '2026-12-01', 'COMPLETED', 'PRESENT')]);
+
+        // wrong signature -> 401, nothing stored
+        $bad = $this->webhook($payload, 'sha256=deadbeef');
+        $this->assertSame(401, $bad->status());
+        $this->assertSame(0, (int) $this->db->fetchValue('SELECT COUNT(*) FROM srm_attendance_days'));
+
+        // correct signature -> 200, stored once
+        $sig = 'sha256=' . hash_hmac('sha256', $payload, self::KEY);
+        $this->assertSame(200, $this->webhook($payload, $sig)->status());
+        $this->assertSame(1, (int) $this->db->fetchValue('SELECT COUNT(*) FROM srm_attendance_days'));
+
+        // duplicate delivery -> still one row (upsert by id)
+        $this->assertSame(200, $this->webhook($payload, $sig)->status());
+        $this->assertSame(1, (int) $this->db->fetchValue('SELECT COUNT(*) FROM srm_attendance_days'));
+    }
+
+    public function testWebhookStoresNothingWhenModuleOff(): void
+    {
+        App::settings()->set('srm_enabled', '0');
+        $payload = json_encode(['event' => 'attendance.day', 'data' => $this->day('d1', 'a@b.com', '2026-12-01', 'MISSED', 'HALF_DAY')]);
+        $res = $this->webhook($payload, 'sha256=' . hash_hmac('sha256', $payload, self::KEY));
+        $this->assertSame(200, $res->status());
+        $this->assertSame(0, (int) $this->db->fetchValue('SELECT COUNT(*) FROM srm_attendance_days'));
+    }
+
+    private function webhook(string $raw, string $sig)
+    {
+        $req = new Request('POST', '/api/srm/webhook', [], [], [], ['HTTP_X_SRM_SIGNATURE' => $sig, 'CONTENT_TYPE' => 'application/json'], [], $raw);
+        return (new SrmWebhookController())->handle($req);
+    }
+
+    // ---------------------------------------------------------------- status mapping (table C)
+    public function testHalfDayDowngradeMapping(): void
+    {
+        foreach ([
+            [AttendanceStatus::PRESENT, AttendanceStatus::HALF_DAY_ABSENT],
+            [AttendanceStatus::HALF_DAY_LEAVE, AttendanceStatus::HALF_LEAVE_HALF_ABSENT],
+            [AttendanceStatus::HALF_DAY_ABSENT, AttendanceStatus::ABSENT],
+        ] as $i => [$from, $expected]) {
+            [$empId, $email] = $this->bdEmployee('BD ' . $i);
+            $leaveType = $from === AttendanceStatus::HALF_DAY_LEAVE ? (int) $this->db->fetchValue("SELECT id FROM leave_types WHERE code='CL'") : null;
+            $this->attendance()->mark($empId, '2026-12-01', $from, $leaveType, [], 'web', null);
+            $this->srm->upsertDay($this->day('m' . $i, $email, '2026-12-01', 'MISSED', 'HALF_DAY', ['halfDay' => true, 'missNo' => 3]), 'pull');
+            $status = $this->db->fetchValue('SELECT status FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $empId, 'd' => '2026-12-01']);
+            $this->assertSame($expected, $status, "$from should downgrade to $expected");
+        }
+    }
+
+    public function testRestoreWhenDayNoLongerMissed(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $this->attendance()->mark($empId, '2026-12-02', AttendanceStatus::PRESENT, null, [], 'web', null);
+        $this->srm->upsertDay($this->day('r1', $email, '2026-12-02', 'MISSED', 'HALF_DAY', ['halfDay' => true]), 'pull');
+        $this->assertSame(AttendanceStatus::HALF_DAY_ABSENT, $this->db->fetchValue('SELECT status FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => '2026-12-02']));
+        // excused later -> restored to present
+        $this->srm->upsertDay($this->day('r1', $email, '2026-12-02', 'EXCUSED', 'PRESENT'), 'pull');
+        $this->assertSame(AttendanceStatus::PRESENT, $this->db->fetchValue('SELECT status FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => '2026-12-02']));
+        $this->assertSame(0, (int) $this->db->fetchValue("SELECT applied FROM srm_attendance_days WHERE srm_day_id='r1'"));
+    }
+
+    public function testLockedMonthIsNotChanged(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $this->attendance()->mark($empId, '2026-12-03', AttendanceStatus::PRESENT, null, [], 'web', null);
+        $this->db->insert('payroll_runs', ['period' => '2026-12', 'status' => 'finalized', 'working_days' => 26]);
+        $this->srm->upsertDay($this->day('l1', $email, '2026-12-03', 'MISSED', 'HALF_DAY', ['halfDay' => true]), 'pull');
+        // unchanged, and a LOCKED note was logged
+        $this->assertSame(AttendanceStatus::PRESENT, $this->db->fetchValue('SELECT status FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => '2026-12-03']));
+        $this->assertSame(1, (int) $this->db->fetchValue("SELECT COUNT(*) FROM srm_sync_log WHERE error_code='LOCKED'"));
+    }
+
+    public function testLeaveDayIsIgnored(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $cl = (int) $this->db->fetchValue("SELECT id FROM leave_types WHERE code='CL'");
+        $this->attendance()->mark($empId, '2026-12-04', AttendanceStatus::LEAVE, $cl, [], 'manual', null);
+        $this->srm->upsertDay($this->day('v1', $email, '2026-12-04', 'MISSED', 'HALF_DAY', ['halfDay' => true]), 'pull');
+        $this->assertSame(AttendanceStatus::LEAVE, $this->db->fetchValue('SELECT status FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => '2026-12-04']));
+        $this->assertSame(0, (int) $this->db->fetchValue("SELECT applied FROM srm_attendance_days WHERE srm_day_id='v1'"));
+    }
+
+    // ---------------------------------------------------------------- warnings
+    public function testWarningCreatedOnceAndWithdrawnWhenExcused(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $userId = (int) $this->db->fetchValue('SELECT id FROM users WHERE employee_id=:e', ['e' => $empId]);
+        $this->attendance()->mark($empId, '2026-12-05', AttendanceStatus::PRESENT, null, [], 'web', null);
+        $this->srm->upsertDay($this->day('w1', $email, '2026-12-05', 'MISSED', 'PRESENT', ['warning' => 1, 'missNo' => 1]), 'pull');
+        $count1 = (int) $this->db->fetchValue("SELECT COUNT(*) FROM notifications WHERE user_id=:u AND title LIKE 'SRM%'", ['u' => $userId]);
+        $this->assertGreaterThanOrEqual(1, $count1);
+        $this->assertSame(1, (int) $this->db->fetchValue("SELECT warning_notified FROM srm_attendance_days WHERE srm_day_id='w1'"));
+        // duplicate -> no new warning notification
+        $this->srm->upsertDay($this->day('w1', $email, '2026-12-05', 'MISSED', 'PRESENT', ['warning' => 1, 'missNo' => 1]), 'pull');
+        $this->assertSame($count1, (int) $this->db->fetchValue("SELECT COUNT(*) FROM notifications WHERE user_id=:u AND title LIKE 'SRM%'", ['u' => $userId]));
+        // excused -> withdrawn
+        $this->srm->upsertDay($this->day('w1', $email, '2026-12-05', 'EXCUSED', 'PRESENT'), 'pull');
+        $this->assertSame(0, (int) $this->db->fetchValue("SELECT warning_notified FROM srm_attendance_days WHERE srm_day_id='w1'"));
+    }
+
+    // ---------------------------------------------------------------- sign-out gate
+    public function testSignOutGateBlocksBelowTarget(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $emp = $this->db->fetch('SELECT * FROM employees WHERE id=:id', ['id' => $empId]);
+        $this->fake->signOut = ['allowed' => false, 'reason' => 'TARGET_NOT_REACHED', 'message' => 'Send 20 more rows (130/150).'];
+        $gate = $this->srm->signOutGate($emp, '2026-12-01');
+        $this->assertNotNull($gate);
+        $this->assertFalse($gate['allowed']);
+        $this->assertStringContainsString('20 more rows', $gate['message']);
+    }
+
+    public function testSignOutGateAllowsWhenReached(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $emp = $this->db->fetch('SELECT * FROM employees WHERE id=:id', ['id' => $empId]);
+        $this->fake->signOut = ['allowed' => true, 'reason' => 'TARGET_REACHED'];
+        $gate = $this->srm->signOutGate($emp, '2026-12-01');
+        $this->assertNotNull($gate);
+        $this->assertTrue($gate['allowed']);
+    }
+
+    public function testSignOutGateAllowsWhenSrmUnavailable(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $emp = $this->db->fetch('SELECT * FROM employees WHERE id=:id', ['id' => $empId]);
+        $this->fake->signOutThrow = SrmException::unavailable('timeout');
+        $this->assertNull($this->srm->signOutGate($emp, '2026-12-01'), 'SRM down must never lock people in');
+    }
+
+    public function testSignOutGateIgnoresNonScopeAndNonWeb(): void
+    {
+        // not in the SRM list
+        $other = $this->createEmployee('Not BD', '40000', '2025-01-01', ['attendance_provider' => 'web']);
+        $emp = $this->db->fetch('SELECT * FROM employees WHERE id=:id', ['id' => $other]);
+        $this->assertNull($this->srm->signOutGate($emp, '2026-12-01'));
+        // in scope but biometric source -> gate does not apply
+        [$empId] = $this->bdEmployee('Bio BD', 'biometric');
+        $emp2 = $this->db->fetch('SELECT * FROM employees WHERE id=:id', ['id' => $empId]);
+        $this->fake->signOut = ['allowed' => false, 'reason' => 'TARGET_NOT_REACHED', 'message' => 'x'];
+        $this->assertNull($this->srm->signOutGate($emp2, '2026-12-01'));
+    }
+
+    // ---------------------------------------------------------------- one login (passwords)
+    public function testPasswordSyncSendsPasswordAndNeverLogsIt(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $this->srm->syncPassword($empId, 'Secret-pw-999');
+        $this->assertCount(1, $this->fake->putCalls);
+        $this->assertSame('Secret-pw-999', $this->fake->putCalls[0]['password']);
+        $this->assertSame($email, $this->fake->putCalls[0]['email']);
+        $this->assertNotNull($this->db->fetchValue('SELECT srm_password_synced_at FROM employees WHERE id=:e', ['e' => $empId]));
+        // the plaintext never appears in any log row
+        $logs = $this->db->fetchAll('SELECT * FROM srm_sync_log');
+        foreach ($logs as $l) {
+            $this->assertStringNotContainsStringIgnoringCase('Secret-pw-999', json_encode($l));
+        }
+    }
+
+    public function testSignInSyncSendsOnlyOnce(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $userId = (int) $this->db->fetchValue('SELECT id FROM users WHERE employee_id=:e', ['e' => $empId]);
+        $this->srm->syncPasswordOnSignIn($userId, 'Pw-abc-123');
+        $this->srm->syncPasswordOnSignIn($userId, 'Pw-abc-123');
+        $this->assertCount(1, $this->fake->putCalls, 'password sent once, then skipped until it changes');
+    }
+
+    public function testProtectedAccountIsNotRetried(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $this->fake->putThrow = new SrmException('managed in the SRM', 'PROTECTED_ACCOUNT', 409);
+        $this->srm->syncPassword($empId, 'whatever-123'); // must not throw
+        $this->assertCount(1, $this->fake->putCalls);
+        $this->assertNull($this->db->fetchValue('SELECT srm_password_synced_at FROM employees WHERE id=:e', ['e' => $empId]));
+        $this->assertStringContainsString('PROTECTED_ACCOUNT', (string) $this->db->fetchValue('SELECT srm_last_error FROM employees WHERE id=:e', ['e' => $empId]));
+    }
+
+    public function testUsesSrmEmailToAvoidDuplicateAccount(): void
+    {
+        [$empId, $email] = $this->bdEmployee('Dup BD', 'web', 'existing@srm.example');
+        $this->srm->syncPassword($empId, 'pw-xyz-123');
+        $this->assertSame('existing@srm.example', $this->fake->putCalls[0]['email']);
+    }
+
+    public function testFieldSyncQueuesWithoutPassword(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $this->srm->queueFieldSync($empId, ['name' => 'New Name', 'active' => false, 'password' => 'should-be-dropped']);
+        $row = $this->db->fetch('SELECT * FROM srm_sync_queue WHERE employee_id=:e', ['e' => $empId]);
+        $this->assertNotNull($row);
+        $this->assertStringNotContainsString('password', (string) $row['payload']);
+        $this->srm->processQueue();
+        $this->assertSame('done', $this->db->fetchValue('SELECT status FROM srm_sync_queue WHERE id=:id', ['id' => $row['id']]));
+        $this->assertArrayNotHasKey('password', $this->fake->putCalls[0]);
+    }
+
+    public function testDisabledModuleDoesNothing(): void
+    {
+        App::settings()->set('srm_enabled', '0');
+        [$empId] = $this->bdEmployee();
+        $this->srm->syncPassword($empId, 'pw-123-abc');
+        $emp = $this->db->fetch('SELECT * FROM employees WHERE id=:id', ['id' => $empId]);
+        $this->assertCount(0, $this->fake->putCalls);
+        $this->assertNull($this->srm->signOutGate($emp, '2026-12-01'));
+    }
+
+    // ---------------------------------------------------------------- readiness
+    public function testLoginReadinessCounts(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $this->fake->employees = [
+            ['email' => $email, 'name' => 'Ali BD', 'role' => 'TEAM_MEMBER', 'active' => true, 'protected' => false],
+            ['email' => 'owner@srm.example', 'name' => 'Owner', 'role' => 'SUPER_ADMIN', 'active' => true, 'protected' => true],
+            ['email' => 'ghost@srm.example', 'name' => 'Ghost', 'role' => 'TEAM_MEMBER', 'active' => true, 'protected' => false],
+        ];
+        $r = $this->srm->loginReadiness();
+        $this->assertSame(2, $r['total']); // protected super admin excluded
+        $this->assertSame(0, $r['sent']);
+        $this->assertContains('Ali BD', $r['waiting']);
+        $this->assertNotEmpty($r['problems']); // ghost has no HR match
+
+        $this->srm->syncPassword($empId, 'pw-ready-123');
+        $r2 = $this->srm->loginReadiness();
+        $this->assertSame(1, $r2['sent']);
+    }
+}
