@@ -15,6 +15,7 @@ declare(strict_types=1);
  *   php bin/console email:process         Send pending emails now
  *   php bin/console backup                Create a database backup in storage/backups
  *   php bin/console install:lock          Mark the application as installed (disables web installer)
+ *   php bin/console srm:selftest --email= Stage-2: test the real SRM HR API with one test email
  */
 
 if (PHP_SAPI !== 'cli') {
@@ -112,6 +113,46 @@ try {
         case 'install:lock':
             file_put_contents(storage_path('installed.lock'), date('c'));
             echo "Installer locked.\n";
+            break;
+
+        case 'srm:selftest':
+            // Stage-2 helper: exercises the real SRM HR API for ONE test email. Safe — it only
+            // touches that SRM login, never any real HR employee record. Needs the API key set
+            // in Settings -> SRM integration first.
+            $client = App::get(\App\Services\Srm\SrmClient::class);
+            if (!$client->configured()) {
+                throw new RuntimeException('No SRM API key configured. Set it in Settings -> SRM integration first.');
+            }
+            $email = strtolower((string) ($options['email'] ?? ''));
+            if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                throw new RuntimeException('Pass a TEST address: php bin/console srm:selftest --email=srmtest@yourdomain.com');
+            }
+            $pw1 = (string) ($options['password'] ?? ('Crew-Test-' . random_int(100000, 999999)));
+            $step = static function (string $label, callable $fn): void {
+                try {
+                    echo '[ ' . $label . ' ] ... ' . $fn() . "\n";
+                } catch (\App\Services\Srm\SrmException $e) {
+                    echo '[ ' . $label . ' ] ... FAILED: ' . $e->srmCode . ' - ' . $e->getMessage() . "\n";
+                    throw $e;
+                }
+            };
+            echo "SRM self-test against " . $client->baseUrl() . " for $email\n";
+            $step('1 GET /employees', fn () => 'OK (' . count($client->getEmployees()) . ' SRM account(s))');
+            $step('2 PUT /employees  set name + password', function () use ($client, $email, $pw1) {
+                $r = $client->putEmployee(['email' => $email, 'name' => 'SRM Test', 'password' => $pw1, 'active' => true]);
+                return ($r['created'] ?? false ? 'created' : 'updated') . ', changed=[' . implode(',', $r['changed'] ?? []) . ']';
+            });
+            $pw2 = $pw1 . '-X2';
+            $step('3 PUT /employees  change password', function () use ($client, $email, $pw2) {
+                $r = $client->putEmployee(['email' => $email, 'password' => $pw2]);
+                return 'changed=[' . implode(',', $r['changed'] ?? []) . ']';
+            });
+            $step('4 GET /sign-out-check', function () use ($client, $email) {
+                $r = $client->signOutCheck($email);
+                return 'reason=' . ($r['reason'] ?? '?') . ', allowed=' . var_export($r['allowed'] ?? null, true);
+            });
+            echo "\nThe HR -> SRM API path works. Final test password for $email:\n    $pw2\n";
+            echo "Sign in to the SRM with that email + password to confirm the one-login works.\n";
             break;
 
         default:
