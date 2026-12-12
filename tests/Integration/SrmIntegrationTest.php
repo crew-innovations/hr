@@ -313,6 +313,48 @@ final class SrmIntegrationTest extends DatabaseTestCase
         $this->assertNull($this->srm->signOutGate($emp, '2026-12-01'));
     }
 
+    // ---------------------------------------------------------------- safety: no effect on HR
+    public function testModuleOffLeavesEveryHookInert(): void
+    {
+        App::settings()->set('srm_enabled', '0');
+        [$empId, $email] = $this->bdEmployee();
+        $userId = (int) $this->db->fetchValue('SELECT id FROM users WHERE employee_id=:e', ['e' => $empId]);
+        $emp = $this->db->fetch('SELECT * FROM employees WHERE id=:id', ['id' => $empId]);
+        // every entry point is a no-op
+        $this->srm->syncPassword($empId, 'pw-123456');
+        $this->srm->syncPasswordByUser($userId, 'pw-123456');
+        $this->srm->syncPasswordOnSignIn($userId, 'pw-123456');
+        $this->srm->queueFieldSync($empId, ['name' => 'X', 'active' => false]);
+        $this->assertNull($this->srm->signOutGate($emp, '2026-12-01'));
+        $this->srm->upsertDay($this->day('x1', $email, '2026-12-01', 'MISSED', 'HALF_DAY', ['halfDay' => true]), 'pull');
+        // nothing was sent, queued, stored or changed
+        $this->assertCount(0, $this->fake->putCalls);
+        $this->assertSame(0, (int) $this->db->fetchValue('SELECT COUNT(*) FROM srm_sync_queue'));
+    }
+
+    public function testHrSignInStillSucceedsWhenSrmSyncFails(): void
+    {
+        [, $email] = $this->bdEmployee();
+        $this->fake->putThrow = SrmException::unavailable('SRM down'); // sync will fail
+        $req = new Request('POST', '/login', [], [], [], ['REMOTE_ADDR' => '127.0.0.1']);
+        $res = App::auth()->attempt($email, 'Initial-12345', false, $req);
+        $this->assertTrue($res['ok'], 'HR sign-in must never be broken by an SRM failure');
+    }
+
+    public function testEmployeesOutsideTheListAreNeverTouched(): void
+    {
+        // module ON, but this ordinary employee is not in the SRM list and not linked
+        $other = $this->createEmployee('Reg Ular', '40000', '2025-01-01', ['attendance_provider' => 'web']);
+        $roleId = (int) $this->db->fetchValue("SELECT id FROM roles WHERE slug='employee'");
+        $uid = (int) $this->db->insert('users', ['role_id' => $roleId, 'name' => 'Reg Ular', 'email' => 'reg.ular@example.com',
+            'employee_id' => $other, 'password_hash' => password_hash('x', PASSWORD_DEFAULT), 'status' => 'active']);
+        $emp = $this->db->fetch('SELECT * FROM employees WHERE id=:id', ['id' => $other]);
+        $this->srm->syncPasswordByUser($uid, 'pw-123456');
+        $this->srm->queueFieldSync($other, ['name' => 'Y']);
+        $this->assertCount(0, $this->fake->putCalls);
+        $this->assertNull($this->srm->signOutGate($emp, '2026-12-01'), 'non-sales staff must never hit the SRM gate');
+    }
+
     // ---------------------------------------------------------------- readiness
     public function testLoginReadinessCounts(): void
     {
