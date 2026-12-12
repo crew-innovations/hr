@@ -805,6 +805,11 @@ class WebAttendanceService
         );
         foreach ($rows as $r) {
             $date = $r['attendance_date'];
+            // Sales staff still working on an OPEN SRM day are not allowed to sign out yet: skip the
+            // reminder and the no-sign-out penalty for them (the SRM auto-signs-them-out when it closes).
+            if (App::get(\App\Services\Srm\SrmService::class)->blocksSignOut((int) $r['employee_id'], $date)) {
+                continue;
+            }
             $end = $this->time($date, 'work_end_time', '18:00');
             $penalty = $this->missingSignOutStatus($r);
             $deadline = $markAfter > 0 ? $end->modify("+$markAfter minutes") : null;

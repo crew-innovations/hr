@@ -66,6 +66,39 @@ $fmt = static fn ($t) => $t ? e(date('d M H:i', strtotime((string) $t))) : '';
     </div>
 </div>
 
+<?php if (!empty($diffs)): ?>
+<div class="card card-body" style="margin-top:16px">
+    <h2 style="margin-top:0">Checks — differences to fix</h2>
+    <p class="small muted">The HR record and the SRM disagree on these days. Press Fix to re-apply the SRM result.</p>
+    <div class="table-scroll" style="overflow:auto"><table class="table"><thead><tr><th>Date</th><th>Employee</th><th>Issue</th><th></th></tr></thead><tbody>
+        <?php foreach ($diffs as $x): ?>
+            <tr><td><?= e(date('d M', strtotime((string) $x['date']))) ?></td><td><?= e($x['employee']) ?></td><td class="small"><?= e($x['issue']) ?></td>
+                <td style="text-align:right"><form class="inline-form" method="post" action="<?= e(url('/settings/srm/fix')) ?>"><?= csrf_field() ?><input type="hidden" name="srm_day_id" value="<?= e($x['srm_day_id']) ?>"><button class="btn btn-xs">Fix</button></form></td></tr>
+        <?php endforeach; ?>
+    </tbody></table></div>
+</div>
+<?php endif; ?>
+
+<?php if ($firstLink !== null && ($firstLink['srm_only'] || $firstLink['hr_only'] || $firstLink['error'])): ?>
+<div class="card card-body" style="margin-top:16px">
+    <h2 style="margin-top:0">Link check (first-time setup)</h2>
+    <?php if ($firstLink['error']): ?><p class="small" style="color:#b23"><?= e($firstLink['error']) ?></p><?php endif; ?>
+    <div class="fin-split">
+        <div>
+            <h3 style="margin:6px 0">SRM accounts with no HR employee</h3>
+            <?php if (!$firstLink['srm_only']): ?><p class="small muted">None.</p><?php endif; ?>
+            <?php foreach ($firstLink['srm_only'] as $s): ?><div class="small"><?= e($s['name'] ?: $s['email']) ?> <span class="muted"><?= e($s['email']) ?></span><?= !empty($s['protected']) ? ' <span class="badge badge-gray">SRM super admin</span>' : '' ?></div><?php endforeach; ?>
+        </div>
+        <div>
+            <h3 style="margin:6px 0">SRM employees with no SRM account yet</h3>
+            <?php if (!$firstLink['hr_only']): ?><p class="small muted">None.</p><?php endif; ?>
+            <?php foreach ($firstLink['hr_only'] as $h): ?><div class="small"><?= e($h['name']) ?> <span class="muted"><?= e((string) $h['email']) ?></span></div><?php endforeach; ?>
+        </div>
+    </div>
+    <p class="small muted" style="margin-top:8px">Fix a mismatch by setting the employee's email in HR to their SRM email (or ask the SRM owner). Never create a second SRM account for someone who already has one.</p>
+</div>
+<?php endif; ?>
+
 <div class="card card-body" style="margin-top:16px">
     <h2 style="margin-top:0">Recent SRM attendance days</h2>
     <div class="table-scroll" style="overflow:auto"><table class="table"><thead><tr><th>Date</th><th>Employee</th><th>Target</th><th>Sent</th><th>Result</th><th>Mark</th><th>Applied to HR</th></tr></thead><tbody>

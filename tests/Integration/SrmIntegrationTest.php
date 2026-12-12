@@ -313,6 +313,84 @@ final class SrmIntegrationTest extends DatabaseTestCase
         $this->assertNull($this->srm->signOutGate($emp, '2026-12-01'));
     }
 
+    // ---------------------------------------------------------------- extra time / auto sign-out
+    public function testAutoSignOutWhenClosedAfterOfficeEnd(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        // signed in, not signed out
+        $this->attendance()->mark($empId, '2026-12-08', AttendanceStatus::PRESENT, null, ['check_in' => '09:05:00'], 'web', null);
+        // SRM day COMPLETED at 18:30 local = 13:30 UTC (Asia/Karachi is +5)
+        $this->srm->upsertDay($this->day('a1', $email, '2026-12-08', 'COMPLETED', 'PRESENT', ['checkOut' => '2026-12-08T13:30:00.000Z']), 'pull');
+        $rec = $this->db->fetch('SELECT * FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => '2026-12-08']);
+        $this->assertSame('18:30:00', $rec['check_out'], 'auto signed out at the SRM close time');
+        $this->assertNotNull($this->db->fetchValue("SELECT auto_signout_at FROM srm_attendance_days WHERE srm_day_id='a1'"));
+    }
+
+    public function testNoAutoSignOutWhenCompletedBeforeOfficeEnd(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $this->attendance()->mark($empId, '2026-12-08', AttendanceStatus::PRESENT, null, ['check_in' => '09:05:00'], 'web', null);
+        // COMPLETED at 14:00 local = 09:00 UTC — before office end, normal HR flow keeps them signed in
+        $this->srm->upsertDay($this->day('a2', $email, '2026-12-08', 'COMPLETED', 'PRESENT', ['checkOut' => '2026-12-08T09:00:00.000Z']), 'pull');
+        $this->assertNull($this->db->fetchValue('SELECT check_out FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => '2026-12-08']));
+    }
+
+    public function testMissingSignOutSkippedWhileSrmDayOpen(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $this->attendance()->mark($empId, '2026-12-09', AttendanceStatus::PRESENT, null, ['check_in' => '09:05:00'], 'web', null);
+        $this->srm->upsertDay($this->day('o1', $email, '2026-12-09', 'OPEN', 'PENDING'), 'pull');
+        $this->assertTrue($this->srm->blocksSignOut($empId, '2026-12-09'));
+        // run the missing-sign-out check long after office end: the penalty must be skipped
+        App::settings()->set('missing_signout_after_minutes', '60');
+        App::get(\App\Services\WebAttendanceService::class)->checkMissingSignOuts(new \DateTimeImmutable('2026-12-09 22:00:00'));
+        $this->assertSame(AttendanceStatus::PRESENT, $this->db->fetchValue('SELECT status FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => '2026-12-09']));
+    }
+
+    // ---------------------------------------------------------------- sign-out message to employee
+    public function testSignOutNoteGoodWorkAndPending(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $emp = $this->db->fetch('SELECT * FROM employees WHERE id=:id', ['id' => $empId]);
+        $this->fake->signOut = ['allowed' => true, 'reason' => 'TARGET_REACHED', 'day' => ['target' => 150, 'submitted' => 150]];
+        $this->srm->signOutGate($emp, '2026-12-01');
+        $this->assertStringContainsString('Good work', (string) $this->srm->lastSignOutNote());
+        // below target but allowed (deadline passed)
+        $this->fake->signOut = ['allowed' => true, 'reason' => 'DEADLINE_PASSED', 'day' => ['target' => 150, 'submitted' => 130]];
+        $this->srm->signOutGate($emp, '2026-12-01');
+        $note = (string) $this->srm->lastSignOutNote();
+        $this->assertStringContainsString('130 of 150', $note);
+        $this->assertStringContainsString('pending', $note);
+    }
+
+    // ---------------------------------------------------------------- logic check + fix
+    public function testLogicCheckFindsAndFixesUnappliedHalfDay(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $this->attendance()->mark($empId, '2026-12-05', AttendanceStatus::PRESENT, null, [], 'web', null);
+        // store a MISSED/HALF_DAY day but pretend it was never applied (applied stays 0 if no HR record at upsert time — simulate by direct insert)
+        $this->db->insert('srm_attendance_days', ['srm_day_id' => 'lc1', 'employee_id' => $empId, 'email' => $email, 'srm_date' => '2026-12-05',
+            'result' => 'MISSED', 'srm_mark' => 'HALF_DAY', 'half_day' => 1, 'applied' => 0, 'target' => 150, 'submitted' => 100]);
+        $diffs = $this->srm->logicCheck();
+        $this->assertNotEmpty($diffs);
+        $this->srm->reapply('lc1');
+        $this->assertSame(AttendanceStatus::HALF_DAY_ABSENT, $this->db->fetchValue('SELECT status FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => '2026-12-05']));
+        $this->assertEmpty($this->srm->logicCheck(), 'fixed → no more differences');
+    }
+
+    public function testSalesTargetCard(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $this->fake->signOut = ['allowed' => false, 'reason' => 'TARGET_NOT_REACHED', 'day' => ['target' => 150, 'submitted' => 90, 'deadlineTime' => '18:00']];
+        $this->db->insert('srm_attendance_days', ['srm_day_id' => 'c1', 'employee_id' => $empId, 'email' => $email, 'srm_date' => date('Y-m-05'),
+            'result' => 'MISSED', 'srm_mark' => 'PRESENT', 'warning' => 1, 'half_day' => 0]);
+        $card = $this->srm->salesTargetCard($empId);
+        $this->assertNotNull($card);
+        $this->assertSame(150, (int) $card['today']['target']);
+        $this->assertSame(90, (int) $card['today']['submitted']);
+        $this->assertSame(1, $card['warnings']);
+    }
+
     // ---------------------------------------------------------------- safety: no effect on HR
     public function testModuleOffLeavesEveryHookInert(): void
     {

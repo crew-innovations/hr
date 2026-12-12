@@ -55,10 +55,13 @@ Then sign in to the **SRM** with that email + the printed password → it should
    Absent** automatically.
 4. SRM admin **excuses** that day → HR restores **Present** and withdraws the notice.
 
-## 5. Extra time after office end (needs the SRM admin) — *next increment*
-Give extra time until after office end; stay signed in. The auto sign-out on day
-close and the missing-sign-out skip are in the next increment — note it, we test
-it in that build.
+## 5. Extra time after office end (needs the SRM admin)
+Give "SRM Test" extra time until after office end and stay signed in past office
+end. Expected:
+- the **no-sign-out penalty is skipped** while the SRM day is OPEN (they're not
+  allowed to sign out yet);
+- when the target is reached (or the day closes), HR **auto signs them out** at
+  that time — no penalty, no selfie, source "SRM auto".
 
 ## 6. Nightly checks
 Run `php bin/console schedule:run --force` (or wait for cron). The SRM settings

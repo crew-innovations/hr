@@ -107,6 +107,7 @@ final class PortalController extends Controller
             'trackerToken' => $this->pullTrackerToken(),
             'trackerAgent' => $agent = App::get(\App\Services\AgentTokenService::class)->activeFor((int) $employee['id']),
             'trackerUpdate' => \App\Services\TimeTrackerService::needsAppUpdate($agent),
+            'srmCard' => App::get(\App\Services\Srm\SrmService::class)->salesTargetCard((int) $employee['id']),
         ]);
     }
 
@@ -150,6 +151,13 @@ final class PortalController extends Controller
         } catch (\App\Exceptions\BusinessRuleException | \App\Core\ValidationException $e) {
             $code = $e instanceof \App\Exceptions\BusinessRuleException ? $e->reasonCode : null;
             return $this->json(['ok' => false, 'message' => $e->getMessage(), 'code' => $code, 'nonce' => $next], 409);
+        }
+        // Sales staff: on sign-out, show how much of the SRM target is done / pending (or "Good work").
+        if ($request->input('type') === 'out') {
+            $note = App::get(\App\Services\Srm\SrmService::class)->lastSignOutNote();
+            if ($note !== null) {
+                $result['message'] = $note . ' ' . $result['message'];
+            }
         }
         return $this->json(['ok' => true, 'status' => $result['status'], 'label' => $result['label'], 'message' => $result['message'], 'nonce' => $next]);
     }

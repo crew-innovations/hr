@@ -244,6 +244,7 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/settings/srm', [C\SrmController::class, 'save'], ['can:srm.manage']);
         $r->post('/settings/srm/test', [C\SrmController::class, 'test'], ['can:srm.manage', 'throttle:10,1']);
         $r->post('/settings/srm/sync-now', [C\SrmController::class, 'syncNow'], ['can:srm.manage', 'throttle:10,5']);
+        $r->post('/settings/srm/fix', [C\SrmController::class, 'fix'], ['can:srm.manage']);
         $r->get('/settings/{group}', [C\SettingsController::class, 'edit'], ['can:settings.manage']);
         $r->post('/settings/{group}', [C\SettingsController::class, 'update'], ['can:settings.manage']);
         $r->get('/users', [C\UserController::class, 'index'], ['can:users.manage']);

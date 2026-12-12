@@ -42,7 +42,19 @@ final class SrmController extends Controller
             'readiness' => $srm->enabled() && App::get(SrmClient::class)->configured() ? $srm->loginReadiness() : null,
             'log' => $this->db()->fetchAll('SELECT * FROM srm_sync_log ORDER BY id DESC LIMIT 30'),
             'days' => $this->db()->fetchAll('SELECT d.*, e.full_name FROM srm_attendance_days d LEFT JOIN employees e ON e.id = d.employee_id ORDER BY d.srm_date DESC, d.id DESC LIMIT 30'),
+            'firstLink' => $srm->enabled() && App::get(SrmClient::class)->configured() ? $srm->firstLinkLists() : null,
+            'diffs' => $srm->enabled() ? $srm->logicCheck() : [],
         ]);
+    }
+
+    public function fix(Request $request): Response
+    {
+        $id = trim((string) $request->input('srm_day_id'));
+        if ($id !== '') {
+            $this->srm()->reapply($id);
+            App::audit()->log('srm.reapply', 'srm', null, 'Re-applied SRM day ' . $id, null, null, $this->userId());
+        }
+        return $this->redirect('/settings/srm', 'Re-applied.');
     }
 
     public function save(Request $request): Response

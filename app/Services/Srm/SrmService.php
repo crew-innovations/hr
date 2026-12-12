@@ -259,11 +259,225 @@ final class SrmService
                 ($employee['full_name'] ?? 'An employee') . ' was allowed to sign out because the SRM did not answer.', '/settings/srm');
             return null;
         }
+        $this->lastSignOut = $res;
         $this->log('sign_out_check', 'out', $employeeId, $email, true, 200, null, null, (string) ($res['reason'] ?? ''));
         if (($res['allowed'] ?? true) === false) {
             return ['allowed' => false, 'message' => (string) ($res['message'] ?? 'Reach your SRM target before signing out.')];
         }
         return ['allowed' => true, 'message' => null];
+    }
+
+    /** @var array<string,mixed>|null the last sign-out-check answer, for the employee's sign-out message */
+    private ?array $lastSignOut = null;
+
+    /**
+     * A short, friendly line to show a sales employee when they sign out: how much is done / left,
+     * or "Good work" when the target is complete. Null when the SRM did not apply today.
+     */
+    public function lastSignOutNote(): ?string
+    {
+        $r = $this->lastSignOut;
+        if ($r === null) {
+            return null;
+        }
+        $day = is_array($r['day'] ?? null) ? $r['day'] : [];
+        $target = (int) ($day['target'] ?? 0);
+        if ($target <= 0) {
+            return null;
+        }
+        $sent = (int) ($day['submitted'] ?? 0);
+        $left = max(0, $target - $sent);
+        $reason = (string) ($r['reason'] ?? '');
+        if ($reason === 'TARGET_REACHED' || $sent >= $target) {
+            return "🎉 Good work! You completed today's target — $sent of $target done.";
+        }
+        if ($reason === 'EXCUSED') {
+            return "Signed out. Today was excused in the SRM ($sent of $target done).";
+        }
+        // deadline passed below target (allowed to leave)
+        return "Signed out with $sent of $target done — $left still pending for today's target.";
+    }
+
+    /** Is this employee not allowed to sign out yet (SRM day still OPEN)? Used to skip the missing-sign-out penalty. */
+    public function blocksSignOut(int $employeeId, string $date): bool
+    {
+        if (!$this->manages($employeeId)) {
+            return false;
+        }
+        $open = $this->db()->fetchValue(
+            "SELECT 1 FROM srm_attendance_days WHERE employee_id = :e AND srm_date = :d AND result = 'OPEN' LIMIT 1",
+            ['e' => $employeeId, 'd' => $date]
+        );
+        return (bool) $open;
+    }
+
+    /**
+     * When an extra-time SRM day closes, sign the employee out automatically (no selfie / place check,
+     * no penalty, no early-leave effect): COMPLETED after office end, MISSED (at the deadline) or EXCUSED.
+     * A day COMPLETED before office end is left to the normal HR flow.
+     */
+    private function autoSignOut(?array $stored): void
+    {
+        if ($stored === null || (int) $stored['employee_id'] <= 0) {
+            return;
+        }
+        $result = (string) $stored['result'];
+        if (!in_array($result, ['COMPLETED', 'MISSED', 'EXCUSED'], true)) {
+            return;
+        }
+        $employeeId = (int) $stored['employee_id'];
+        $date = (string) $stored['srm_date'];
+        $record = $this->db()->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :d', ['e' => $employeeId, 'd' => $date]);
+        if ($record === null || ($record['source'] ?? '') !== 'web' || empty($record['check_in']) || !empty($record['check_out'])) {
+            return; // not signed in via the app, or already signed out
+        }
+        $officeEnd = WorkHours::at($date, 'end');
+        $closeLocal = $this->toLocal($stored['check_out']) ?? $this->toLocal($stored['deadline']) ?? $officeEnd;
+        if ($result === 'COMPLETED' && $closeLocal < $officeEnd) {
+            return; // finished before office end → normal HR sign-out applies
+        }
+        $time = $closeLocal->format('H:i:s');
+        $worked = max(0, intdiv(strtotime($date . ' ' . $time) - strtotime($date . ' ' . $record['check_in']), 60));
+        try {
+            App::get(AttendanceService::class)->mark($employeeId, $date, (string) $record['status'], $record['leave_type_id'] ? (int) $record['leave_type_id'] : null, [
+                'check_out' => $time, 'worked_minutes' => $worked,
+                'remarks' => $this->appendRemark($record['remarks'], 'SRM auto sign-out (' . strtolower($result) . ')'),
+            ], 'srm', null);
+            $this->db()->update('attendance_records', ['missing_signout_at' => null, 'status_before_missing_signout' => null, 'leave_type_before_missing_signout' => null], ['id' => $record['id']]);
+            $this->db()->update('srm_attendance_days', ['auto_signout_at' => date('Y-m-d H:i:s')], ['id' => $stored['id']]);
+        } catch (PayrollLockedException) {
+            // locked month — leave it, the restore/mapping guard already notifies HR
+        }
+    }
+
+    /**
+     * Compare the last N days' SRM days with HR and list what is out of step (for the HR admin page,
+     * each fixable with "Fix" = re-apply). @return list<array{srm_day_id:string,date:string,employee:string,issue:string}>
+     */
+    public function logicCheck(int $days = 7): array
+    {
+        $diffs = [];
+        $from = date('Y-m-d', strtotime("-$days days"));
+        $rows = $this->db()->fetchAll(
+            'SELECT d.*, e.full_name FROM srm_attendance_days d JOIN employees e ON e.id = d.employee_id
+             WHERE d.srm_date >= :f ORDER BY d.srm_date DESC',
+            ['f' => $from]
+        );
+        foreach ($rows as $d) {
+            $rec = $this->db()->fetch('SELECT * FROM attendance_records WHERE employee_id = :e AND attendance_date = :dt', ['e' => $d['employee_id'], 'dt' => $d['srm_date']]);
+            $name = (string) $d['full_name'];
+            if ((string) $d['srm_mark'] === 'HALF_DAY' && (string) $d['result'] === 'MISSED' && (int) $d['applied'] === 0
+                && $rec !== null && !in_array($rec['status'], self::IGNORE_STATUSES, true) && $this->downgrade((string) $rec['status']) !== null) {
+                $diffs[] = ['srm_day_id' => $d['srm_day_id'], 'date' => $d['srm_date'], 'employee' => $name, 'issue' => 'Half-day not applied to HR'];
+            }
+            if (((int) $d['warning'] === 1 || (int) $d['warning'] === 2 || (int) $d['half_day'] === 1) && (string) $d['result'] === 'MISSED' && (int) $d['warning_notified'] === 0) {
+                $diffs[] = ['srm_day_id' => $d['srm_day_id'], 'date' => $d['srm_date'], 'employee' => $name, 'issue' => 'Warning/half-day notice not sent'];
+            }
+        }
+        return $diffs;
+    }
+
+    /** Re-apply one SRM day to HR (the "Fix" button). */
+    public function reapply(string $srmDayId): void
+    {
+        $d = $this->db()->fetch('SELECT * FROM srm_attendance_days WHERE srm_day_id = :id', ['id' => $srmDayId]);
+        if ($d !== null) {
+            $this->applyDay($d);
+            $this->autoSignOut($this->db()->fetch('SELECT * FROM srm_attendance_days WHERE srm_day_id = :id', ['id' => $srmDayId]));
+        }
+    }
+
+    /**
+     * First-link helper: match SRM accounts to HR employees by email.
+     * @return array{matched:list<array<string,mixed>>,srm_only:list<array<string,mixed>>,hr_only:list<array<string,mixed>>,error:?string}
+     */
+    public function firstLinkLists(): array
+    {
+        $out = ['matched' => [], 'srm_only' => [], 'hr_only' => [], 'error' => null];
+        try {
+            $srm = $this->client()->getEmployees();
+        } catch (SrmException $e) {
+            $out['error'] = $e->getMessage();
+            return $out;
+        }
+        $hr = $this->db()->fetchAll(
+            "SELECT e.id, e.full_name, COALESCE(e.srm_email, u.email) AS email FROM employees e
+             LEFT JOIN users u ON u.employee_id = e.id WHERE e.deleted_at IS NULL AND e.status = 'active'"
+        );
+        $hrByEmail = [];
+        foreach ($hr as $row) {
+            if ($row['email']) {
+                $hrByEmail[strtolower((string) $row['email'])] = $row;
+            }
+        }
+        $srmEmails = [];
+        foreach ($srm as $acct) {
+            $email = strtolower((string) ($acct['email'] ?? ''));
+            $srmEmails[$email] = true;
+            if (isset($hrByEmail[$email])) {
+                $out['matched'][] = ['email' => $email, 'srm_name' => $acct['name'] ?? '', 'hr_name' => $hrByEmail[$email]['full_name'], 'protected' => !empty($acct['protected'])];
+            } else {
+                $out['srm_only'][] = ['email' => $email, 'name' => $acct['name'] ?? '', 'protected' => !empty($acct['protected'])];
+            }
+        }
+        foreach ($this->scopeIds() as $id) {
+            $emp = $this->db()->fetch("SELECT e.full_name, COALESCE(e.srm_email, u.email) AS email FROM employees e LEFT JOIN users u ON u.employee_id = e.id WHERE e.id = :id", ['id' => $id]);
+            if ($emp !== null && (!$emp['email'] || !isset($srmEmails[strtolower((string) $emp['email'])]))) {
+                $out['hr_only'][] = ['name' => $emp['full_name'], 'email' => $emp['email']];
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * The employee's "Sales target" card: today's live figures (from sign-out-check) plus this month's
+     * warnings / half-days / days from the stored SRM days. @return array<string,mixed>|null
+     */
+    public function salesTargetCard(int $employeeId): ?array
+    {
+        if (!$this->manages($employeeId)) {
+            return null;
+        }
+        $email = $this->emailFor($employeeId);
+        if ($email === null) {
+            return null;
+        }
+        $today = null;
+        try {
+            $res = $this->client()->signOutCheck($email);
+            $today = is_array($res['day'] ?? null) ? $res['day'] : null;
+        } catch (SrmException) {
+            $today = null; // fall back to stored data
+        }
+        $monthStart = date('Y-m-01');
+        $days = $this->db()->fetchAll(
+            'SELECT * FROM srm_attendance_days WHERE employee_id = :e AND srm_date >= :m ORDER BY srm_date DESC',
+            ['e' => $employeeId, 'm' => $monthStart]
+        );
+        $warnings = 0;
+        $halfDays = 0;
+        foreach ($days as $d) {
+            if ((string) $d['result'] === 'MISSED' && ((int) $d['warning'] === 1 || (int) $d['warning'] === 2)) {
+                $warnings++;
+            }
+            if ((int) $d['half_day'] === 1 && (string) $d['result'] === 'MISSED') {
+                $halfDays++;
+            }
+        }
+        return ['today' => $today, 'warnings' => $warnings, 'half_days' => $halfDays, 'days' => $days];
+    }
+
+    /** UTC "Y-m-d H:i:s" → DateTimeImmutable in the app timezone (Asia/Karachi). */
+    private function toLocal(?string $utc): ?DateTimeImmutable
+    {
+        if (!is_string($utc) || trim($utc) === '') {
+            return null;
+        }
+        try {
+            return (new DateTimeImmutable($utc, new \DateTimeZone('UTC')))->setTimezone(new \DateTimeZone((string) \App\Core\Config::get('app.timezone', 'Asia/Karachi')));
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     // ================================================================= attendance intake
@@ -310,6 +524,8 @@ final class SrmService
         $this->log('webhook', 'in', $employeeId ?: null, $email ?: null, true, null, null, null, $source . ': ' . ($day['result'] ?? '') . '/' . ($day['mark'] ?? ''));
         if ($employeeId > 0) {
             $this->applyDay($stored);
+            // working past office end on an extra-time day: when the SRM day closes, sign them out
+            $this->autoSignOut($this->db()->fetch('SELECT * FROM srm_attendance_days WHERE srm_day_id = :id', ['id' => $srmId]));
             $stored = $this->db()->fetch('SELECT * FROM srm_attendance_days WHERE srm_day_id = :id', ['id' => $srmId]);
         }
         return $stored ?? $row;
