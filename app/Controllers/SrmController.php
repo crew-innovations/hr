@@ -67,7 +67,12 @@ final class SrmController extends Controller
         $pilot = array_values(array_unique(array_map('intval', (array) $request->input('pilot_ids', []))));
         $settings->set('srm_pilot_ids', json_encode($pilot), $uid);
         // Only overwrite the key when a new one is actually entered (the field shows a mask otherwise).
+        // Be forgiving of paste mistakes: strip surrounding quotes/spaces and a leading "Bearer ".
         $newKey = trim((string) $request->input('srm_api_key'));
+        $newKey = trim($newKey, " \t\r\n\"'");
+        if (stripos($newKey, 'bearer ') === 0) {
+            $newKey = trim(substr($newKey, 7));
+        }
         if ($newKey !== '' && !str_starts_with($newKey, '•')) {
             // Stored as ciphertext; SrmClient::apiKey() decrypts the v1: value when reading it.
             $settings->set('srm_api_key', Crypto::encrypt($newKey), $uid);
@@ -79,11 +84,22 @@ final class SrmController extends Controller
 
     public function test(Request $request): Response
     {
+        $client = App::get(SrmClient::class);
+        $key = $client->apiKey();
+        if ($key === '') {
+            \App\Core\Session::flash('error', 'No API key is saved yet. Paste the srmhr_ key in the field above, press "Save settings" first, then press Test connection.');
+            return $this->redirect('/settings/srm');
+        }
+        // what was actually saved (helps you compare with the SRM without revealing the key)
+        $about = 'saved key: …' . substr($key, -4) . ', ' . strlen($key) . ' chars, starts "srmhr_": ' . (str_starts_with($key, 'srmhr_') ? 'yes' : 'NO');
         try {
-            $items = App::get(SrmClient::class)->getEmployees();
-            return $this->redirect('/settings/srm', 'Connected to the SRM — ' . count($items) . ' SRM account(s) found.');
+            $items = $client->getEmployees();
+            return $this->redirect('/settings/srm', 'Connected to the SRM — ' . count($items) . ' SRM account(s) found (' . $about . ').');
         } catch (SrmException $e) {
-            \App\Core\Session::flash('error', 'SRM test failed: ' . $e->srmCode . ' — ' . $e->getMessage());
+            $hint = $e->srmCode === 'BAD_HR_KEY'
+                ? ' The SRM rejected this key (' . $about . '). Re-copy the key from the SRM (Settings → System → Attendance and HR portal; press "New API key" if unsure it is current), paste it with no spaces, press Save settings, then Test.'
+                : ($e->srmCode === 'UNAVAILABLE' ? ' Could not reach the SRM — check the base URL and that the server has internet access.' : '');
+            \App\Core\Session::flash('error', 'SRM test failed: ' . $e->srmCode . ' — ' . $e->getMessage() . '.' . $hint);
             return $this->redirect('/settings/srm');
         }
     }

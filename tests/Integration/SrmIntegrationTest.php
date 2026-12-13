@@ -367,15 +367,15 @@ final class SrmIntegrationTest extends DatabaseTestCase
     public function testLogicCheckFindsAndFixesUnappliedHalfDay(): void
     {
         [$empId, $email] = $this->bdEmployee();
-        $this->attendance()->mark($empId, '2026-12-05', AttendanceStatus::PRESENT, null, [], 'web', null);
-        // store a MISSED/HALF_DAY day but pretend it was never applied (applied stays 0 if no HR record at upsert time — simulate by direct insert)
-        $this->db->insert('srm_attendance_days', ['srm_day_id' => 'lc1', 'employee_id' => $empId, 'email' => $email, 'srm_date' => '2026-12-05',
+        $date = '2026-12-10'; // a Thursday (working day); widen the check window so the test is time-stable
+        $this->attendance()->mark($empId, $date, AttendanceStatus::PRESENT, null, [], 'web', null);
+        // store a MISSED/HALF_DAY day but pretend it was never applied
+        $this->db->insert('srm_attendance_days', ['srm_day_id' => 'lc1', 'employee_id' => $empId, 'email' => $email, 'srm_date' => $date,
             'result' => 'MISSED', 'srm_mark' => 'HALF_DAY', 'half_day' => 1, 'applied' => 0, 'target' => 150, 'submitted' => 100]);
-        $diffs = $this->srm->logicCheck();
-        $this->assertNotEmpty($diffs);
+        $this->assertNotEmpty($this->srm->logicCheck(3650));
         $this->srm->reapply('lc1');
-        $this->assertSame(AttendanceStatus::HALF_DAY_ABSENT, $this->db->fetchValue('SELECT status FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => '2026-12-05']));
-        $this->assertEmpty($this->srm->logicCheck(), 'fixed → no more differences');
+        $this->assertSame(AttendanceStatus::HALF_DAY_ABSENT, $this->db->fetchValue('SELECT status FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => $date]));
+        $this->assertEmpty($this->srm->logicCheck(3650), 'fixed → no more differences');
     }
 
     public function testSalesTargetCard(): void
@@ -431,6 +431,18 @@ final class SrmIntegrationTest extends DatabaseTestCase
         $this->srm->queueFieldSync($other, ['name' => 'Y']);
         $this->assertCount(0, $this->fake->putCalls);
         $this->assertNull($this->srm->signOutGate($emp, '2026-12-01'), 'non-sales staff must never hit the SRM gate');
+    }
+
+    public function testApiKeyIsStoredEncryptedAndReadsBackExactly(): void
+    {
+        // use the REAL client (not the fake) to exercise the encrypt/store/decrypt path
+        App::set(SrmClient::class, new SrmClient());
+        $key = 'srmhr_AbCdEf0123456789wXyZ';
+        App::settings()->set('srm_api_key', \App\Support\Crypto::encrypt($key));
+        $stored = (string) $this->db->fetchValue("SELECT setting_value FROM settings WHERE setting_key='srm_api_key'");
+        $this->assertStringStartsWith('v1:', $stored, 'the key is stored encrypted, not in plain text');
+        $this->assertStringNotContainsString($key, $stored);
+        $this->assertSame($key, App::get(SrmClient::class)->apiKey(), 'reads back exactly');
     }
 
     // ---------------------------------------------------------------- readiness
