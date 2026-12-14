@@ -50,11 +50,41 @@ final class SrmService
         return App::settings()->bool('srm_enabled');
     }
 
-    /** @return list<int> employee ids explicitly put in the SRM (business developers) list */
+    /** @return list<int> employee ids marked as SRM people (employee form "SRM access" = yes) */
     public function scopeIds(): array
     {
-        $raw = json_decode((string) App::settings()->get('srm_pilot_ids', '[]'), true);
-        return is_array($raw) ? array_values(array_unique(array_map('intval', $raw))) : [];
+        return array_map('intval', $this->db()->fetchColumn("SELECT id FROM employees WHERE srm_access = 1 AND deleted_at IS NULL"));
+    }
+
+    /** The SRM role for an employee: ADMIN or TEAM_MEMBER (never SUPER_ADMIN — that is managed in the SRM). */
+    public function roleFor(int $employeeId): string
+    {
+        return (string) $this->db()->fetchValue('SELECT srm_role FROM employees WHERE id = :id', ['id' => $employeeId]) === 'ADMIN' ? 'ADMIN' : 'TEAM_MEMBER';
+    }
+
+    /**
+     * The employee's office hours as [workStart, workEnd] in "HH:MM" (their shift if set, else company
+     * hours). The SRM uses workEnd as that person's deadline.
+     * @return array{0:string,1:string}
+     */
+    public function officeHoursFor(int $employeeId): array
+    {
+        $emp = $this->db()->fetch('SELECT * FROM employees WHERE id = :id', ['id' => $employeeId]);
+        $shift = $emp ? App::get(ShiftService::class)->forEmployee($emp) : null;
+        if ($shift !== null) {
+            return [substr((string) $shift['start_time'], 0, 5), substr((string) $shift['end_time'], 0, 5)];
+        }
+        return $this->companyHours();
+    }
+
+    /** Company office hours [start, end] as "HH:MM". @return array{0:string,1:string} */
+    public function companyHours(): array
+    {
+        $hm = static fn (string $v, string $d): string => preg_match('/^([01]?\d|2[0-3]):[0-5]\d/', trim($v)) ? substr(trim($v), 0, 5) : $d;
+        return [
+            $hm((string) App::settings()->get('work_start_time', '09:00'), '09:00'),
+            $hm((string) App::settings()->get('work_end_time', '18:00'), '18:00'),
+        ];
     }
 
     /** Does the HR module manage this employee? (in the SRM employees list, or already linked.) */
@@ -109,10 +139,14 @@ final class SrmService
         if ($email === null) {
             return;
         }
-        $name = (string) $this->db()->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $employeeId]);
-        $active = (string) $this->db()->fetchValue('SELECT status FROM employees WHERE id = :id', ['id' => $employeeId]) === 'active';
+        $emp = $this->db()->fetch('SELECT full_name, status, srm_access FROM employees WHERE id = :id', ['id' => $employeeId]);
+        $name = (string) ($emp['full_name'] ?? '');
+        $active = ($emp['status'] ?? '') === 'active' && (int) ($emp['srm_access'] ?? 0) === 1;
+        [$workStart, $workEnd] = $this->officeHoursFor($employeeId);
         try {
-            $res = $this->client()->putEmployee(['email' => $email, 'name' => $name, 'password' => $plainPassword, 'active' => $active]);
+            // the password sync creates/updates the account with everything (role + hours too)
+            $res = $this->client()->putEmployee(['email' => $email, 'name' => $name, 'password' => $plainPassword,
+                'role' => $this->roleFor($employeeId), 'workStart' => $workStart, 'workEnd' => $workEnd, 'active' => $active]);
             $this->db()->update('employees', [
                 'srm_email' => $email, 'srm_linked' => 1,
                 'srm_last_sync_at' => date('Y-m-d H:i:s'), 'srm_password_synced_at' => date('Y-m-d H:i:s'),
@@ -169,7 +203,7 @@ final class SrmService
         $this->syncPassword((int) $row['id'], $plainPassword);
     }
 
-    /** Queue a NON-password field change (name / active) for background delivery. Never carries a password. */
+    /** Queue a NON-password field change (name / role / hours / active) for background delivery. Never carries a password. */
     public function queueFieldSync(int $employeeId, array $fields): void
     {
         if (!$this->manages($employeeId)) {
@@ -180,11 +214,54 @@ final class SrmService
             return;
         }
         unset($fields['password']);
-        $payload = array_intersect_key($fields, ['name' => 1, 'active' => 1]);
+        $payload = array_intersect_key($fields, ['name' => 1, 'role' => 1, 'workStart' => 1, 'workEnd' => 1, 'active' => 1]);
         if ($payload === []) {
             return;
         }
         $this->db()->insert('srm_sync_queue', ['employee_id' => $employeeId, 'email' => $email, 'payload' => json_encode($payload, JSON_UNESCAPED_UNICODE)]);
+    }
+
+    /**
+     * HR decides an SRM person's details: queue name + role + office hours + active to the SRM.
+     * Called when SRM access, role, name, shift/hours or employment status change. Skips the queue
+     * for a person with no SRM account yet (the password sync creates them with these details).
+     */
+    public function syncEmployee(int $employeeId): void
+    {
+        if (!$this->manages($employeeId)) {
+            return;
+        }
+        $emp = $this->db()->fetch('SELECT full_name, status, srm_access, srm_linked, srm_password_synced_at FROM employees WHERE id = :id', ['id' => $employeeId]);
+        if ($emp === null) {
+            return;
+        }
+        // not created in the SRM yet → the password sync will create it with role + hours
+        if ($emp['srm_password_synced_at'] === null && (int) $emp['srm_linked'] === 0) {
+            return;
+        }
+        [$workStart, $workEnd] = $this->officeHoursFor($employeeId);
+        $this->queueFieldSync($employeeId, [
+            'name' => $emp['full_name'],
+            'role' => $this->roleFor($employeeId),
+            'workStart' => $workStart,
+            'workEnd' => $workEnd,
+            'active' => ($emp['status'] === 'active') && (int) $emp['srm_access'] === 1,
+        ]);
+    }
+
+    /** Tell the SRM the company office hours (PUT /office-hours). Call when the module is enabled and when company hours change. */
+    public function syncOfficeHours(): void
+    {
+        if (!$this->enabled() || !$this->client()->configured()) {
+            return;
+        }
+        [$start, $end] = $this->companyHours();
+        try {
+            $this->client()->putOfficeHours($start, $end);
+            $this->log('office_hours', 'out', null, null, true, 200, null, null, "$start-$end");
+        } catch (SrmException $e) {
+            $this->log('office_hours', 'out', null, null, false, $e->httpStatus, $e->srmCode, null, $e->getMessage());
+        }
     }
 
     /** Cron: deliver queued field syncs with backoff (1, 5, 15 min). @return array{sent:int,failed:int} */

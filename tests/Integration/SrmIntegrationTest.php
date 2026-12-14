@@ -26,6 +26,14 @@ final class FakeSrmClient extends SrmClient
     public ?array $signOut = null;
     public ?\Throwable $signOutThrow = null;
     public ?\Throwable $putThrow = null;
+    /** @var list<array{0:string,1:string}> */
+    public array $officeHours = [];
+
+    public function putOfficeHours(string $start, string $end): array
+    {
+        $this->officeHours[] = [$start, $end];
+        return ['ok' => true];
+    }
 
     public function apiKey(): string
     {
@@ -86,10 +94,7 @@ final class SrmIntegrationTest extends DatabaseTestCase
         $roleId = (int) $this->db->fetchValue("SELECT id FROM roles WHERE slug = 'employee'");
         $this->db->insert('users', ['role_id' => $roleId, 'name' => $name, 'email' => $email, 'employee_id' => $empId,
             'password_hash' => password_hash('Initial-12345', PASSWORD_DEFAULT), 'password_changed_at' => date('Y-m-d H:i:s', time() - 3600), 'status' => 'active']);
-        if ($srmEmail !== null) {
-            $this->db->update('employees', ['srm_email' => $srmEmail], ['id' => $empId]);
-        }
-        App::settings()->set('srm_pilot_ids', json_encode([$empId]));
+        $this->db->update('employees', ['srm_access' => 1] + ($srmEmail !== null ? ['srm_email' => $srmEmail] : []), ['id' => $empId]);
         return [$empId, $srmEmail ?? $email];
     }
 
@@ -389,6 +394,63 @@ final class SrmIntegrationTest extends DatabaseTestCase
         $this->assertSame(150, (int) $card['today']['target']);
         $this->assertSame(90, (int) $card['today']['submitted']);
         $this->assertSame(1, $card['warnings']);
+    }
+
+    // ---------------------------------------------------------------- SRM access / role / hours (14 Dec)
+    public function testSyncEmployeeSendsRoleAndOfficeHoursNotPassword(): void
+    {
+        [$empId] = $this->bdEmployee();
+        // pretend the SRM account already exists so syncEmployee queues the update
+        $this->db->update('employees', ['srm_linked' => 1, 'srm_role' => 'ADMIN', 'srm_password_synced_at' => date('Y-m-d H:i:s')], ['id' => $empId]);
+        $this->srm->syncEmployee($empId);
+        $this->srm->processQueue();
+        $sent = end($this->fake->putCalls);
+        $this->assertSame('ADMIN', $sent['role']);
+        $this->assertSame('09:00', $sent['workStart']);
+        $this->assertSame('18:00', $sent['workEnd']);
+        $this->assertTrue($sent['active']);
+        $this->assertArrayNotHasKey('password', $sent);
+    }
+
+    public function testTurningOffSrmAccessDeactivatesInSrm(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $this->db->update('employees', ['srm_linked' => 1, 'srm_password_synced_at' => date('Y-m-d H:i:s'), 'srm_access' => 0], ['id' => $empId]);
+        // still "managed" via srm_linked, so turning access off must push active:false
+        $this->srm->syncEmployee($empId);
+        $this->srm->processQueue();
+        $sent = end($this->fake->putCalls);
+        $this->assertFalse($sent['active']);
+    }
+
+    public function testPasswordSyncCarriesRoleAndHours(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $this->db->update('employees', ['srm_role' => 'ADMIN'], ['id' => $empId]);
+        $this->srm->syncPassword($empId, 'Pw-abc-123456');
+        $sent = $this->fake->putCalls[0];
+        $this->assertSame('ADMIN', $sent['role']);
+        $this->assertSame('09:00', $sent['workStart']);
+        $this->assertSame('18:00', $sent['workEnd']);
+        $this->assertArrayHasKey('password', $sent);
+    }
+
+    public function testSyncOfficeHours(): void
+    {
+        App::settings()->set('work_start_time', '10:00');
+        App::settings()->set('work_end_time', '17:00');
+        $this->srm->syncOfficeHours();
+        $this->assertSame([['10:00', '17:00']], $this->fake->officeHours);
+    }
+
+    public function testMissingSignOutPenaltyAppliesWhenNoOpenSrmDay(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $this->attendance()->mark($empId, '2026-12-10', AttendanceStatus::PRESENT, null, ['check_in' => '09:05:00'], 'web', null);
+        // no OPEN SRM day → the normal 6pm no-sign-out rule applies
+        App::settings()->set('missing_signout_after_minutes', '60');
+        App::get(\App\Services\WebAttendanceService::class)->checkMissingSignOuts(new \DateTimeImmutable('2026-12-10 22:00:00'));
+        $this->assertSame(AttendanceStatus::HALF_DAY_ABSENT, $this->db->fetchValue('SELECT status FROM attendance_records WHERE employee_id=:e AND attendance_date=:d', ['e' => $empId, 'd' => '2026-12-10']));
     }
 
     // ---------------------------------------------------------------- safety: no effect on HR

@@ -73,6 +73,12 @@ class SrmClient
         return $this->request('PUT', '/employees', $fields);
     }
 
+    /** Tell the SRM the company office hours. @return array<string,mixed> */
+    public function putOfficeHours(string $start, string $end): array
+    {
+        return $this->request('PUT', '/office-hours', ['start' => $start, 'end' => $end]);
+    }
+
     /** @return list<array<string,mixed>> the Day rows */
     public function getAttendance(string $from, string $to, ?string $email = null): array
     {

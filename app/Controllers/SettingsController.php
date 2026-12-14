@@ -243,6 +243,10 @@ final class SettingsController extends Controller
             if (in_array($group, ['payroll', 'attendance', 'leave'], true)) {
                 App::get(PayrollLockService::class)->markDirty();
             }
+            // Company office hours changed → tell the SRM (it uses them for the attendance deadline).
+            if (isset($new['work_start_time']) || isset($new['work_end_time'])) {
+                App::get(\App\Services\Srm\SrmService::class)->syncOfficeHours();
+            }
         }
         return $this->redirect('/settings/' . $group, $new ? 'Settings saved.' : 'No changes.');
     }

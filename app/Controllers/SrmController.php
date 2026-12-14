@@ -61,11 +61,19 @@ final class SrmController extends Controller
     {
         $settings = App::settings();
         $uid = $this->userId();
-        $settings->set('srm_enabled', $request->input('srm_enabled') ? '1' : '0', $uid);
+        $wasEnabled = $settings->bool('srm_enabled');
+        $enabled = (bool) $request->input('srm_enabled');
+        $settings->set('srm_enabled', $enabled ? '1' : '0', $uid);
         $base = trim((string) $request->input('srm_base_url'));
         $settings->set('srm_base_url', $base !== '' ? $base : SrmClient::DEFAULT_BASE_URL, $uid);
-        $pilot = array_values(array_unique(array_map('intval', (array) $request->input('pilot_ids', []))));
-        $settings->set('srm_pilot_ids', json_encode($pilot), $uid);
+        // The checkbox list is a bulk editor of each employee's "SRM access" (role is set on the employee form).
+        $picked = array_values(array_unique(array_map('intval', (array) $request->input('pilot_ids', []))));
+        $before = array_map('intval', $this->db()->fetchColumn("SELECT id FROM employees WHERE srm_access = 1 AND deleted_at IS NULL"));
+        $this->db()->query("UPDATE employees SET srm_access = 0 WHERE srm_access = 1 AND deleted_at IS NULL");
+        if ($picked !== []) {
+            [$in, $params] = \App\Core\Database::in($picked, 'p');
+            $this->db()->query("UPDATE employees SET srm_access = 1 WHERE id IN $in AND deleted_at IS NULL", $params);
+        }
         // Only overwrite the key when a new one is actually entered (the field shows a mask otherwise).
         // Be forgiving of paste mistakes: strip surrounding quotes/spaces and a leading "Bearer ".
         $newKey = trim((string) $request->input('srm_api_key'));
@@ -78,7 +86,19 @@ final class SrmController extends Controller
             $settings->set('srm_api_key', Crypto::encrypt($newKey), $uid);
             App::audit()->log('srm.key_set', 'setting', null, 'SRM API key set/updated (…' . substr($newKey, -4) . ')', null, null, $uid);
         }
-        App::audit()->log('srm.settings_saved', 'setting', null, 'SRM settings saved (enabled=' . ($request->input('srm_enabled') ? 'yes' : 'no') . ', ' . count($pilot) . ' employee(s))', null, null, $uid);
+        App::audit()->log('srm.settings_saved', 'setting', null, 'SRM settings saved (enabled=' . ($enabled ? 'yes' : 'no') . ', ' . count($picked) . ' employee(s))', null, null, $uid);
+        // Push changes to the SRM: office hours (on enable), and each employee whose access changed.
+        $srm = App::get(SrmService::class);
+        if ($enabled) {
+            if (!$wasEnabled) {
+                $srm->syncOfficeHours();
+            }
+            foreach (array_values(array_unique(array_merge($before, $picked))) as $eid) {
+                if (in_array($eid, $before, true) !== in_array($eid, $picked, true)) {
+                    $srm->syncEmployee($eid);
+                }
+            }
+        }
         return $this->redirect('/settings/srm', 'SRM settings saved.');
     }
 

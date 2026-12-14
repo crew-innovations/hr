@@ -126,6 +126,18 @@ $select = function (string $name, string $label, array $options, bool $blank = f
         </div>
     </div>
 
+    <?php if (App\Core\App::settings()->bool('srm_enabled')): ?>
+    <div class="form-section">
+        <div class="form-section-title">Sales system (SRM) access</div>
+        <div class="form-section-desc">For business developers who use the Crew SRM. They sign in to the SRM with the <b>same email and password</b> as HR, and their office hours (the Work shift above, else company hours) set their SRM target deadline.</div>
+        <div class="form-grid-3">
+            <div class="field"><label class="check"><input type="checkbox" name="srm_access" value="1"<?= checked($v('srm_access')) ?>> <span><b>SRM person</b> — give this employee SRM access</span></label></div>
+            <?= $select('srm_role', 'SRM role', ['TEAM_MEMBER' => 'Team member', 'ADMIN' => 'Admin']) ?>
+            <div class="field"><div class="help">Never set the SRM Super Admin here — that account stays managed inside the SRM.</div></div>
+        </div>
+    </div>
+    <?php endif; ?>
+
     <?php if ($isNew && can('employees.edit')): ?>
     <div class="form-section">
         <label class="check"><input type="checkbox" name="send_invite" value="1"<?= checked(old('send_invite')) ?>> <span><b>Also create an employee login</b> and email a temporary password (the employee then completes their profile).</span></label>

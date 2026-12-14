@@ -263,7 +263,16 @@ of the normal attendance rules above. Everyone not in that list is unaffected.
   on a 3rd miss+ a half-day notice. If the day is later excused, the notice is
   withdrawn.
 - **Office hours** come from HR; the SRM aligns to them automatically — the SRM
-  admin sets nothing.
+  admin sets nothing. HR sends the company hours to the SRM (and each person's
+  shift hours), and the SRM uses a person's **work-end** as their target deadline.
+- **Who is an SRM person** is set on the **employee form** ("SRM access" + SRM
+  role: Team member / Admin). Turning access off signs them out of the SRM.
+- **Behind target after office end → work from home.** A sales person may leave
+  and keep working from home; they do **not** sign out (the place check would
+  fail). HR signs them out automatically when the SRM day closes (target reached,
+  deadline passed, or excused) — no selfie, no place check, no penalty.
+- **No sign-out by office end** is still a Half Day Absent under the normal HR
+  rule, **except** for a sales person whose SRM day is still open (on extra time).
 
 *Everything above is how the system behaves today. If you want any rule changed
 (grace time, how late maps to a status, the office radius, etc.), it's a settings

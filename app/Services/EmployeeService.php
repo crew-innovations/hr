@@ -16,6 +16,7 @@ class EmployeeService
         'joining_date', 'exit_date', 'department_id', 'manager_id', 'designation', 'employment_type', 'status',
         'payment_method', 'bank_name', 'account_title', 'account_number', 'iban',
         'biometric_id', 'biometric_device_id', 'slack_user_id', 'attendance_provider', 'allowed_distractions', 'active_apps', 'monthly_paid_leave', 'shift_id', 'notes', 'photo_path',
+        'srm_access', 'srm_role',
     ];
 
     public const RULES = [
@@ -52,6 +53,8 @@ class EmployeeService
         'monthly_paid_leave' => 'nullable|half_step|min_value:0|max_value:31',
         'shift_id' => 'nullable|int',
         'notes' => 'nullable|max:5000',
+        'srm_access' => 'nullable|boolean',
+        'srm_role' => 'nullable|in:TEAM_MEMBER,ADMIN',
     ];
 
     public function nextCode(): string
@@ -78,6 +81,13 @@ class EmployeeService
         if (array_key_exists('manager_id', $data)) {
             $mid = (int) $data['manager_id'];
             $data['manager_id'] = $mid > 0 ? $mid : null;
+        }
+        // SRM access checkbox -> 0/1; role defaults to Team member
+        if (array_key_exists('srm_access', $data)) {
+            $data['srm_access'] = in_array((string) $data['srm_access'], ['1', 'on', 'true', 'yes'], true) ? 1 : 0;
+        }
+        if (array_key_exists('srm_role', $data)) {
+            $data['srm_role'] = $data['srm_role'] === 'ADMIN' ? 'ADMIN' : 'TEAM_MEMBER';
         }
         return $data;
     }
@@ -156,16 +166,16 @@ class EmployeeService
         App::db()->update('employees', $fields + ['updated_by' => $userId], ['id' => $id]);
         App::get(PayrollLockService::class)->markDirty();
         App::audit()->log('employee.updated', 'employee', $id, "Employee {$fields['full_name']} updated", $existing, $fields);
-        // Keep the SRM login's name / active state in step (queued; never carries a password).
-        $srmFields = [];
-        if (($fields['full_name'] ?? $existing['full_name']) !== $existing['full_name']) {
-            $srmFields['name'] = $fields['full_name'];
+        // Push SRM access / role / name / hours / status changes to the SRM (queued; never a password).
+        $watch = ['srm_access', 'srm_role', 'full_name', 'status', 'shift_id'];
+        $changed = false;
+        foreach ($watch as $f) {
+            if (array_key_exists($f, $fields) && (string) $fields[$f] !== (string) ($existing[$f] ?? '')) {
+                $changed = true;
+            }
         }
-        if (($fields['status'] ?? $existing['status']) !== $existing['status']) {
-            $srmFields['active'] = ($fields['status'] ?? '') === 'active';
-        }
-        if ($srmFields !== []) {
-            App::get(\App\Services\Srm\SrmService::class)->queueFieldSync($id, $srmFields);
+        if ($changed) {
+            App::get(\App\Services\Srm\SrmService::class)->syncEmployee($id);
         }
     }
 
