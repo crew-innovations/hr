@@ -14,10 +14,13 @@
 #                        /home/u328873569/domains/hr.crewinnovations.tech/public_html
 name: Test and deploy
 
+# Deploys on a manual "Run workflow" click, or a version tag push (v1.2.3), or a push to main.
+# It does NOT auto-deploy every work-in-progress push — you decide when to ship. To deploy the
+# current claude/... branch without merging: Actions -> "Test and deploy" -> Run workflow (pick the branch).
 on:
   push:
-    # main, plus the branch Claude pushes to (remove it to deploy only after merging into main)
-    branches: [main, claude/crew-innovations-hr-system-3rr2mz]
+    branches: [main]
+    tags: ['v*']
   workflow_dispatch: {}
 
 concurrency:
@@ -40,7 +43,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
+          php-version: '8.3'
           extensions: pdo_mysql, mbstring, gd, zip, intl, fileinfo, exif
           tools: composer
       - run: composer install --no-interaction --prefer-dist
@@ -73,7 +76,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         if: steps.cfg.outputs.ready == 'true'
         with:
-          php-version: '8.2'
+          php-version: '8.3'
           extensions: mbstring, gd, zip, fileinfo
           tools: composer
       - name: Build release
@@ -92,6 +95,23 @@ jobs:
           HOSTINGER_SSH_USER: ${{ secrets.HOSTINGER_SSH_USER }}
           HOSTINGER_APP_PATH: ${{ secrets.HOSTINGER_APP_PATH }}
         run: bash bin/deploy-hostinger.sh
+      - name: Purge Hostinger CDN cache
+        if: steps.cfg.outputs.ready == 'true'
+        continue-on-error: true   # best-effort: assets are also cache-busted by ?v=<hash>
+        env:
+          TOKEN: ${{ secrets.HOSTINGER_API_TOKEN }}
+        run: |
+          if [ -z "${TOKEN:-}" ]; then
+            echo "HOSTINGER_API_TOKEN not set — skipping CDN purge (add it to purge automatically)."; exit 0
+          fi
+          code=$(curl -s -o /tmp/cdn.out -w '%{http_code}' -X DELETE \
+            "https://developers.hostinger.com/api/hosting/v1/websites/hr.crewinnovations.tech/cache?scope=cdn" \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/json") || true
+          echo "CDN purge HTTP ${code:-000}"; cat /tmp/cdn.out 2>/dev/null || true
+          case "${code:-000}" in
+            200|202|204) echo "CDN cache purged." ;;
+            *) echo "::warning::CDN purge returned ${code:-000}. Assets are cache-busted by ?v= so JS/CSS still update; if HTML looks stale, purge once in hPanel (Advanced -> Cache Manager) and tell the developer to fix the endpoint." ;;
+          esac
       - name: Health check
         if: steps.cfg.outputs.ready == 'true'
         run: |
