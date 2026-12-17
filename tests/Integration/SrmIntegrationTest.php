@@ -435,6 +435,46 @@ final class SrmIntegrationTest extends DatabaseTestCase
         $this->assertArrayHasKey('password', $sent);
     }
 
+    public function testDifferentSrmEmailSendsHrEmail(): void
+    {
+        [$empId, $hrEmail] = $this->bdEmployee('Faizan BD');
+        $this->db->update('employees', ['srm_email' => 'faizan.sheets@gmail.com'], ['id' => $empId]);
+        $this->srm->syncPassword($empId, 'Pw-abc-123456');
+        $sent = $this->fake->putCalls[0];
+        $this->assertSame('faizan.sheets@gmail.com', $sent['email'], 'email = the SRM email');
+        $this->assertSame($hrEmail, $sent['hrEmail'], 'hrEmail = the HR login email when different');
+    }
+
+    public function testSameEmailOmitsHrEmail(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $this->srm->syncPassword($empId, 'Pw-abc-123456');
+        $this->assertArrayNotHasKey('hrEmail', $this->fake->putCalls[0]);
+    }
+
+    public function testEmailInUseNotifiesAndIsNotRetried(): void
+    {
+        [$empId] = $this->bdEmployee();
+        $this->fake->putThrow = new SrmException('already used', 'EMAIL_IN_USE', 409);
+        $this->srm->syncPassword($empId, 'pw-123456'); // must not throw
+        $this->assertCount(1, $this->fake->putCalls);
+        $this->assertStringContainsString('EMAIL_IN_USE', (string) $this->db->fetchValue('SELECT srm_last_error FROM employees WHERE id=:e', ['e' => $empId]));
+        $this->assertGreaterThanOrEqual(1, (int) $this->db->fetchValue("SELECT COUNT(*) FROM notifications WHERE title LIKE 'SRM login not updated%'"));
+    }
+
+    public function testCountResetWithdrawsWarningAndZeroesTheMonth(): void
+    {
+        [$empId, $email] = $this->bdEmployee();
+        $this->attendance()->mark($empId, '2026-12-10', AttendanceStatus::PRESENT, null, [], 'web', null);
+        $this->srm->upsertDay($this->day('cr1', $email, '2026-12-10', 'MISSED', 'PRESENT', ['warning' => 1, 'missNo' => 1]), 'pull');
+        $this->assertSame(1, (int) $this->db->fetchValue("SELECT warning_notified FROM srm_attendance_days WHERE srm_day_id='cr1'"));
+        // SRM Admin resets the month → same id resent, warning null + countReset true (still MISSED)
+        $this->srm->upsertDay($this->day('cr1', $email, '2026-12-10', 'MISSED', 'PRESENT', ['warning' => null, 'countReset' => true]), 'pull');
+        $this->assertSame(0, (int) $this->db->fetchValue("SELECT warning_notified FROM srm_attendance_days WHERE srm_day_id='cr1'"));
+        $this->assertSame(1, (int) $this->db->fetchValue("SELECT count_reset FROM srm_attendance_days WHERE srm_day_id='cr1'"));
+        $this->assertSame(0, $this->srm->salesTargetCard($empId)['warnings'], 'this month shows 0 warnings after the reset');
+    }
+
     public function testSyncOfficeHours(): void
     {
         App::settings()->set('work_start_time', '10:00');

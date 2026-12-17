@@ -16,7 +16,7 @@ class EmployeeService
         'joining_date', 'exit_date', 'department_id', 'manager_id', 'designation', 'employment_type', 'status',
         'payment_method', 'bank_name', 'account_title', 'account_number', 'iban',
         'biometric_id', 'biometric_device_id', 'slack_user_id', 'attendance_provider', 'allowed_distractions', 'active_apps', 'monthly_paid_leave', 'shift_id', 'notes', 'photo_path',
-        'srm_access', 'srm_role',
+        'srm_access', 'srm_role', 'srm_email',
     ];
 
     public const RULES = [
@@ -55,6 +55,7 @@ class EmployeeService
         'notes' => 'nullable|max:5000',
         'srm_access' => 'nullable|boolean',
         'srm_role' => 'nullable|in:TEAM_MEMBER,ADMIN',
+        'srm_email' => 'nullable|email|max:190',
     ];
 
     public function nextCode(): string
@@ -88,6 +89,10 @@ class EmployeeService
         }
         if (array_key_exists('srm_role', $data)) {
             $data['srm_role'] = $data['srm_role'] === 'ADMIN' ? 'ADMIN' : 'TEAM_MEMBER';
+        }
+        // SRM email: blank -> NULL (falls back to the HR login email)
+        if (array_key_exists('srm_email', $data)) {
+            $data['srm_email'] = trim((string) $data['srm_email']) !== '' ? strtolower(trim((string) $data['srm_email'])) : null;
         }
         return $data;
     }
@@ -167,7 +172,7 @@ class EmployeeService
         App::get(PayrollLockService::class)->markDirty();
         App::audit()->log('employee.updated', 'employee', $id, "Employee {$fields['full_name']} updated", $existing, $fields);
         // Push SRM access / role / name / hours / status changes to the SRM (queued; never a password).
-        $watch = ['srm_access', 'srm_role', 'full_name', 'status', 'shift_id'];
+        $watch = ['srm_access', 'srm_role', 'srm_email', 'full_name', 'status', 'shift_id'];
         $changed = false;
         foreach ($watch as $f) {
             if (array_key_exists($f, $fields) && (string) $fields[$f] !== (string) ($existing[$f] ?? '')) {

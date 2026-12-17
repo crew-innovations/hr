@@ -133,7 +133,8 @@ $select = function (string $name, string $label, array $options, bool $blank = f
         <div class="form-grid-3">
             <div class="field"><label class="check"><input type="checkbox" name="srm_access" value="1"<?= checked($v('srm_access')) ?>> <span><b>SRM person</b> — give this employee SRM access</span></label></div>
             <?= $select('srm_role', 'SRM role', ['TEAM_MEMBER' => 'Team member', 'ADMIN' => 'Admin']) ?>
-            <div class="field"><div class="help">Never set the SRM Super Admin here — that account stays managed inside the SRM.</div></div>
+            <?= $field('srm_email', 'SRM email (if different)', 'email', ['placeholder' => 'leave blank = same as HR login email']) ?>
+            <div class="field span-3"><div class="help">Use <b>SRM email</b> only when this person's SRM account uses a different address (e.g. a Gmail for Google Sheets) — pick their existing SRM account from <a href="<?= e(url('/settings/srm')) ?>">Settings → SRM integration</a> ("SRM accounts with no HR employee") and enter that email here so no duplicate account is made. Never set the SRM Super Admin here — that account stays managed inside the SRM.</div></div>
         </div>
     </div>
     <?php endif; ?>

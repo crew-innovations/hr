@@ -114,6 +114,24 @@ final class SrmService
         return $email !== '' ? strtolower($email) : null;
     }
 
+    /** The employee's HR login email (sent as hrEmail when it differs from the SRM email). */
+    public function hrEmailFor(int $employeeId): ?string
+    {
+        $e = $this->db()->fetchValue('SELECT email FROM users WHERE employee_id = :id AND deleted_at IS NULL ORDER BY id LIMIT 1', ['id' => $employeeId]);
+        $e = $e !== null ? strtolower(trim((string) $e)) : '';
+        return $e !== '' ? $e : null;
+    }
+
+    /** Adds hrEmail to the SRM payload when the HR login email differs from the SRM email. @param array<string,mixed> $fields */
+    private function withHrEmail(int $employeeId, string $srmEmail, array $fields): array
+    {
+        $hr = $this->hrEmailFor($employeeId);
+        if ($hr !== null && $hr !== $srmEmail) {
+            $fields['hrEmail'] = $hr;
+        }
+        return $fields;
+    }
+
     private function log(string $action, string $direction, ?int $employeeId, ?string $email, bool $ok, ?int $status, ?string $errorCode, ?string $changed, ?string $message): void
     {
         $this->db()->insert('srm_sync_log', [
@@ -144,26 +162,39 @@ final class SrmService
         $active = ($emp['status'] ?? '') === 'active' && (int) ($emp['srm_access'] ?? 0) === 1;
         [$workStart, $workEnd] = $this->officeHoursFor($employeeId);
         try {
-            // the password sync creates/updates the account with everything (role + hours too)
-            $res = $this->client()->putEmployee(['email' => $email, 'name' => $name, 'password' => $plainPassword,
-                'role' => $this->roleFor($employeeId), 'workStart' => $workStart, 'workEnd' => $workEnd, 'active' => $active]);
+            // the password sync creates/updates the account with everything (role + hours too).
+            // email = the SRM email; hrEmail = the HR login email when it differs (different-email accounts).
+            $res = $this->client()->putEmployee($this->withHrEmail($employeeId, $email, [
+                'email' => $email, 'name' => $name, 'password' => $plainPassword,
+                'role' => $this->roleFor($employeeId), 'workStart' => $workStart, 'workEnd' => $workEnd, 'active' => $active,
+            ]));
             $this->db()->update('employees', [
-                'srm_email' => $email, 'srm_linked' => 1,
+                'srm_linked' => 1,
                 'srm_last_sync_at' => date('Y-m-d H:i:s'), 'srm_password_synced_at' => date('Y-m-d H:i:s'),
                 'srm_last_error' => null,
             ], ['id' => $employeeId]);
             $this->log('put_employee', 'out', $employeeId, $email, true, 200, null, 'password', $res['created'] ?? false ? 'created' : 'password synced');
         } catch (SrmException $e) {
-            // PROTECTED_ACCOUNT / EMAIL_OF_DELETED_USER are definite: show HR, never auto-retry.
+            // PROTECTED_ACCOUNT / EMAIL_OF_DELETED_USER / EMAIL_IN_USE are definite: show HR, never auto-retry.
             $this->db()->update('employees', ['srm_last_error' => mb_substr($e->srmCode . ': ' . $e->getMessage(), 0, 255)], ['id' => $employeeId]);
             $this->log('put_employee', 'out', $employeeId, $email, false, $e->httpStatus, $e->srmCode, 'password', $e->getMessage());
-            if (in_array($e->srmCode, ['PROTECTED_ACCOUNT', 'EMAIL_OF_DELETED_USER'], true)) {
-                $this->notify()->toPermission('srm.manage', 'SRM login not updated: ' . $name,
-                    $e->srmCode === 'PROTECTED_ACCOUNT' ? 'This account is the SRM Super Admin — it is managed in the SRM and cannot be changed from HR.'
-                        : 'This email belonged to a deleted SRM account; use a different email or ask the SRM owner.', '/settings/srm');
-            }
+            $this->notifyKeyError($e, $name);
         } catch (\Throwable $e) {
             $this->log('put_employee', 'out', $employeeId, $email, false, null, 'ERROR', 'password', $e->getMessage());
+        }
+    }
+
+    /** Tell HR when the SRM refuses a definite reason (never auto-retry these). */
+    private function notifyKeyError(SrmException $e, string $name): void
+    {
+        $msg = match ($e->srmCode) {
+            'PROTECTED_ACCOUNT' => 'This account is the SRM Super Admin — it is managed in the SRM and cannot be changed from HR.',
+            'EMAIL_OF_DELETED_USER' => 'This email belonged to a deleted SRM account; use a different email or ask the SRM owner.',
+            'EMAIL_IN_USE' => 'This HR email is already used by another SRM account. Set the person\'s SRM email to their existing account, or ask the SRM owner.',
+            default => null,
+        };
+        if ($msg !== null) {
+            $this->notify()->toPermission('srm.manage', 'SRM login not updated: ' . $name, $msg, '/settings/srm');
         }
     }
 
@@ -214,7 +245,7 @@ final class SrmService
             return;
         }
         unset($fields['password']);
-        $payload = array_intersect_key($fields, ['name' => 1, 'role' => 1, 'workStart' => 1, 'workEnd' => 1, 'active' => 1]);
+        $payload = array_intersect_key($fields, ['name' => 1, 'role' => 1, 'workStart' => 1, 'workEnd' => 1, 'active' => 1, 'hrEmail' => 1]);
         if ($payload === []) {
             return;
         }
@@ -240,13 +271,14 @@ final class SrmService
             return;
         }
         [$workStart, $workEnd] = $this->officeHoursFor($employeeId);
-        $this->queueFieldSync($employeeId, [
+        $srmEmail = $this->emailFor($employeeId) ?? '';
+        $this->queueFieldSync($employeeId, $this->withHrEmail($employeeId, $srmEmail, [
             'name' => $emp['full_name'],
             'role' => $this->roleFor($employeeId),
             'workStart' => $workStart,
             'workEnd' => $workEnd,
             'active' => ($emp['status'] === 'active') && (int) $emp['srm_access'] === 1,
-        ]);
+        ]));
     }
 
     /** Tell the SRM the company office hours (PUT /office-hours). Call when the module is enabled and when company hours change. */
@@ -294,6 +326,7 @@ final class SrmService
                 ], ['id' => $row['id']]);
                 $this->db()->update('employees', ['srm_last_error' => mb_substr($e->srmCode . ': ' . $e->getMessage(), 0, 255)], ['id' => $row['employee_id']]);
                 $this->log('put_employee', 'out', (int) $row['employee_id'], (string) $row['email'], false, $e->httpStatus, $e->srmCode, null, $e->getMessage());
+                $this->notifyKeyError($e, (string) $this->db()->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $row['employee_id']]));
                 $failed++;
             }
         }
@@ -586,15 +619,16 @@ final class SrmService
             'check_in' => $this->utc($day['checkIn'] ?? null), 'check_out' => $this->utc($day['checkOut'] ?? null),
             'result' => $day['result'] ?? null, 'srm_mark' => $day['mark'] ?? null,
             'miss_no' => $this->intOrNull($day['missNo'] ?? null), 'warning' => $this->intOrNull($day['warning'] ?? null),
-            'half_day' => !empty($day['halfDay']) ? 1 : 0, 'raw' => json_encode($day, JSON_UNESCAPED_UNICODE),
+            'half_day' => !empty($day['halfDay']) ? 1 : 0, 'count_reset' => !empty($day['countReset']) ? 1 : 0,
+            'raw' => json_encode($day, JSON_UNESCAPED_UNICODE),
         ];
         $this->db()->query(
-            'INSERT INTO srm_attendance_days (srm_day_id, employee_id, email, srm_date, target, submitted, rows_left, deadline, deadline_time, extended, check_in, check_out, result, srm_mark, miss_no, warning, half_day, raw)
-             VALUES (:srm_day_id, :employee_id, :email, :srm_date, :target, :submitted, :rows_left, :deadline, :deadline_time, :extended, :check_in, :check_out, :result, :srm_mark, :miss_no, :warning, :half_day, :raw)
+            'INSERT INTO srm_attendance_days (srm_day_id, employee_id, email, srm_date, target, submitted, rows_left, deadline, deadline_time, extended, check_in, check_out, result, srm_mark, miss_no, warning, half_day, count_reset, raw)
+             VALUES (:srm_day_id, :employee_id, :email, :srm_date, :target, :submitted, :rows_left, :deadline, :deadline_time, :extended, :check_in, :check_out, :result, :srm_mark, :miss_no, :warning, :half_day, :count_reset, :raw)
              ON DUPLICATE KEY UPDATE employee_id=VALUES(employee_id), srm_date=VALUES(srm_date), target=VALUES(target), submitted=VALUES(submitted),
                rows_left=VALUES(rows_left), deadline=VALUES(deadline), deadline_time=VALUES(deadline_time), extended=VALUES(extended),
                check_in=VALUES(check_in), check_out=VALUES(check_out), result=VALUES(result), srm_mark=VALUES(srm_mark),
-               miss_no=VALUES(miss_no), warning=VALUES(warning), half_day=VALUES(half_day), raw=VALUES(raw)',
+               miss_no=VALUES(miss_no), warning=VALUES(warning), half_day=VALUES(half_day), count_reset=VALUES(count_reset), raw=VALUES(raw)',
             $row
         );
         $stored = $this->db()->fetch('SELECT * FROM srm_attendance_days WHERE srm_day_id = :id', ['id' => $srmId]);
@@ -682,8 +716,9 @@ final class SrmService
         $warning = $stored['warning'] !== null ? (int) $stored['warning'] : null;
         $isMiss = (string) $stored['result'] === 'MISSED';
         $notified = (int) $stored['warning_notified'] === 1;
+        $reset = (int) ($stored['count_reset'] ?? 0) === 1; // SRM Admin reset this month's warnings
 
-        if ($isMiss && ($warning === 1 || $warning === 2 || (int) $stored['half_day'] === 1) && !$notified) {
+        if (!$reset && $isMiss && ($warning === 1 || $warning === 2 || (int) $stored['half_day'] === 1) && !$notified) {
             $sub = (int) $stored['submitted'];
             $tgt = (int) $stored['target'];
             if ((int) $stored['half_day'] === 1) {
@@ -696,10 +731,12 @@ final class SrmService
             $this->notify()->toEmployee($employeeId, $title, $body, '/portal/attendance', true);
             $this->notify()->toPermission('srm.manage', $title, ($record['full_name'] ?? '') . ' — ' . $body, '/settings/srm');
             $this->db()->update('srm_attendance_days', ['warning_notified' => 1], ['id' => $stored['id']]);
-        } elseif (!$isMiss && $notified) {
-            // later copy is no longer a miss (excused / completed) → withdraw
-            $this->notify()->toEmployee($employeeId, 'SRM target notice withdrawn (' . $stored['srm_date'] . ')',
-                'Your sales-target miss on ' . $stored['srm_date'] . ' was resolved in the SRM. The warning/half-day no longer applies.', '/portal/attendance', false);
+        } elseif ($notified && (!$isMiss || $reset)) {
+            // no longer a miss (excused/completed), or the SRM Admin reset this month → withdraw, keep the day
+            $body = $reset
+                ? 'The SRM admin reset your sales-target warnings for this month. This warning no longer counts; the next miss starts again at warning 1.'
+                : 'Your sales-target miss on ' . $stored['srm_date'] . ' was resolved in the SRM. The warning/half-day no longer applies.';
+            $this->notify()->toEmployee($employeeId, 'SRM target notice withdrawn (' . $stored['srm_date'] . ')', $body, '/portal/attendance', false);
             $this->db()->update('srm_attendance_days', ['warning_notified' => 0], ['id' => $stored['id']]);
         }
     }
