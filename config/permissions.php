@@ -46,6 +46,9 @@ return [
     'Allowances' => [
         'allowances.manage' => 'Manage allowances & approve receipt claims',
     ],
+    'Reimbursements' => [
+        'reimbursements.manage' => 'Approve and pay out-of-pocket reimbursement claims',
+    ],
     'Finance' => [
         'finance.view' => 'Full finance access: dashboard (turnover), payments, all clients & invoices',
         'finance.manage' => 'Create & edit invoices, clients and payments (needs full finance access)',

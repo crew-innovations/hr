@@ -381,6 +381,34 @@ final class PortalController extends Controller
         return $this->redirect('/portal/allowances', 'Claim cancelled.');
     }
 
+    // ------------------------------------------------------------------ reimbursements (out-of-pocket)
+    public function reimbursements(Request $request): Response
+    {
+        $employeeId = $this->employeeId();
+        $service = App::get(\App\Services\ReimbursementService::class);
+        if (!$service->hasAccess($employeeId)) {
+            throw new HttpException(403);
+        }
+        return $this->page('portal/reimbursements', [
+            'title' => 'Reimbursements',
+            'owed' => $service->owedForEmployee($employeeId),
+            'claims' => $service->forEmployee($employeeId),
+            'categories' => \App\Services\ReimbursementService::CATEGORIES,
+        ]);
+    }
+
+    public function submitReimbursement(Request $request): Response
+    {
+        App::get(\App\Services\ReimbursementService::class)->submit($this->employeeId(), $request->all(), $this->userId());
+        return $this->redirect('/portal/reimbursements', 'Sent to HR. You will be notified when it is approved.');
+    }
+
+    public function cancelReimbursement(Request $request, string $id): Response
+    {
+        App::get(\App\Services\ReimbursementService::class)->cancel($this->intParam($id), $this->employeeId());
+        return $this->redirect('/portal/reimbursements', 'Reimbursement cancelled.');
+    }
+
     public function receipt(Request $request, string $id, string $receipt): Response
     {
         $row = $this->findOrFail(

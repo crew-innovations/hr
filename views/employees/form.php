@@ -139,6 +139,12 @@ $select = function (string $name, string $label, array $options, bool $blank = f
     </div>
     <?php endif; ?>
 
+    <div class="form-section">
+        <div class="form-section-title">Reimbursements (out-of-pocket)</div>
+        <div class="form-section-desc">Lets this employee log money they spend from their own pocket for the company (tea, food for the team, small supplies). Each entry goes to HR for approval; once approved it shows as what the company owes them until HR marks it paid.</div>
+        <div class="field"><label class="check"><input type="checkbox" name="reimbursement_access" value="1"<?= checked($v('reimbursement_access')) ?>> <span><b>Allow reimbursements</b> — this employee can add out-of-pocket expenses in the app</span></label></div>
+    </div>
+
     <?php if ($isNew && can('employees.edit')): ?>
     <div class="form-section">
         <label class="check"><input type="checkbox" name="send_invite" value="1"<?= checked(old('send_invite')) ?>> <span><b>Also create an employee login</b> and email a temporary password (the employee then completes their profile).</span></label>

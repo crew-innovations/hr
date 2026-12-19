@@ -16,6 +16,7 @@ $inbox = array_values(array_filter($notifyService->latest((int) $user['id'], 8),
 $badgeCount = count($notifications) + $notifyService->unreadCount((int) $user['id']);
 $pendingRequests = can('leave_requests.manage') ? (int) App\Core\App::db()->fetchValue("SELECT COUNT(*) FROM leave_requests WHERE status = 'pending'") : 0;
 $pendingClaims = can('allowances.manage') ? App\Core\App::get(App\Services\AllowanceService::class)->pendingCount() : 0;
+$pendingReimb = can('reimbursements.manage') ? App\Core\App::get(App\Services\ReimbursementService::class)->pendingCount() : 0;
 $pendingProfiles = can('employees.review') ? (int) App\Core\App::db()->fetchValue("SELECT COUNT(*) FROM employees WHERE profile_status = 'submitted' AND deleted_at IS NULL") : 0;
 $cronStale = can('settings.manage') ? App\Core\App::get(App\Services\Scheduler::class)->cronStale() : false;
 $cronMins = $cronStale ? App\Core\App::get(App\Services\Scheduler::class)->minutesSinceLastRun() : null;
@@ -43,6 +44,7 @@ $nav = [
     ['url' => '/payroll', 'icon' => 'wallet', 'label' => 'Payroll', 'can' => 'payroll.view'],
     ['url' => '/advances', 'icon' => 'coins', 'label' => 'Salary Advances', 'can' => 'advances.view'],
     ['url' => '/allowances', 'icon' => 'receipt', 'label' => 'Allowances', 'can' => 'allowances.manage', 'count' => $pendingClaims],
+    ['url' => '/reimbursements', 'icon' => 'coins', 'label' => 'Reimbursements', 'can' => 'reimbursements.manage', 'count' => $pendingReimb],
     ['url' => '/payslips', 'icon' => 'file', 'label' => 'Payslips', 'can' => 'payslips.view'],
     ['section' => 'Insights'],
     ['url' => '/reports', 'icon' => 'chart', 'label' => 'Reports', 'can' => 'reports.view'],
@@ -64,6 +66,8 @@ if ($portal) {
         ['url' => '/portal/advances', 'icon' => 'coins', 'label' => 'My Advances', 'can' => 'portal.access'],
     ], App\Core\App::get(App\Services\AllowanceService::class)->hasAllowances((int) $user['employee_id']) ? [
         ['url' => '/portal/allowances', 'icon' => 'receipt', 'label' => 'My Allowances', 'can' => 'portal.access'],
+    ] : [], App\Core\App::get(App\Services\ReimbursementService::class)->hasAccess((int) $user['employee_id']) ? [
+        ['url' => '/portal/reimbursements', 'icon' => 'coins', 'label' => 'My Reimbursements', 'can' => 'portal.access'],
     ] : [], [
         ['url' => '/portal/profile', 'icon' => 'user', 'label' => 'My Profile', 'can' => 'portal.access'],
     ], $staff ? $nav : []);

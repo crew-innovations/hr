@@ -63,6 +63,9 @@ $requirePush = App\Services\PortalAppGate::pushRequired();
             <a href="<?= e(url('/profile')) ?>"><?= icon('key', 'icon icon-sm') ?> Change password</a>
             <button type="button" data-push-enable data-push-test><?= icon('bell', 'icon icon-sm') ?> Test notifications</button>
             <a href="<?= e(url('/portal/notices')) ?>"><?= icon('bell', 'icon icon-sm') ?> Company notices</a>
+            <?php if (App\Core\App::get(App\Services\ReimbursementService::class)->hasAccess((int) (App\Core\App::auth()->employeeId() ?? 0))): ?>
+                <a href="<?= e(url('/portal/reimbursements')) ?>"><?= icon('coins', 'icon icon-sm') ?> Reimbursements</a>
+            <?php endif; ?>
             <a href="<?= e(url('/guide')) ?>"><?= icon('info', 'icon icon-sm') ?> How to use Crew</a>
             <?php if (App\Core\App::settings()->bool('invoicing_enabled')): ?>
                 <?php if (can('finance.view')): ?><a href="<?= e(url('/finance')) ?>"><?= icon('wallet', 'icon icon-sm') ?> Finance</a>

@@ -17,6 +17,7 @@ class EmployeeService
         'payment_method', 'bank_name', 'account_title', 'account_number', 'iban',
         'biometric_id', 'biometric_device_id', 'slack_user_id', 'attendance_provider', 'allowed_distractions', 'active_apps', 'monthly_paid_leave', 'shift_id', 'notes', 'photo_path',
         'srm_access', 'srm_role', 'srm_email',
+        'reimbursement_access',
     ];
 
     public const RULES = [
@@ -56,6 +57,7 @@ class EmployeeService
         'srm_access' => 'nullable|boolean',
         'srm_role' => 'nullable|in:TEAM_MEMBER,ADMIN',
         'srm_email' => 'nullable|email|max:190',
+        'reimbursement_access' => 'nullable|boolean',
     ];
 
     public function nextCode(): string
@@ -93,6 +95,10 @@ class EmployeeService
         // SRM email: blank -> NULL (falls back to the HR login email)
         if (array_key_exists('srm_email', $data)) {
             $data['srm_email'] = trim((string) $data['srm_email']) !== '' ? strtolower(trim((string) $data['srm_email'])) : null;
+        }
+        // Reimbursement access checkbox -> 0/1
+        if (array_key_exists('reimbursement_access', $data)) {
+            $data['reimbursement_access'] = in_array((string) $data['reimbursement_access'], ['1', 'on', 'true', 'yes'], true) ? 1 : 0;
         }
         return $data;
     }

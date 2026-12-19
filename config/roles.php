@@ -20,7 +20,7 @@ return [
             'attendance.view', 'attendance.edit', 'attendance.import', 'holidays.manage',
             'leaves.view', 'leaves.manage', 'leave_requests.manage',
             'payroll.view', 'payroll.calculate', 'payroll.review', 'payroll.approve', 'payroll.finalize', 'payroll.mark_paid',
-            'advances.view', 'advances.manage', 'allowances.manage',
+            'advances.view', 'advances.manage', 'allowances.manage', 'reimbursements.manage',
             'payslips.view', 'payslips.generate', 'payslips.email',
             'reports.view', 'reports.export',
             'email_logs.view', 'announcements.manage',

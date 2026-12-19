@@ -161,6 +161,11 @@ $router->group('', ['csrf'], function ($r): void {
         $r->post('/holidays/{id}/delete', [C\HolidayController::class, 'destroy'], ['can:holidays.manage']);
 
         // Leaves
+        $r->get('/reimbursements', [C\ReimbursementController::class, 'index'], ['can:reimbursements.manage']);
+        $r->post('/reimbursements/{id}/approve', [C\ReimbursementController::class, 'approve'], ['can:reimbursements.manage']);
+        $r->post('/reimbursements/{id}/reject', [C\ReimbursementController::class, 'reject'], ['can:reimbursements.manage']);
+        $r->post('/reimbursements/{id}/paid', [C\ReimbursementController::class, 'markPaid'], ['can:reimbursements.manage']);
+
         $r->get('/leaves', [C\LeaveController::class, 'index'], ['can:leaves.view']);
         $r->get('/leaves/employee/{id}', [C\LeaveController::class, 'employee'], ['can:leaves.view']);
         $r->post('/leaves/adjust', [C\LeaveController::class, 'adjust'], ['can:leaves.manage']);
@@ -287,6 +292,9 @@ $router->group('', ['csrf'], function ($r): void {
             $r->post('/allowances', [C\PortalController::class, 'submitClaim'], ['throttle:20,10']);
             $r->post('/allowances/{id}/cancel', [C\PortalController::class, 'cancelClaim']);
             $r->get('/allowances/{id}/receipts/{receipt}', [C\PortalController::class, 'receipt']);
+            $r->get('/reimbursements', [C\PortalController::class, 'reimbursements']);
+            $r->post('/reimbursements', [C\PortalController::class, 'submitReimbursement'], ['throttle:20,10']);
+            $r->post('/reimbursements/{id}/cancel', [C\PortalController::class, 'cancelReimbursement']);
             $r->get('/profile', [C\PortalController::class, 'profile']);
             $r->post('/profile', [C\PortalController::class, 'submitProfile'], ['throttle:20,10']);
             $r->post('/profile/photo', [C\PortalController::class, 'uploadPhoto'], ['throttle:20,10']);
