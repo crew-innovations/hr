@@ -399,7 +399,7 @@ final class PortalController extends Controller
 
     public function submitReimbursement(Request $request): Response
     {
-        App::get(\App\Services\ReimbursementService::class)->submit($this->employeeId(), $request->all(), $this->userId());
+        App::get(\App\Services\ReimbursementService::class)->submit($this->employeeId(), $request->all(), $this->userId(), $request->file('receipt'));
         return $this->redirect('/portal/reimbursements', 'Sent to HR. You will be notified when it is approved.');
     }
 
@@ -407,6 +407,20 @@ final class PortalController extends Controller
     {
         App::get(\App\Services\ReimbursementService::class)->cancel($this->intParam($id), $this->employeeId());
         return $this->redirect('/portal/reimbursements', 'Reimbursement cancelled.');
+    }
+
+    public function reimbursementReceipt(Request $request, string $id): Response
+    {
+        $service = App::get(\App\Services\ReimbursementService::class);
+        $claim = $service->claim($this->intParam($id));
+        if ($claim === null || (int) $claim['employee_id'] !== $this->employeeId()) {
+            throw new HttpException(404);
+        }
+        $path = $service->receiptPath($claim);
+        if ($path === null) {
+            throw new HttpException(404);
+        }
+        return Response::storedFile($path, (int) $claim['receipt_gzip'] === 1, (string) ($claim['receipt_name'] ?? 'receipt'), (string) $claim['receipt_mime']);
     }
 
     public function receipt(Request $request, string $id, string $receipt): Response

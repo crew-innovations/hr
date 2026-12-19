@@ -36,6 +36,10 @@ final class ReimbursementService
 
     public const MAX_CLAIM_AGE_DAYS = 120;
 
+    /** Accepted receipt types (photo or PDF of the bill). */
+    public const RECEIPT_MIMES = ['application/pdf' => 'pdf', 'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    public const MAX_RECEIPT_BYTES = 10 * 1024 * 1024;
+
     public function categoryLabel(?string $code): string
     {
         return self::CATEGORIES[(string) $code] ?? ucfirst((string) $code);
@@ -55,8 +59,11 @@ final class ReimbursementService
     }
 
     // ---------------------------------------------------------------- employee side
-    /** @return array<string,mixed> the created claim */
-    public function submit(int $employeeId, array $input, ?int $userId): array
+    /**
+     * @param array<string,mixed>|null $file one optional receipt ($_FILES-style entry), photo or PDF
+     * @return array<string,mixed> the created claim
+     */
+    public function submit(int $employeeId, array $input, ?int $userId, ?array $file = null): array
     {
         if (!$this->hasAccess($employeeId)) {
             throw new BusinessRuleException('You are not allowed to add reimbursements. Please contact HR.');
@@ -77,6 +84,10 @@ final class ReimbursementService
         $category = array_key_exists((string) ($data['category'] ?? ''), self::CATEGORIES) ? (string) $data['category'] : 'other';
         $amount = (float) \App\Support\Money::fromMinor(\App\Support\Money::toMinor($data['amount']));
 
+        // Optional receipt: validate before inserting so a bad file fails cleanly.
+        $hasFile = $file !== null && ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+        $mime = $hasFile ? $this->checkReceipt($file) : null;
+
         $id = App::db()->insert('reimbursements', [
             'employee_id' => $employeeId,
             'spent_on' => $spent,
@@ -86,6 +97,21 @@ final class ReimbursementService
             'status' => 'pending',
             'submitted_by' => $userId,
         ]);
+
+        if ($hasFile) {
+            try {
+                [$relative, $storedMime, , $gzip] = $this->storeReceipt($employeeId, $file, (string) $mime);
+                App::db()->update('reimbursements', [
+                    'receipt_path' => $relative,
+                    'receipt_mime' => $storedMime,
+                    'receipt_name' => mb_substr((string) ($file['name'] ?? 'receipt'), 0, 255),
+                    'receipt_gzip' => $gzip,
+                ], ['id' => $id]);
+            } catch (\Throwable $e) {
+                App::db()->delete('reimbursements', ['id' => $id]);
+                throw $e;
+            }
+        }
         App::audit()->log('reimbursement.submitted', 'reimbursement', $id, 'Reimbursement submitted: ' . money($amount), null, null, $userId);
 
         $name = (string) App::db()->fetchValue('SELECT full_name FROM employees WHERE id = :id', ['id' => $employeeId]);
@@ -252,6 +278,60 @@ final class ReimbursementService
              GROUP BY e.id, e.full_name, e.employee_code
              ORDER BY owed DESC"
         );
+    }
+
+    // ---------------------------------------------------------------- receipts (optional)
+    /** @param array<string,mixed> $file @return string the detected mime */
+    private function checkReceipt(array $file): string
+    {
+        if (($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            throw ValidationException::withMessage('receipt', ($file['error'] ?? null) === UPLOAD_ERR_INI_SIZE ? 'The receipt file is too large (max 10 MB).' : 'The receipt upload failed. Please try again.');
+        }
+        if ((int) $file['size'] > self::MAX_RECEIPT_BYTES) {
+            throw ValidationException::withMessage('receipt', 'The receipt may be at most 10 MB.');
+        }
+        if (PHP_SAPI !== 'cli' && !is_uploaded_file((string) $file['tmp_name'])) {
+            throw ValidationException::withMessage('receipt', 'Invalid upload.');
+        }
+        $mime = (string) (new \finfo(FILEINFO_MIME_TYPE))->file((string) $file['tmp_name']);
+        $ext = strtolower(pathinfo((string) $file['name'], PATHINFO_EXTENSION));
+        if (!isset(self::RECEIPT_MIMES[$mime]) || !in_array($ext, ['pdf', 'jpg', 'jpeg', 'png', 'webp'], true)) {
+            throw ValidationException::withMessage('receipt', 'The receipt must be a photo (JPG, PNG, WEBP) or a PDF.');
+        }
+        return $mime;
+    }
+
+    /** @param array<string,mixed> $file @return array{0:string,1:string,2:int,3:int} [relative path, mime, size, gzip] */
+    private function storeReceipt(int $employeeId, array $file, string $mime): array
+    {
+        $compressor = App::get(FileCompressor::class);
+        if ($mime !== 'application/pdf') {
+            $mime = $compressor->image((string) $file['tmp_name'], $mime, FileCompressor::DOCUMENT_MAX_PX, FileCompressor::DOCUMENT_QUALITY);
+        }
+        $dir = storage_path('uploads/receipts/' . $employeeId);
+        if (!is_dir($dir) && !mkdir($dir, 0750, true) && !is_dir($dir)) {
+            throw new \RuntimeException('Receipt directory is not writable.');
+        }
+        $name = bin2hex(random_bytes(16)) . '.' . self::RECEIPT_MIMES[$mime];
+        $moved = PHP_SAPI === 'cli' ? rename((string) $file['tmp_name'], "$dir/$name") : move_uploaded_file((string) $file['tmp_name'], "$dir/$name");
+        if (!$moved) {
+            throw new \RuntimeException('Unable to store the receipt.');
+        }
+        @chmod("$dir/$name", 0640);
+        $gzip = $mime === 'application/pdf' && $compressor->gzipInPlace("$dir/$name") ? FileCompressor::GZIP_YES : FileCompressor::GZIP_CHECKED;
+        clearstatcache(true, "$dir/$name");
+        return [$employeeId . '/' . $name, $mime, (int) filesize("$dir/$name"), $gzip];
+    }
+
+    /** Absolute path to a stored receipt, or null if the row has none / the path looks wrong. */
+    public function receiptPath(array $claim): ?string
+    {
+        $rel = (string) ($claim['receipt_path'] ?? '');
+        if (!preg_match('#^\d+/[a-f0-9]{32}\.(pdf|jpg|png|webp)$#', $rel)) {
+            return null;
+        }
+        $path = storage_path('uploads/receipts/' . $rel);
+        return is_file($path) ? $path : null;
     }
 
     // ---------------------------------------------------------------- helpers

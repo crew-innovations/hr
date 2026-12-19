@@ -19,7 +19,7 @@ $badge = [
 
 <div class="card mt-3">
     <div class="card-head"><h2><?= icon('coins', 'icon') ?> Add what you spent</h2></div>
-    <form method="post" action="<?= e(url('/portal/reimbursements')) ?>" class="card-body">
+    <form method="post" action="<?= e(url('/portal/reimbursements')) ?>" enctype="multipart/form-data" class="card-body">
         <?= csrf_field() ?>
         <div class="form-grid">
             <div class="field"><label for="spent_on">Date</label>
@@ -35,6 +35,9 @@ $badge = [
             </select><?= error_for('category') ?></div>
         <div class="field"><label for="note">Note (optional)</label>
             <textarea id="note" name="note" rows="2" maxlength="500" class="<?= has_error('note') ?>" placeholder="e.g. Tea for the team meeting / Lunch for 4 people"><?= e(old('note')) ?></textarea><?= error_for('note') ?></div>
+        <div class="field"><label for="receipt">Receipt photo (optional)</label>
+            <input type="file" id="receipt" name="receipt" data-resize="2000" accept="image/jpeg,image/png,image/webp,application/pdf" class="<?= has_error('receipt') ?>">
+            <div class="help">A photo of the bill if you have one — not required. Max 10 MB (photos are resized automatically).</div><?= error_for('receipt') ?></div>
         <button class="btn btn-primary btn-block" type="submit"><?= icon('send', 'icon icon-sm') ?> Send to HR for approval</button>
     </form>
 </div>
@@ -49,6 +52,7 @@ $badge = [
                 <span class="li-sub">
                     <?= e(format_date($c['spent_on'], 'd M Y')) ?>
                     <?php if (!empty($c['note'])): ?> · <?= e($c['note']) ?><?php endif; ?>
+                    <?php if (!empty($c['receipt_path'])): ?> · <a href="<?= e(url('/portal/reimbursements/' . $c['id'] . '/receipt')) ?>" target="_blank" rel="noopener">receipt</a><?php endif; ?>
                     <?php if ($c['status'] === 'rejected' && !empty($c['review_note'])): ?><br><span class="muted">HR note: <?= e($c['review_note']) ?></span><?php endif; ?>
                 </span>
             </span>

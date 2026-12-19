@@ -52,4 +52,17 @@ final class ReimbursementController extends Controller
         $this->service()->markPaid($this->intParam($id), $this->userId());
         return $this->back($request, 'Marked as paid — the amount owed is now cleared.', '/reimbursements');
     }
+
+    public function receipt(Request $request, string $id): Response
+    {
+        $claim = $this->service()->claim($this->intParam($id));
+        if ($claim === null) {
+            throw new \App\Core\HttpException(404);
+        }
+        $path = $this->service()->receiptPath($claim);
+        if ($path === null) {
+            throw new \App\Core\HttpException(404);
+        }
+        return Response::storedFile($path, (int) $claim['receipt_gzip'] === 1, (string) ($claim['receipt_name'] ?? 'receipt'), (string) $claim['receipt_mime']);
+    }
 }

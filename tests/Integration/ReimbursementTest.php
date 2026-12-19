@@ -160,6 +160,52 @@ final class ReimbursementTest extends DatabaseTestCase
         $this->assertSame('other', $claim['category']);
     }
 
+    public function testOptionalReceiptIsStoredAndServable(): void
+    {
+        if (!function_exists('imagecreatetruecolor')) {
+            $this->markTestSkipped('GD not available.');
+        }
+        $this->createAdmin();
+        $emp = $this->allowedEmployee();
+        $tmp = tempnam(sys_get_temp_dir(), 'rcpt') . '.png';
+        $img = imagecreatetruecolor(12, 12);
+        imagepng($img, $tmp);
+        imagedestroy($img);
+        $file = ['name' => 'bill.png', 'type' => 'image/png', 'tmp_name' => $tmp, 'error' => UPLOAD_ERR_OK, 'size' => filesize($tmp)];
+
+        $claim = $this->svc()->submit($emp, ['spent_on' => date('Y-m-d'), 'amount' => '450', 'category' => 'food'], null, $file);
+        $this->assertNotEmpty($claim['receipt_path']);
+        $this->assertSame('bill.png', $claim['receipt_name']);
+        $this->assertMatchesRegularExpression('#^\d+/[a-f0-9]{32}\.(png|jpg|webp)$#', (string) $claim['receipt_path']);
+        $this->assertNotNull($this->svc()->receiptPath($claim));
+    }
+
+    public function testReceiptIsOptional(): void
+    {
+        $this->createAdmin();
+        $emp = $this->allowedEmployee();
+        $claim = $this->svc()->submit($emp, ['spent_on' => date('Y-m-d'), 'amount' => '80', 'category' => 'tea'], null, null);
+        $this->assertNull($claim['receipt_path']);
+        $this->assertNull($this->svc()->receiptPath($claim));
+    }
+
+    public function testNonImageNonPdfReceiptRejected(): void
+    {
+        $this->createAdmin();
+        $emp = $this->allowedEmployee();
+        $tmp = tempnam(sys_get_temp_dir(), 'rcpt') . '.txt';
+        file_put_contents($tmp, 'not a receipt');
+        $file = ['name' => 'notes.txt', 'type' => 'text/plain', 'tmp_name' => $tmp, 'error' => UPLOAD_ERR_OK, 'size' => filesize($tmp)];
+        try {
+            $this->svc()->submit($emp, ['spent_on' => date('Y-m-d'), 'amount' => '80', 'category' => 'tea'], null, $file);
+            $this->fail('Expected a ValidationException for a non-image/PDF receipt.');
+        } catch (ValidationException) {
+        }
+        // the bad upload must not have created a row
+        $this->assertSame(0, $this->svc()->pendingCount());
+        @unlink($tmp);
+    }
+
     public function testQueueAndCountsByStatus(): void
     {
         $admin = $this->createAdmin();

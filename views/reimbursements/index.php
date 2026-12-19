@@ -49,6 +49,7 @@ $cat = fn ($c) => $categories[(string) $c] ?? ucfirst((string) $c);
                 <td><div class="nowrap"><?= e(format_date($c['spent_on'], 'D, d M Y')) ?></div><div class="small muted">sent <?= e(format_datetime($c['created_at'])) ?></div></td>
                 <td style="max-width:280px"><span class="badge badge-blue"><?= e($cat($c['category'])) ?></span>
                     <?php if (!empty($c['note'])): ?><div class="small"><?= e($c['note']) ?></div><?php endif; ?>
+                    <?php if (!empty($c['receipt_path'])): ?><div class="small"><a class="btn btn-xs" target="_blank" rel="noopener" href="<?= e(url('/reimbursements/' . $c['id'] . '/receipt')) ?>"><?= icon(($c['receipt_mime'] ?? '') === 'application/pdf' ? 'file' : 'eye', 'icon icon-sm') ?> Receipt</a></div><?php endif; ?>
                     <?php if (!empty($c['review_note'])): ?><div class="small muted">HR: <?= e($c['review_note']) ?></div><?php endif; ?></td>
                 <td class="num strong"><?= e(money($c['amount'])) ?></td>
                 <td><span class="badge <?= e($cls) ?>"><?= e($text) ?></span>
