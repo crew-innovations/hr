@@ -61,9 +61,10 @@ $fixed = array_values(array_filter($allowances, fn ($a) => (int) $a['requires_re
                 <span class="li-sub"><?= e(format_date($c['expense_date'], 'D, d M')) ?> · <?= e(mb_strimwidth($c['description'], 0, 70, '…')) ?>
                     <?php foreach ($receipts[$c['id']] ?? [] as $i => $r): ?> · <a href="<?= e(url('/portal/allowances/' . $c['id'] . '/receipts/' . $r['id'])) ?>" target="_blank" rel="noopener">receipt <?= $i + 1 ?></a><?php endforeach; ?>
                     <?php if ($c['status'] === 'approved'): ?><br><b><?= e(money($c['approved_amount'])) ?></b> added to your <?= e(period_label($c['pay_period'])) ?> salary<?php endif; ?>
+                    <?php if ($c['status'] === 'conditional' && !empty($c['condition_note'])): ?><br><span style="color:var(--warning,#b45309)"><b>Action needed:</b> <?= e($c['condition_note']) ?> It will be paid once HR approves it.</span><?php endif; ?>
                     <?php if ($c['review_note']): ?><br>HR: <?= e($c['review_note']) ?><?php endif; ?></span>
             </span>
-            <?= status_badge($c['status'] === 'approved' ? 'completed' : ($c['status'] === 'rejected' ? 'failed' : $c['status']), $c['status'] === 'approved' ? 'Paid' : ucfirst($c['status'])) ?>
+            <?php if ($c['status'] === 'conditional'): ?><span class="badge badge-amber">Bring bills</span><?php else: ?><?= status_badge($c['status'] === 'approved' ? 'completed' : ($c['status'] === 'rejected' ? 'failed' : $c['status']), $c['status'] === 'approved' ? 'Paid' : ucfirst($c['status'])) ?><?php endif; ?>
             <?php if ($c['status'] === 'pending'): ?><form method="post" action="<?= e(url('/portal/allowances/' . $c['id'] . '/cancel')) ?>" data-confirm="Cancel this claim?"><?= csrf_field() ?><button class="btn btn-xs" type="submit">Cancel</button></form><?php endif; ?>
         </div>
     <?php endforeach; ?>

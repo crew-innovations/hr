@@ -204,6 +204,7 @@ $router->group('', ['csrf'], function ($r): void {
         // Allowances (health, travel, …)
         $r->get('/allowances', [C\AllowanceController::class, 'index'], ['can:allowances.manage']);
         $r->post('/allowances/claims/{id}/approve', [C\AllowanceController::class, 'approve'], ['can:allowances.manage']);
+        $r->post('/allowances/claims/{id}/condition', [C\AllowanceController::class, 'condition'], ['can:allowances.manage']);
         $r->post('/allowances/claims/{id}/reject', [C\AllowanceController::class, 'reject'], ['can:allowances.manage']);
         $r->get('/allowances/claims/{id}/receipts/{receipt}', [C\AllowanceController::class, 'receipt'], ['can:allowances.manage']);
         $r->post('/allowances/types', [C\AllowanceController::class, 'storeType'], ['can:allowances.manage']);

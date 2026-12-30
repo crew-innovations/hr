@@ -489,6 +489,65 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->assertSame('2000.00', $this->db->fetchValue('SELECT approved_amount FROM allowance_claims WHERE id = :id', ['id' => $second]));
     }
 
+    public function testConditionalApprovalHoldsOutOfSalaryUntilFullApproval(): void
+    {
+        $id = $this->createEmployee('Conditional Person');
+        $period = Period::current()->key();
+        $this->give($id, 'HEALTH', '5000', true);
+        $this->allPresent([$id], $period);
+        $claim = $this->claim($id, '3000');
+
+        // Approve on condition: accepted in principle, but NOT paid.
+        $this->allowances()->approveWithCondition($claim, '', 1);
+        $row = $this->db->fetch('SELECT * FROM allowance_claims WHERE id = :id', ['id' => $claim]);
+        $this->assertSame('conditional', $row['status']);
+        $this->assertNull($row['approved_amount']);
+        $this->assertNull($row['pay_period']);
+        $this->assertSame(AllowanceService::DEFAULT_CONDITION, $row['condition_note']);
+
+        $held = $this->payrollLines($id, $period);
+        $this->assertSame([], $held['lines'], 'a conditional claim must not be in the salary');
+
+        // Bills received -> approve fully -> now it pays and the condition is cleared.
+        $this->allowances()->approve($claim, [], 1);
+        $done = $this->db->fetch('SELECT * FROM allowance_claims WHERE id = :id', ['id' => $claim]);
+        $this->assertSame('approved', $done['status']);
+        $this->assertSame('3000.00', $done['approved_amount']);
+        $this->assertNull($done['condition_note']);
+
+        $paid = $this->payrollLines($id, $period);
+        $this->assertCount(1, $paid['lines']);
+        $this->assertSame('3000.00', $paid['lines'][0]['amount']);
+    }
+
+    public function testConditionalClaimCanBeRejectedAndNeverPays(): void
+    {
+        $id = $this->createEmployee('No Bills Person');
+        $period = Period::current()->key();
+        $this->give($id, 'HEALTH', '5000', true);
+        $this->allPresent([$id], $period);
+        $claim = $this->claim($id, '3000');
+
+        $this->allowances()->approveWithCondition($claim, 'Bring the original pharmacy bill', 1);
+        $this->assertSame('Bring the original pharmacy bill', $this->db->fetchValue('SELECT condition_note FROM allowance_claims WHERE id = :id', ['id' => $claim]));
+
+        $this->allowances()->reject($claim, 'Original bills never submitted', 1);
+        $row = $this->db->fetch('SELECT * FROM allowance_claims WHERE id = :id', ['id' => $claim]);
+        $this->assertSame('rejected', $row['status']);
+        $this->assertNull($row['condition_note']);
+        $this->assertSame([], $this->payrollLines($id, $period)['lines']);
+    }
+
+    public function testOnlyPendingClaimsCanBeConditioned(): void
+    {
+        $id = $this->createEmployee('Already Approved');
+        $this->give($id, 'HEALTH', '5000', true);
+        $claim = $this->claim($id, '1000');
+        $this->allowances()->approve($claim, [], 1);
+        $this->expectException(BusinessRuleException::class);
+        $this->allowances()->approveWithCondition($claim, '', 1);
+    }
+
     public function testRejectNeedsReasonAndCancelOnlyWhilePending(): void
     {
         $id = $this->createEmployee('Claimer');

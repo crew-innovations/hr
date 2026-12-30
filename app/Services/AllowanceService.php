@@ -404,11 +404,37 @@ class AllowanceService
         return max(0, $limit - $this->approvedTotal((int) $claim['employee_id'], (int) $claim['allowance_type_id'], $period, (int) $claim['id']));
     }
 
+    /** Default condition when HR approves a claim on condition (editable in the dialog). */
+    public const DEFAULT_CONDITION = 'Submit the original hard bills to HR for final approval.';
+
+    /**
+     * Approve a claim "on condition": accept it in principle but hold it OUT of salary until the
+     * condition (usually handing in the original hard bills) is met and HR approves it fully.
+     */
+    public function approveWithCondition(int $claimId, string $conditionNote, ?int $reviewerId): void
+    {
+        $claim = $this->claim($claimId);
+        if ($claim['status'] !== 'pending') {
+            throw new BusinessRuleException('Only a pending claim can be put on condition (this one is already ' . $claim['status'] . ').');
+        }
+        $note = trim($conditionNote);
+        $note = $note !== '' ? mb_substr($note, 0, 500) : self::DEFAULT_CONDITION;
+        App::db()->update('allowance_claims', [
+            'status' => 'conditional', 'condition_note' => $note,
+            'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'),
+        ], ['id' => $claimId]);
+        App::audit()->log('allowance_claim.conditioned', 'allowance_claim', $claimId,
+            $claim['type_name'] . ' claim of ' . $claim['full_name'] . ' approved on condition: ' . $note, null, ['condition' => $note], $reviewerId);
+        App::get(NotifyService::class)->toEmployee((int) $claim['employee_id'],
+            $claim['type_name'] . ' claim: action needed (' . money($claim['amount']) . ')',
+            'HR approved your claim on condition. To get it paid with your salary: ' . $note, '/portal/allowances');
+    }
+
     public function approve(int $claimId, array $input, ?int $reviewerId): void
     {
         App::db()->transaction(function (Database $db) use ($claimId, $input, $reviewerId): void {
             $claim = $this->claim($claimId);
-            if ($claim['status'] !== 'pending') {
+            if (!in_array($claim['status'], ['pending', 'conditional'], true)) {
                 throw new BusinessRuleException('This claim has already been ' . $claim['status'] . '.');
             }
             $data = Validator::validate($input + ['approved_amount' => $claim['amount']], [
@@ -427,7 +453,7 @@ class AllowanceService
                 ));
             }
             $db->update('allowance_claims', [
-                'status' => 'approved', 'approved_amount' => Money::fromMinor($amount), 'pay_period' => $period,
+                'status' => 'approved', 'approved_amount' => Money::fromMinor($amount), 'pay_period' => $period, 'condition_note' => null,
                 'review_note' => $data['note'], 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'),
             ], ['id' => $claimId]);
             App::get(PayrollLockService::class)->markDirty($period);
@@ -447,7 +473,7 @@ class AllowanceService
         }
         $claim = $this->claim($claimId);
         $reversing = $claim['status'] === 'approved';
-        if (!$reversing && $claim['status'] !== 'pending') {
+        if (!$reversing && !in_array($claim['status'], ['pending', 'conditional'], true)) {
             throw new BusinessRuleException('This claim has already been ' . $claim['status'] . '.');
         }
         if ($reversing) {
@@ -455,7 +481,7 @@ class AllowanceService
             App::get(PayrollLockService::class)->markDirty((string) $claim['pay_period']);
         }
         App::db()->update('allowance_claims', [
-            'approved_amount' => null, 'pay_period' => null,
+            'approved_amount' => null, 'pay_period' => null, 'condition_note' => null,
             'status' => 'rejected', 'review_note' => mb_substr($note, 0, 500), 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'),
         ], ['id' => $claimId]);
         App::audit()->log($reversing ? 'allowance_claim.reversed' : 'allowance_claim.rejected', 'allowance_claim', $claimId, $claim['type_name'] . ' claim of ' . $claim['full_name'] . ($reversing ? ' reversed (removed from ' . period_label((string) $claim['pay_period']) . ' salary)' : ' rejected'), null, ['note' => $note], $reviewerId);
@@ -539,5 +565,11 @@ class AllowanceService
     public function pendingCount(): int
     {
         return (int) App::db()->fetchValue("SELECT COUNT(*) FROM allowance_claims WHERE status = 'pending'");
+    }
+
+    /** Claims approved on condition and awaiting their original hard bills + final approval. */
+    public function conditionalCount(): int
+    {
+        return (int) App::db()->fetchValue("SELECT COUNT(*) FROM allowance_claims WHERE status = 'conditional'");
     }
 }

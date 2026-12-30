@@ -12,7 +12,7 @@
 <div class="card">
     <div class="card-head"><h2><?= icon('receipt', 'icon') ?> Claims</h2></div>
     <nav class="tabs">
-        <?php foreach (['pending' => 'Pending', 'approved' => $auto ? 'Paid' : 'Approved', 'rejected' => 'Rejected / reversed', 'cancelled' => 'Cancelled', 'all' => 'All'] as $k => $l): ?>
+        <?php foreach (['pending' => 'Pending', 'conditional' => 'Awaiting bills', 'approved' => $auto ? 'Paid' : 'Approved', 'rejected' => 'Rejected / reversed', 'cancelled' => 'Cancelled', 'all' => 'All'] as $k => $l): ?>
             <a href="<?= e(url('/allowances', ['status' => $k])) ?>" class="<?= $status === $k ? 'active' : '' ?>"><?= e($l) ?><?= $k !== 'all' && !empty($counts[$k]) ? ' (' . (int) $counts[$k] . ')' : '' ?></a>
         <?php endforeach; ?>
     </nav>
@@ -29,17 +29,23 @@
                     <?php if (isset($remaining[$c['id']]) && $remaining[$c['id']] !== null): ?><div class="small muted"><?= e(\App\Support\Money::format($remaining[$c['id']])) ?> left in <?= e(period_label($defaults[$c['id']])) ?></div><?php endif; ?></td>
                 <td style="max-width:280px"><div class="nowrap"><?= e(format_date($c['expense_date'], 'D, d M Y')) ?></div><div class="small"><?= e($c['description']) ?></div>
                     <div class="small muted">sent <?= e(format_datetime($c['created_at'])) ?></div>
+                    <?php if ($c['status'] === 'conditional' && !empty($c['condition_note'])): ?><div class="small" style="color:var(--warning,#b45309)"><?= icon('alert', 'icon icon-sm') ?> Condition: <?= e($c['condition_note']) ?></div><?php endif; ?>
                     <?php if ($c['review_note']): ?><div class="small muted">HR: <?= e($c['review_note']) ?></div><?php endif; ?></td>
                 <td class="num strong"><?= e(money($c['amount'])) ?>
                     <?php if ($c['status'] === 'approved'): ?><div class="small muted"><?= $c['reviewer'] ? 'Approved' : 'Added' ?> <?= e(money($c['approved_amount'])) ?><br>to <?= e(period_label($c['pay_period'])) ?> salary</div><?php endif; ?></td>
                 <td><?php foreach ($receipts[$c['id']] ?? [] as $i => $r): ?>
                     <a class="btn btn-xs" target="_blank" rel="noopener" href="<?= e(url('/allowances/claims/' . $c['id'] . '/receipts/' . $r['id'])) ?>" title="<?= e($r['original_name']) ?>"><?= icon($r['mime_type'] === 'application/pdf' ? 'file' : 'eye', 'icon icon-sm') ?> Receipt <?= $i + 1 ?></a>
                 <?php endforeach; ?><?php if (empty($receipts[$c['id']])): ?><span class="small muted">—</span><?php endif; ?></td>
-                <td><?= status_badge($c['status'] === 'approved' ? 'completed' : ($c['status'] === 'rejected' ? 'failed' : $c['status']), ucfirst($c['status'])) ?><?php if ($c['reviewer']): ?><div class="small muted"><?= e($c['reviewer']) ?></div><?php endif; ?></td>
+                <td><?php if ($c['status'] === 'conditional'): ?><span class="badge badge-amber">Awaiting bills</span><?php else: ?><?= status_badge($c['status'] === 'approved' ? 'completed' : ($c['status'] === 'rejected' ? 'failed' : $c['status']), ucfirst($c['status'])) ?><?php endif; ?><?php if ($c['reviewer']): ?><div class="small muted"><?= e($c['reviewer']) ?></div><?php endif; ?></td>
                 <td class="actions">
                     <?php if ($c['status'] === 'pending' && $manage): ?>
                         <button class="btn btn-xs btn-success" type="button" data-open-dialog="approve-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/approve')) ?>"
                             data-fill-employee-name="<?= e($c['full_name']) ?>" data-fill-approved-amount="<?= e($c['amount']) ?>" data-fill-pay-period="<?= e($defaults[$c['id']]) ?>"><?= icon('check', 'icon icon-sm') ?> Approve</button>
+                        <button class="btn btn-xs" type="button" data-open-dialog="condition-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/condition')) ?>" data-fill-employee-name="<?= e($c['full_name']) ?>" title="Approve only after the employee hands in the original hard bills"><?= icon('clock', 'icon icon-sm') ?> On condition</button>
+                        <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($c['full_name']) ?>">Reject</button>
+                    <?php elseif ($c['status'] === 'conditional' && $manage): ?>
+                        <button class="btn btn-xs btn-success" type="button" data-open-dialog="approve-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/approve')) ?>"
+                            data-fill-employee-name="<?= e($c['full_name']) ?>" data-fill-approved-amount="<?= e($c['amount']) ?>" data-fill-pay-period="<?= e($defaults[$c['id']] ?? '') ?>" title="Bills received — approve fully and add to salary"><?= icon('check', 'icon icon-sm') ?> Approve fully</button>
                         <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($c['full_name']) ?>">Reject</button>
                     <?php elseif (!empty($reversible[$c['id']]) && $manage): ?>
                         <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($c['full_name']) ?>" title="Remove this claim from the salary">Reverse</button>
@@ -98,6 +104,18 @@
             <div class="field"><label for="ap_note">Note to employee (optional)</label><input id="ap_note" name="note" maxlength="500"></div>
         </div>
         <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-success" type="submit">Approve</button></div>
+    </form>
+</dialog>
+<dialog class="modal" id="condition-dialog">
+    <form method="post" action="">
+        <?= csrf_field() ?>
+        <div class="modal-head"><h2>Approve on condition — <span data-text="employee_name"></span></h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
+        <div class="modal-body">
+            <p class="small muted">The claim is accepted but <b>not paid yet</b>. The employee is asked to meet the condition below (usually hand in the original hard bills). When they do, open the claim from <b>Awaiting bills</b> and <b>Approve fully</b> to add it to the salary.</p>
+            <div class="field"><label for="cn_note">Condition (shown to the employee)</label>
+                <textarea id="cn_note" name="condition_note" maxlength="500" rows="3"><?= e(\App\Services\AllowanceService::DEFAULT_CONDITION) ?></textarea></div>
+        </div>
+        <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-primary" type="submit">Approve on condition</button></div>
     </form>
 </dialog>
 <dialog class="modal" id="reject-dialog">

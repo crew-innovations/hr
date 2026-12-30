@@ -21,7 +21,7 @@ final class AllowanceController extends Controller
     public function index(Request $request): Response
     {
         $auto = App::settings()->bool('allowance_claims_auto_approve');
-        $status = in_array($request->query('status'), ['pending', 'approved', 'rejected', 'cancelled', 'all'], true) ? $request->query('status')
+        $status = in_array($request->query('status'), ['pending', 'conditional', 'approved', 'rejected', 'cancelled', 'all'], true) ? $request->query('status')
             : ($auto && $this->service()->pendingCount() === 0 ? 'approved' : 'pending');
         $claims = $this->service()->claims(['status' => $status]);
         $remaining = [];
@@ -32,7 +32,7 @@ final class AllowanceController extends Controller
             if ($c['status'] === 'approved' && $c['pay_period'] && !$locks->isLocked((string) $c['pay_period'])) {
                 $reversible[$c['id']] = true;
             }
-            if ($c['status'] === 'pending') {
+            if (in_array($c['status'], ['pending', 'conditional'], true)) {
                 $defaults[$c['id']] = $this->service()->defaultPayPeriod($c['expense_date']);
                 $remaining[$c['id']] = $this->service()->remainingLimit($c, $defaults[$c['id']]);
             }
@@ -67,6 +67,12 @@ final class AllowanceController extends Controller
     {
         $this->service()->approve($this->intParam($id), $request->all(), $this->userId());
         return $this->back($request, 'Claim approved. It will be paid with the selected month\'s salary.', '/allowances');
+    }
+
+    public function condition(Request $request, string $id): Response
+    {
+        $this->service()->approveWithCondition($this->intParam($id), (string) $request->input('condition_note'), $this->userId());
+        return $this->back($request, 'Approved on condition. The employee is asked to submit the original bills; it will not be paid until you approve it fully.', '/allowances');
     }
 
     public function reject(Request $request, string $id): Response
