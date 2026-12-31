@@ -115,12 +115,32 @@
                     const checks = JSON.parse(opener.dataset.checks);
                     Object.keys(checks).forEach((n) => { const c = dlg.querySelector('input[type=checkbox][name="' + n + '"]'); if (c) c.checked = !!checks[n]; });
                 }
+                const rh = dlg.querySelector('#ap_reject_hint');
+                if (rh) { rh.hidden = true; rh.textContent = ''; }
                 dlg.showModal();
                 const first = dlg.querySelector('input:not([type=hidden]),select,textarea');
                 if (first) first.focus();
             }
         }
         if (e.target.closest('[data-close-dialog]')) e.target.closest('dialog')?.close();
+    });
+
+    // ---- Allowance approve: show how much is being rejected (approved < claimed) ----
+    document.addEventListener('input', (e) => {
+        if (!e.target || e.target.id !== 'ap_amount') return;
+        const dlg = document.getElementById('approve-dialog');
+        const hint = document.getElementById('ap_reject_hint');
+        if (!dlg || !hint) return;
+        const claimedMinor = parseInt(dlg.querySelector('input[name=claimed_minor]')?.value || '0', 10);
+        const approved = parseFloat(String(e.target.value || '').replace(/[^0-9.]/g, ''));
+        const approvedMinor = isNaN(approved) ? 0 : Math.round(approved * 100);
+        const rejected = claimedMinor - approvedMinor;
+        if (claimedMinor > 0 && rejected > 0) {
+            hint.hidden = false;
+            hint.textContent = 'Not approved: ' + (dlg.dataset.currency || '') + ' ' + (rejected / 100).toFixed(2) + ' — write the reason below.';
+        } else {
+            hint.hidden = true;
+        }
     });
 
     // ---- Check all -------------------------------------------------------

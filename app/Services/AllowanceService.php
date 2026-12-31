@@ -443,8 +443,18 @@ class AllowanceService
             $period = $data['pay_period'] ?: $this->defaultPayPeriod($claim['expense_date']);
             App::get(PayrollLockService::class)->assertUnlocked($period, 'Payroll for ' . period_label($period) . ' is finalized. Choose a later month to pay this claim.');
             $amount = Money::toMinor($data['approved_amount']);
-            if ($amount > Money::toMinor($claim['amount'])) {
+            $claimed = Money::toMinor($claim['amount']);
+            if ($amount > $claimed) {
                 throw ValidationException::withMessage('approved_amount', 'The approved amount cannot be more than the claimed amount.');
+            }
+            // Partial approval (e.g. one receipt in the PDF approved, another not): a reason is required.
+            $note = trim((string) $data['note']);
+            $partial = $amount < $claimed;
+            if ($partial && $note === '') {
+                throw ValidationException::withMessage('note', sprintf(
+                    'You are approving %s of %s. Write the reason the remaining %s is not approved — the employee will see it.',
+                    Money::format($amount), Money::format($claimed), Money::format($claimed - $amount)
+                ));
             }
             $remaining = $this->remainingLimit($claim, $period);
             if ($remaining !== null && $amount > $remaining) {
@@ -452,16 +462,20 @@ class AllowanceService
                     'Only %s of the %s monthly limit is left for %s.', Money::format($remaining), money($claim['limit_amount']), period_label($period)
                 ));
             }
+            $note = $note !== '' ? mb_substr($note, 0, 500) : null;
             $db->update('allowance_claims', [
                 'status' => 'approved', 'approved_amount' => Money::fromMinor($amount), 'pay_period' => $period, 'condition_note' => null,
-                'review_note' => $data['note'], 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'),
+                'review_note' => $note, 'reviewed_by' => $reviewerId, 'reviewed_at' => date('Y-m-d H:i:s'),
             ], ['id' => $claimId]);
             App::get(PayrollLockService::class)->markDirty($period);
             App::audit()->log('allowance_claim.approved', 'allowance_claim', $claimId,
-                $claim['type_name'] . ' claim of ' . $claim['full_name'] . ' approved: ' . Money::format($amount) . ' in ' . period_label($period), null, $data + ['pay_period' => $period], $reviewerId);
+                $claim['type_name'] . ' claim of ' . $claim['full_name'] . ($partial ? ' partly' : '') . ' approved: ' . Money::format($amount)
+                . ($partial ? ' of ' . Money::format($claimed) : '') . ' in ' . period_label($period), null, $data + ['pay_period' => $period], $reviewerId);
             App::get(NotifyService::class)->toEmployee((int) $claim['employee_id'],
-                $claim['type_name'] . ' approved: ' . Money::format($amount),
-                'It will be paid with your ' . period_label($period) . ' salary.' . ($data['note'] ? ' ' . $data['note'] : ''), '/portal/allowances');
+                $claim['type_name'] . ($partial ? ' partly approved: ' : ' approved: ') . Money::format($amount) . ($partial ? ' of ' . Money::format($claimed) : ''),
+                'It will be paid with your ' . period_label($period) . ' salary.'
+                . ($partial ? ' ' . Money::format($claimed - $amount) . ' was not approved.' : '')
+                . ($note !== null ? ' Reason: ' . $note : ''), '/portal/allowances');
         });
     }
 

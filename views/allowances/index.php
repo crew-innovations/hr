@@ -40,12 +40,12 @@
                 <td class="actions">
                     <?php if ($c['status'] === 'pending' && $manage): ?>
                         <button class="btn btn-xs btn-success" type="button" data-open-dialog="approve-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/approve')) ?>"
-                            data-fill-employee-name="<?= e($c['full_name']) ?>" data-fill-approved-amount="<?= e($c['amount']) ?>" data-fill-pay-period="<?= e($defaults[$c['id']]) ?>"><?= icon('check', 'icon icon-sm') ?> Approve</button>
+                            data-fill-employee-name="<?= e($c['full_name']) ?>" data-fill-approved-amount="<?= e($c['amount']) ?>" data-fill-claimed="<?= e(money($c['amount'])) ?>" data-fill-claimed-minor="<?= e(\App\Support\Money::toMinor($c['amount'])) ?>" data-fill-pay-period="<?= e($defaults[$c['id']]) ?>"><?= icon('check', 'icon icon-sm') ?> Approve</button>
                         <button class="btn btn-xs" type="button" data-open-dialog="condition-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/condition')) ?>" data-fill-employee-name="<?= e($c['full_name']) ?>" title="Approve only after the employee hands in the original hard bills"><?= icon('clock', 'icon icon-sm') ?> On condition</button>
                         <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($c['full_name']) ?>">Reject</button>
                     <?php elseif ($c['status'] === 'conditional' && $manage): ?>
                         <button class="btn btn-xs btn-success" type="button" data-open-dialog="approve-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/approve')) ?>"
-                            data-fill-employee-name="<?= e($c['full_name']) ?>" data-fill-approved-amount="<?= e($c['amount']) ?>" data-fill-pay-period="<?= e($defaults[$c['id']] ?? '') ?>" title="Bills received — approve fully and add to salary"><?= icon('check', 'icon icon-sm') ?> Approve fully</button>
+                            data-fill-employee-name="<?= e($c['full_name']) ?>" data-fill-approved-amount="<?= e($c['amount']) ?>" data-fill-claimed="<?= e(money($c['amount'])) ?>" data-fill-claimed-minor="<?= e(\App\Support\Money::toMinor($c['amount'])) ?>" data-fill-pay-period="<?= e($defaults[$c['id']] ?? '') ?>" title="Bills received — approve fully, or approve part and give a reason"><?= icon('check', 'icon icon-sm') ?> Approve fully</button>
                         <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($c['full_name']) ?>">Reject</button>
                     <?php elseif (!empty($reversible[$c['id']]) && $manage): ?>
                         <button class="btn btn-xs btn-danger" type="button" data-open-dialog="reject-dialog" data-form-action="<?= e(url('/allowances/claims/' . $c['id'] . '/reject')) ?>" data-fill-employee-name="<?= e($c['full_name']) ?>" title="Remove this claim from the salary">Reverse</button>
@@ -92,16 +92,18 @@
 <div class="alert alert-info mt-3"><?= icon('info') ?><div><b>Fixed</b> allowances are added to every salary automatically. <b>With receipts</b> allowances are paid from the receipts the employee uploads, up to the monthly amount set in their salary. A new or reversed claim flags that month's payroll for recalculation.</div></div>
 
 <?php if ($manage): ?>
-<dialog class="modal" id="approve-dialog">
+<dialog class="modal" id="approve-dialog" data-currency="<?= e(setting('currency_symbol', 'Rs.')) ?>">
     <form method="post" action="">
         <?= csrf_field() ?>
         <div class="modal-head"><h2>Approve claim — <span data-text="employee_name"></span></h2><button type="button" class="icon-btn" data-close-dialog aria-label="Close"><?= icon('x') ?></button></div>
         <div class="modal-body">
+            <p class="small muted">Claimed: <b data-text="claimed"></b>. Approve the full amount, or <b>less</b> — e.g. one receipt in the PDF is fine and another is not. Enter the amount to approve.</p>
+            <input type="hidden" name="claimed_minor">
             <div class="form-grid">
-                <div class="field"><label for="ap_amount">Approved amount</label><input id="ap_amount" name="approved_amount" inputmode="decimal" required><div class="help">You can approve less than claimed.</div></div>
+                <div class="field"><label for="ap_amount">Approved amount</label><input id="ap_amount" name="approved_amount" inputmode="decimal" required><div class="help" id="ap_reject_hint" hidden></div></div>
                 <div class="field"><label for="ap_period">Pay with salary of</label><input id="ap_period" name="pay_period" type="month" required></div>
             </div>
-            <div class="field"><label for="ap_note">Note to employee (optional)</label><input id="ap_note" name="note" maxlength="500"></div>
+            <div class="field"><label for="ap_note">Reason for any rejected amount (shown to the employee)</label><input id="ap_note" name="note" maxlength="500" placeholder="e.g. Rs 1,200 receipt is not a medical expense"><div class="help">Required when you approve less than claimed.</div></div>
         </div>
         <div class="modal-foot"><button type="button" class="btn" data-close-dialog>Cancel</button><button class="btn btn-success" type="submit">Approve</button></div>
     </form>

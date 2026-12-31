@@ -548,6 +548,66 @@ final class AllowanceAndSignInTest extends DatabaseTestCase
         $this->allowances()->approveWithCondition($claim, '', 1);
     }
 
+    public function testPartialApprovalRequiresAReason(): void
+    {
+        $id = $this->createEmployee('Partial Person');
+        $this->give($id, 'HEALTH', '5000', true);
+        $claim = $this->claim($id, '4400'); // 1200 + 3200 receipts in one PDF
+        try {
+            $this->allowances()->approve($claim, ['approved_amount' => '3200'], 1); // less than claimed, no reason
+            $this->fail('Approving less than claimed must require a reason.');
+        } catch (ValidationException $e) {
+            $this->assertStringContainsString('not approved', $e->getMessage());
+        }
+        $this->assertSame('pending', $this->db->fetchValue('SELECT status FROM allowance_claims WHERE id = :id', ['id' => $claim]));
+    }
+
+    public function testPartialApprovalPaysOnlyApprovedPartAndKeepsReason(): void
+    {
+        $id = $this->createEmployee('Partial Pay');
+        $period = Period::current()->key();
+        $this->give($id, 'HEALTH', '5000', true);
+        $this->allPresent([$id], $period);
+        $claim = $this->claim($id, '4400');
+        $this->allowances()->approve($claim, ['approved_amount' => '3200', 'note' => 'Rs 1,200 receipt is not a medical expense'], 1);
+        $row = $this->db->fetch('SELECT * FROM allowance_claims WHERE id = :id', ['id' => $claim]);
+        $this->assertSame('approved', $row['status']);
+        $this->assertSame('3200.00', $row['approved_amount']);
+        $this->assertSame('Rs 1,200 receipt is not a medical expense', $row['review_note']);
+        $paid = $this->payrollLines($id, $period);
+        $this->assertCount(1, $paid['lines']);
+        $this->assertSame('3200.00', $paid['lines'][0]['amount']);
+    }
+
+    public function testConditionalClaimCanBePartlyApprovedWithReason(): void
+    {
+        $id = $this->createEmployee('Cond Partial');
+        $period = Period::current()->key();
+        $this->give($id, 'HEALTH', '5000', true);
+        $this->allPresent([$id], $period);
+        $claim = $this->claim($id, '4400');
+        $this->allowances()->approveWithCondition($claim, '', 1);
+        // originals received: approve only 3200, reject the other 1200 with a reason
+        $this->allowances()->approve($claim, ['approved_amount' => '3200', 'note' => 'Only the pharmacy bill is covered'], 1);
+        $row = $this->db->fetch('SELECT * FROM allowance_claims WHERE id = :id', ['id' => $claim]);
+        $this->assertSame('approved', $row['status']);
+        $this->assertSame('3200.00', $row['approved_amount']);
+        $this->assertNull($row['condition_note']);
+        $this->assertSame('3200.00', $this->payrollLines($id, $period)['lines'][0]['amount']);
+    }
+
+    public function testFullApprovalStillWorksWithoutAReason(): void
+    {
+        $id = $this->createEmployee('Full Approve');
+        $period = Period::current()->key();
+        $this->give($id, 'HEALTH', '5000', true);
+        $this->allPresent([$id], $period);
+        $claim = $this->claim($id, '3200');
+        $this->allowances()->approve($claim, [], 1); // full amount, no note needed
+        $this->assertSame('3200.00', $this->db->fetchValue('SELECT approved_amount FROM allowance_claims WHERE id = :id', ['id' => $claim]));
+        $this->assertSame('3200.00', $this->payrollLines($id, $period)['lines'][0]['amount']);
+    }
+
     public function testRejectNeedsReasonAndCancelOnlyWhilePending(): void
     {
         $id = $this->createEmployee('Claimer');
